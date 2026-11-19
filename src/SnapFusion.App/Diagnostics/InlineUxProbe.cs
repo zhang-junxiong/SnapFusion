@@ -113,6 +113,13 @@ public static class InlineUxProbe
                     await ShotAsync(workbench, "empty-workbench", theme);
                     stage = theme + ":settings";
                     await CaptureSettingsAsync(workbench, theme);
+                    stage = theme + ":recording";
+                    workbench.NavigateTo(WorkbenchPage.Recording); await PresentAsync();
+                    await ShotAsync(workbench, "recording-page", theme);
+                    stage = theme + ":updates";
+                    workbench.NavigateTo(WorkbenchPage.Updates); await PresentAsync();
+                    await ShotAsync(workbench, "updates-page", theme);
+                    workbench.NavigateTo(WorkbenchPage.Home); await PresentAsync();
                     stage = theme + ":selection-to-quick";
                     workbench.Hide(); BringToFront(scene);
                     (QuickEditWindow quick, Task pending, _) = await OpenFromDragAsync(workbench, scene,
@@ -298,10 +305,11 @@ public static class InlineUxProbe
             await PresentAsync();
             if (window is QuickEditWindow quick)
             {
-                if (quick.ToolbarBounds.Width / quick.Scale >= 736)
+                if (quick.ToolbarBounds.Width / quick.Scale >= 896)
                 {
-                    var first = QuickButton(quick, "选择/移动").TranslatePoint(new Point(), quick);
-                    var last = QuickButton(quick, "关闭").TranslatePoint(new Point(), quick);
+                    var firstButton = QuickButton(quick, "选择/移动"); var lastButton = QuickButton(quick, "关闭");
+                    var first = firstButton.TranslatePoint(new Point(0, firstButton.ActualHeight / 2), quick);
+                    var last = lastButton.TranslatePoint(new Point(0, lastButton.ActualHeight / 2), quick);
                     Check(theme + ":" + state + "-commands-stay-on-one-row", Math.Abs(first.Y - last.Y) < 1);
                 }
                 TextBox color = Descendants<TextBox>(quick).Single(item => AutomationProperties.GetName(item) == "颜色值");

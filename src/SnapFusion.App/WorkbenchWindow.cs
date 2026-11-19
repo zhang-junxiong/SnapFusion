@@ -183,10 +183,7 @@ public sealed partial class WorkbenchWindow : Window
         var captureModes = new WrapPanel();
         captureModes.Children.Add(new Label { Content = "截图延时（秒）", Target = captureDelay }); captureModes.Children.Add(captureDelay);
         AddButton(captureModes, "长截图…", StartScrollCaptureAsync);
-        AddButton(captureModes, "录制区域…", () => StartRecordingAsync(false));
-        AddButton(captureModes, "录制窗口…", () => StartRecordingAsync(true));
-        AddButton(captureModes, "录制恢复…", () => { OpenRecording(null); return Task.CompletedTask; });
-        extraTools.Children.Add(Section("延时与其他采集方式", captureModes));
+        extraTools.Children.Add(Section("延时与长截图", captureModes));
         var imports = new WrapPanel();
         AddButton(imports, "剪贴板贴图", () => { var bitmap = ImageTransfer.ReadClipboardImage(); pins.Create(bitmap); RecordOutput(bitmap, Guid.NewGuid(), "clipboard"); status.Text = "已从剪贴板创建贴图。"; return Task.CompletedTask; });
         filePinButton = AddButton(imports, "文件贴图…", () => OpenImageAsync(asPin: true));
@@ -291,12 +288,13 @@ public sealed partial class WorkbenchWindow : Window
             return button;
         }
         var navigationFooter = new StackPanel();
+        pageButtons[WorkbenchPage.Updates] = NavigationButton(navigationFooter, "软件更新", "download", () => { NavigateTo(WorkbenchPage.Updates); return Task.CompletedTask; });
         pageButtons[WorkbenchPage.Settings] = NavigationButton(navigationFooter, "偏好设置", "settings", () => { NavigateTo(WorkbenchPage.Settings); return Task.CompletedTask; });
         navigationFooter.Children.Add(themeButton);
         themeButton.HorizontalAlignment = HorizontalAlignment.Left;
         DockPanel.SetDock(navigationFooter, Dock.Bottom); navigation.Children.Add(navigationFooter);
         var navigationItems = new StackPanel();
-        foreach (var entry in new[] { (WorkbenchPage.Home, "capture"), (WorkbenchPage.History, "history"), (WorkbenchPage.Pins, "layers"), (WorkbenchPage.Tools, "grid") })
+        foreach (var entry in new[] { (WorkbenchPage.Home, "capture"), (WorkbenchPage.Recording, "video"), (WorkbenchPage.History, "history"), (WorkbenchPage.Pins, "layers"), (WorkbenchPage.Tools, "grid") })
             pageButtons[entry.Item1] = NavigationButton(navigationItems, PageTitle(entry.Item1), entry.Item2, () => { NavigateTo(entry.Item1); return Task.CompletedTask; });
         navigation.Children.Add(navigationItems);
         var navigationFrame = new Border { Child = navigation, BorderThickness = new Thickness(0, 0, 1, 0) };
@@ -314,12 +312,13 @@ public sealed partial class WorkbenchWindow : Window
             bool compactNavigation = (CurrentPage == WorkbenchPage.Home && editor is not null) || ActualWidth < 1000;
             navigationHost.Width = compactNavigation ? 64 : 184;
             brandText.Visibility = compactNavigation ? Visibility.Collapsed : Visibility.Visible;
-            brandRow.Margin = tight ? new Thickness(0, 8, 0, 8) : compactNavigation ? new Thickness(0, 14, 0, 24) : new Thickness(8, 14, 8, 24);
+            brandRow.Margin = tight ? new Thickness(0, 4, 0, 4) : compactNavigation ? new Thickness(0, 14, 0, 24) : new Thickness(8, 14, 8, 24);
             foreach (var label in navigationLabels) label.Visibility = compactNavigation ? Visibility.Collapsed : Visibility.Visible;
             foreach (var button in navigationButtons)
             {
                 button.HorizontalContentAlignment = compactNavigation ? HorizontalAlignment.Center : HorizontalAlignment.Left;
                 button.MinHeight = tight ? 32 : 40;
+                button.Margin = new Thickness(0, 0, 0, tight ? 0 : 4);
                 button.Padding = compactNavigation ? new Thickness(2, tight ? 4 : 7, 2, tight ? 4 : 7) : new Thickness(10, 7, 10, 7);
             }
             double inset = tight ? 2 : layout.ActualHeight < 650 ? 3 : 6;
@@ -362,6 +361,8 @@ public sealed partial class WorkbenchWindow : Window
         pinPageActions = imports; RegisterPage(WorkbenchPage.Pins, pinsHost);
         settingsPageActions = preferences; RegisterPage(WorkbenchPage.Settings, settingsHost);
         RegisterPage(WorkbenchPage.Tools, BuildToolbox(toolActions));
+        RegisterPage(WorkbenchPage.Recording, BuildRecordingPage());
+        RegisterPage(WorkbenchPage.Updates, new UpdateView(this.dataDirectory));
         layout.Children.Add(pageHost);
         SelectPage(WorkbenchPage.Home);
         Content = layout;
@@ -522,6 +523,7 @@ public sealed partial class WorkbenchWindow : Window
         bool attachmentWasVisible = attachmentWindow?.IsVisible == true;
         bool extensionsWasVisible = extensionsWindow?.IsVisible == true;
         bool showResult = false;
+        bool keepWorkbenchHidden = false;
         Task recordingSuspended = Task.CompletedTask;
         CaptureOverlayWindow? preparedCapture = null;
         CapturePreparationStartedQpc = Stopwatch.GetTimestamp();
@@ -641,6 +643,7 @@ public sealed partial class WorkbenchWindow : Window
                 }
                 var outcome = await editing;
                 status.Text = outcome.Message;
+                keepWorkbenchHidden = outcome.Kind == InlineEditOutcomeKind.Pinned;
                 showResult = outcome.Kind == InlineEditOutcomeKind.Advanced;
                 // The approved document is installed synchronously by ConfirmAdvancedAsync before
                 // the quick window closes; no queued callback can invalidate approval in between.
@@ -663,6 +666,7 @@ public sealed partial class WorkbenchWindow : Window
             {
                 var outcome = await RunInlineEdit(frame, frame.Bounds, token, capturedApp, confirm);
                 status.Text = outcome.Message;
+                keepWorkbenchHidden = outcome.Kind == InlineEditOutcomeKind.Pinned;
                 showResult = outcome.Kind == InlineEditOutcomeKind.Advanced;
                 return;
             }
@@ -701,7 +705,7 @@ public sealed partial class WorkbenchWindow : Window
                 if (comparisonWasVisible) comparisonWindow?.Show();
                 if (attachmentWasVisible) attachmentWindow?.Show();
                 if (extensionsWasVisible) extensionsWindow?.Show();
-                if (wasVisible || showResult) ShowWorkbench();
+                if (!keepWorkbenchHidden && (wasVisible || showResult)) ShowWorkbench();
             });
         }
     }
@@ -982,7 +986,7 @@ public sealed partial class WorkbenchWindow : Window
         sensitiveButton.FontWeight = settings.SensitiveMode ? FontWeights.Bold : FontWeights.Normal;
         historyPauseButton.IsEnabled = !applyingSettings;
         sensitiveButton.IsEnabled = !applyingSettings;
-        moreTools.Header = "截图与录制选项";
+        moreTools.Header = "截图选项";
         retainEditable.IsEnabled = persistenceEnabled && settings.HistoryEnabled && !settings.SensitiveMode && !applyingSettings;
         if (!retainEditable.IsEnabled) { retainEditable.IsChecked = false; editablePolicyVersion++; }
     }

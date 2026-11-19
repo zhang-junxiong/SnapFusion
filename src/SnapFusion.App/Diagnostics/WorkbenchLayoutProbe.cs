@@ -57,7 +57,7 @@ public static class WorkbenchLayoutProbe
                 screenshot.Render(window); screenshot.Freeze(); File.WriteAllBytes(Path.Combine(directory, key + ".png"), ImageTransfer.EncodePng(screenshot));
             }
             window.Width = 840; window.Height = 600;
-            var more = Descendants<Expander>(window).Single(e => e.Header is string text && text.StartsWith("截图与录制选项"));
+            var more = Descendants<Expander>(window).Single(e => e.Header is string text && text.StartsWith("截图选项"));
             Descendants<Button>(window.Editor!).Single(button => Equals(button.Content, "图像调整"))
                 .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -71,9 +71,12 @@ public static class WorkbenchLayoutProbe
             bool reachable = true;
             foreach (string label in new[] { "当前屏幕", "全部屏幕", "长截图…", "录制区域…", "录制恢复…" })
             {
+                bool recording = label.StartsWith("录制");
+                if (recording) { window.NavigateTo(WorkbenchPage.Recording); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); }
                 var button = Descendants<Button>(window).Single(b => Equals(b.Content, label));
                 button.BringIntoView(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-                reachable &= Within(button, (FrameworkElement)more.Content);
+                reachable &= Within(button, recording ? window.ActivePageContent : (FrameworkElement)more.Content);
+                window.NavigateTo(WorkbenchPage.Home); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             }
             var background = Descendants<Button>(window.Editor!).Single(b => Equals(b.Content, "背景 / 边框…"));
             background.BringIntoView(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
@@ -108,9 +111,11 @@ public static class WorkbenchLayoutProbe
                 more.IsExpanded = true; await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 foreach (string label in new[] { "区域 / 窗口截图", "保存…  Ctrl+S", "长截图…", "录制区域…", "录制恢复…", "取消当前操作  Esc" })
                 {
+                    if (label.StartsWith("录制")) { window.NavigateTo(WorkbenchPage.Recording); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); }
                     var button = Descendants<Button>(window).Single(b => Equals(b.Content, label));
                     button.BringIntoView(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                     commandsReachable &= InBounds(button, window);
+                    window.NavigateTo(WorkbenchPage.Home); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 }
                 checks[key + "-commands-reachable"] = commandsReachable;
                 checks[key + "-expanded-keeps-consent-and-canvas"] = InBounds(consent, window) && viewport.ActualHeight >= (size.Item2 < 400 ? 64 : 120);

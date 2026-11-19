@@ -5,7 +5,7 @@ using System.Windows.Media;
 
 namespace SnapFusion.App;
 
-internal enum WorkbenchPage { Home, History, Pins, Tools, Settings }
+internal enum WorkbenchPage { Home, History, Pins, Tools, Settings, Recording, Updates }
 
 public sealed partial class WorkbenchWindow
 {
@@ -33,7 +33,8 @@ public sealed partial class WorkbenchWindow
     private static string PageTitle(WorkbenchPage page) => page switch
     {
         WorkbenchPage.History => "历史记录", WorkbenchPage.Pins => "贴图管理",
-        WorkbenchPage.Tools => "工具箱", WorkbenchPage.Settings => "偏好设置", _ => "工作台"
+        WorkbenchPage.Tools => "工具箱", WorkbenchPage.Settings => "偏好设置", WorkbenchPage.Recording => "屏幕录制",
+        WorkbenchPage.Updates => "软件更新", _ => "工作台"
     };
 
     internal void NavigateTo(WorkbenchPage page)
@@ -75,6 +76,24 @@ public sealed partial class WorkbenchWindow
         var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         return scroll;
+    }
+
+    private FrameworkElement BuildRecordingPage()
+    {
+        var body = new StackPanel { Margin = new Thickness(28) };
+        body.Children.Add(new TextBlock { Text = "屏幕录制", FontSize = 26, FontWeight = FontWeights.SemiBold });
+        var hint = new TextBlock { Text = "选择录制范围，再设置格式与帧率。截图快捷键仍可独立使用。",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 24) };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); body.Children.Add(hint);
+        var choices = new WrapPanel();
+        AddToolCard(choices, "录制区域…", "录制区域", "拖动选择桌面上的一块区域", "capture", () => StartRecordingAsync(false));
+        AddToolCard(choices, "录制窗口…", "录制窗口", "选择一个窗口作为录制目标", "video", () => StartRecordingAsync(true));
+        body.Children.Add(choices);
+        var recovery = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        AddButton(recovery, "录制恢复…", () => { OpenRecording(null); return Task.CompletedTask; });
+        body.Children.Add(recovery);
+        return new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
     private Button AddToolCard(Panel panel, string command, string title, string description, string icon, Func<Task> action)

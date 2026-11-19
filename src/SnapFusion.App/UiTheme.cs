@@ -32,13 +32,17 @@ public static class UiTheme
             ["layers"] = "M3,8 L12,3 L21,8 L12,13Z M3,12 L12,17 L21,12 M3,16 L12,21 L21,16",
             ["grid"] = "M4,4 H10 V10 H4Z M14,4 H20 V10 H14Z M4,14 H10 V20 H4Z M14,14 H20 V20 H14Z",
             ["rectangle"] = "M4,5 H20 V19 H4Z",
-            ["ellipse"] = "M12,4 A8,8 0 1 1 12,20 A8,8 0 1 1 12,4Z",
+            ["ellipse"] = "M21,12 A9,7 0 1 1 3,12 A9,7 0 1 1 21,12Z",
             ["arrow"] = "M4,20 L20,4 M10,4 H20 V14",
             ["line"] = "M4,20 L20,4",
             ["number"] = "M10,3 L7,21 M17,3 L14,21 M4,9 H21 M3,15 H20",
             ["zoom"] = "M10,3 A7,7 0 1 1 10,17 A7,7 0 1 1 10,3Z M15,15 L21,21 M6,10 H14 M10,6 V14",
             ["blur"] = "M7,5 A2,2 0 1 1 7,9 A2,2 0 1 1 7,5Z M17,5 A2,2 0 1 1 17,9 A2,2 0 1 1 17,5Z M7,15 A2,2 0 1 1 7,19 A2,2 0 1 1 7,15Z M17,15 A2,2 0 1 1 17,19 A2,2 0 1 1 17,15Z",
-            ["pen"] = "M4,16 L16,4 Q17,3 18,4 L20,6 Q21,7 20,8 L8,20 L3,21Z M14,6 L18,10",
+            ["pen"] = "M4,15 L15,4 Q16,3 17,4 L20,7 Q21,8 20,9 L9,20 L3,21Z M13,6 L18,11 M4,15 L9,20",
+            ["pin"] = "M9,3 H17 L16,8 L20,12 V14 H6 V12 L10,8Z M13,14 V21",
+            ["video"] = "M4,5 H15 Q17,5 17,7 V17 Q17,19 15,19 H4 Q2,19 2,17 V7 Q2,5 4,5Z M17,10 L22,7 V17 L17,14",
+            ["edit"] = "M12,4 H4 V20 H20 V12 M10,14 L11,10 L18,3 L21,6 L14,13Z",
+            ["download"] = "M12,3 V15 M7,10 L12,15 L17,10 M4,16 V21 H20 V16",
             ["text"] = "M4,6 V4 H20 V6 M12,4 V20 M8,20 H16",
             ["crop"] = "M7,3 V17 H21 M3,7 H17 V21",
             ["close"] = "M5,5 L19,19 M19,5 L5,19",
@@ -50,8 +54,14 @@ public static class UiTheme
         foreach (var (key, path) in strokes)
         {
             var geometry = Geometry.Parse(path).GetWidenedPathGeometry(pen);
+            geometry.FillRule = FillRule.Nonzero;
             geometry.Freeze(); IconCache[key] = geometry;
         }
+        var mosaic = new GeometryGroup { FillRule = FillRule.Nonzero };
+        for (int row = 0; row < 3; row++)
+            for (int column = 0; column < 3; column++)
+                if (row != 2 || column != 2) mosaic.Children.Add(new RectangleGeometry(new Rect(3 + column * 6.5, 3 + row * 6.5, 5, 5), .6, .6));
+        mosaic.Freeze(); IconCache["mosaic"] = mosaic;
     }
     public static bool IsDark { get; private set; }
     public static AppTheme CurrentMode { get; private set; } = AppTheme.Light;

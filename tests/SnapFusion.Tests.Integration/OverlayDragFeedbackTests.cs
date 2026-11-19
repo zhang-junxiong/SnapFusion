@@ -144,6 +144,11 @@ public sealed class OverlayDragFeedbackTests
                 Assert.True(Field<SelectionModel>(overlay, "selection").IsDragging);
                 await pointer.MoveAsync(handle, end, token);
                 NativeMouse(overlay, end, 0x0200, true);
+                // Moves now coalesce to a display frame. Await observable selection state,
+                // then retain the existing full interior-pixel and release assertions.
+                var feedbackDeadline = System.Diagnostics.Stopwatch.StartNew();
+                while (overlay.SelectedBounds != expected && feedbackDeadline.Elapsed < TimeSpan.FromSeconds(1))
+                    await Task.Delay(5, token);
                 Assert.Equal(expected, overlay.SelectedBounds);
                 Assert.Equal(Visibility.Collapsed, toolbar.Visibility);
                 Assert.False(Field<Button>(overlay, "confirmButton").IsEnabled);

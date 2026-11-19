@@ -74,7 +74,10 @@ if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match
     $entries+=@{Flag='--remediation-features';Name='remediation-features';Report='report.json';Count=20}
 }
 if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match '^0\.8\.0-rc\.(\d+)') -and [int]$Matches[1] -ge 76))){
-    $entries+=@{Flag='--navigation-layout';Name='navigation-layout';Report='report.json';Count=198}
+    $navigationChecks=198
+    if($version -gt [Version]'1.0.1.0' -or $productVersion -match '^1\.0\.1(?:\+|$)' -or
+        (($productVersion -match '^1\.0\.1-ux\.(\d+)') -and [int]$Matches[1] -ge 3)) { $navigationChecks=276 }
+    $entries+=@{Flag='--navigation-layout';Name='navigation-layout';Report='report.json';Count=$navigationChecks}
 }
 if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match '^0\.8\.0-rc\.(\d+)') -and [int]$Matches[1] -ge 84))){
     $interfaceChecks=88

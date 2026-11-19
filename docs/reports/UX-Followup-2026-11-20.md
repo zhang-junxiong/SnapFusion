@@ -1,0 +1,71 @@
+# 截图体验反馈与 GitHub 更新闭环
+
+日期：2026-11-20。基线 `72d14dacf8edee4e0266ed3e98c4838c4d6c0179`，`main`，开始时工作树干净。本轮由原 Codex 直接实施，没有委托其他 Agent。用户明确选择“公开下载仓库，源码继续私有”。
+
+**当前记录：开发及回归已执行，最终验包、发布和匿名下载结果在本报告完成前补充。** 不宣称全项目或全部 Windows 显示环境验收完成。
+
+## 六项反馈的落地
+
+| ID | 变化 | 代码与可核对的验证 |
+|---|---|---|
+| UXF-01 | 统一自有矢量轮廓，常用工具增加短标签，马赛克改为格子，明确“高级编辑” | `UiTheme`、`QuickEditWindow`；两主题真实 GUI、工具行与属性布局检查 |
+| UXF-02 | 从快捷编辑贴图成功后不再弹回工作台；托盘仍可重新打开 | `WorkbenchWindow.CaptureAsync`；`PinnedCaptureKeepsWorkbenchHiddenAndCanBeReopened`，取消返回与屏幕入口回归 |
+| UXF-03 | 贴图周围显示深浅两层细边框 | `PinWindow`；`ContrastRimIsVisibleButNeverChangesTheExportedPixels` 检查呈现像素、原生尺寸及导出字节，PASS |
+| UXF-04 | 鼠标移动按显示帧合并；放大镜复用位图与小缓冲区；拖选时跳过隐藏文字的更新 | `CaptureOverlayWindow`；`CaptureFeedbackTests`、`OverlayDragFeedbackTests`、实际 GUI/交接探针。按下、松开仍同步采样，保持最后物理坐标 |
+| UXF-05 | “屏幕录制”成为独立页面；截图页只保留屏幕、延时与长截图 | `WorkbenchWindow.Navigation`；`RecordingHasItsOwnPageAndPreservesTheEditingDocument`、导航与窄窗探针 |
+| UXF-06 | 软件内手动检查、下载 GitHub Release，核验大小与 SHA256，可取消并打开下载位置 | `UpdateVersion`、`GitHubUpdateClient`、`UpdateView`；22 项单元用例，显式点击 UI 闭环、实际公开下载验证 |
+
+更新不覆盖在用文件，不自动执行下载内容；下载完成仍需退出旧版、完整解压到新目录运行。启动和切页不联网，GitHub 请求不带用户屏幕、OCR、剪贴板、历史或账号凭证。代码 push 不等于 Release，后续需按 [发布流程](../UPDATE_RELEASES.md)构建、验包并发布。
+
+## 实际界面
+
+图片将在最终包 GUI 验证后从程序生成的自有测试场景中选取，不使用用户所附桌面截图，不将用户屏幕公开。
+
+## 验证记录
+
+环境为本机 Windows 11 x64、.NET SDK 10.0.403，交互式桌面。测试在本机真实执行，不代表 Windows 10、HDR、RDP、多屏/混合 DPI 或人工输入已验收。8 小时测试按用户先前要求未执行。
+
+| 命令/证据目录（根为 `artifacts/ux-followup-20261120/`） | 真实结果 |
+|---|---|
+| `dotnet build SnapFusion.slnx -c Release --no-restore -m:1 -nr:false`；`build-final.log` | exit 0，0 警告 / 0 错误 |
+| `dotnet test tests/SnapFusion.Tests.Unit/SnapFusion.Tests.Unit.csproj -c Release --no-build --logger 'trx;LogFileName=unit.trx' --results-directory artifacts/ux-followup-20261120/final` | 325 PASS / 0 FAIL / 0 SKIP，exit 0 |
+| `first-five/first-five.trx` | 79 PASS / 57 FAIL。发现按钮图标重新挂接的 WPF 逻辑父级错误及切页后布局未就绪，已修正 |
+| `smoke-r2/smoke.trx` | 7 PASS / 1 FAIL，测试缺少切页布局等待；修正后继续验证 |
+| `related-r3/related.trx` | 140 PASS / 0 FAIL / 0 SKIP |
+| 第一轮完整集成 `full/integration.trx` | 1130 PASS / 6 FAIL / 26 SKIP，exit 1，8m22s |
+| 基线对照 `baseline-recording/baseline-recording.trx` | 未修改的 `6a9ca4f` 独立检出目录，1 PASS / 4 FAIL，录制颜色问题同样复现 |
+| 修正后定向 `final/targeted.trx` | 11 PASS / 0 FAIL / 0 SKIP；过滤 `OverlayDragFeedbackTests`、`CaptureFeedbackTests`、`ContrastRimIsVisible`、`UpdateViewTests` |
+| 第二轮完整集成 `final/integration.trx` | 1132 PASS / 4 FAIL / 26 SKIP，exit 1，8m19s |
+| `scripts/Test-PackageUx.ps1`；`gui-r1/summary.json` | 源码 GUI 30 图 / 121 检查；交接 36 样本、30 测量样本、P50 56.6829ms / P95 66.3322ms，39 检查，均 exit 0 |
+
+完整回归后又调整了矮窗口侧栏间距，重新构建 0/0；真实 `--navigation-layout` 在两种主题、1120×820 / 840×600 / 683×360 三种窗口尺寸中 276 项检查通过，包含 7 个入口可达且互不重叠。此布局微调有独立补验，不冒充完整集成重跑。
+
+完整集成实际命令：
+
+```powershell
+$env:DOTNET_ROOT = (Resolve-Path .tools/dotnet).Path
+$env:DOTNET_CLI_HOME = (Resolve-Path .tools/dotnet-home).Path
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:VSTEST_TELEMETRY_OPTEDIN = '0'
+& .tools/dotnet/dotnet.exe test tests/SnapFusion.Tests.Integration/SnapFusion.Tests.Integration.csproj `
+  -c Release --no-build --logger 'trx;LogFileName=integration.trx' `
+  --results-directory artifacts/ux-followup-20261120/final -- RunConfiguration.MaxCpuCount=1
+```
+
+微基准为 1000 个位置的放大镜更新，并验证冻结帧与裁切像素。修改前：P50 0.0057ms / P95 0.0119ms，1,320,128 字节分配；修改后：P50 0.0007ms / P95 0.0008ms，88,128 字节。此数据不等于端到端鼠标延迟；真实交接探针也不能替代人工手感与所有显卡配置验证。
+
+## 失败解释与保留问题
+
+1. 第一轮两个拖选失败来自测试在 `WM_MOUSEMOVE` 同步返回后立即断言，新实现按 composition tick 更新。测试改为最多等待 1 秒的可观察选区状态，保留真实原生消息、每行选区像素、鼠标释放及捕获中断断言；不是移除断言。产品同时保证拖动期间确认按钮禁用。定向 11 项通过。
+2. 四个区域录制失败在旧基线同样复现：`DesktopRegionCapturePreservesEveryFirstFrameWithTheStationaryCursor`、`DesktopRegionFirstFramesPreserveAnIndependentlyObservedStationaryCursor`、`DesktopRegionAnimatedCursorSurvivesRecordedPngGifAndMp4`、`CursorOptionChangesOnlyCursorPixelsInActualRecording(region: True)`。背景期望 BGRA `60,40,220,255`，实际观察为 `103,71,255,255`；根因未确定，不能仅凭基线复现断言环境无害。录制产品代码本轮未改，问题保留开放。
+3. SKIP 不算通过。原生光标诊断、隔离剪贴板、显式 GUI/浏览器等需要各自条件。GUI 两个默认跳过项另有 `Test-PackageUx.ps1` 显式执行证据；不得把不同运行拼为一轮全绿。
+
+## 发布与验收
+
+源码仓库：[SnapFusion（私有）](https://github.com/zhang-junxiong/SnapFusion)。下载仓库：[SnapFusion-Releases（公开）](https://github.com/zhang-junxiong/SnapFusion-Releases)。公开 Git 树只存下载说明；ZIP 排除内部 docs/tasks、源码、测试、日志及 PDB，保留运行文件、模型、39 份第三方许可、.NET 许可与公开指南。
+
+实际 ZIP、哈希、26 组探针、包 GUI 和匿名下载结果在最终验证后登记。未发布前不以公开仓库存在代替更新闭环通过。
+
+用户试用需重点核对：快捷键拖选是否流畅、每个图标是否易辨、贴图后工作台是否保持隐藏、边框在深浅桌面上是否合适；首次从旧 `ux.2` 升级需手动下载本次 ZIP，之后可通过“软件更新”下载后续 Release。真实中文 IME、4K/混合 DPI、Windows 10、HDR/RDP 仍需相应设备和人工场景验证。
+
+决策：[ADR-0089](../ADR/0089-capture-feedback-and-pin-presentation.md)、[ADR-0090](../ADR/0090-public-binary-release-updates.md)。需求映射：[任务卡](../../tasks/UX-Followup-2026-11-20.md)。

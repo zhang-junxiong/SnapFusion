@@ -67,7 +67,14 @@ public sealed class PinWindow : Window
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; AllowsTransparency = true;
         Background = Brushes.Transparent; ShowInTaskbar = false; ShowActivated = false; Topmost = true;
         Focusable = false; WindowStartupLocation = WindowStartupLocation.Manual;
-        image.Source = transformed; Content = image;
+        image.Source = transformed;
+        // Presentation-only contrast rim: never bake the frame into copies, exports or snapshots.
+        var presentation = new Grid(); presentation.Children.Add(image);
+        presentation.Children.Add(new Border { BorderBrush = new SolidColorBrush(Color.FromArgb(155, 20, 30, 45)),
+            BorderThickness = new Thickness(1), IsHitTestVisible = false });
+        presentation.Children.Add(new Border { BorderBrush = new SolidColorBrush(Color.FromArgb(200, 255, 255, 255)),
+            BorderThickness = new Thickness(1), Margin = new Thickness(1), IsHitTestVisible = false });
+        Content = presentation;
         RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
         var displays = geometry.GetDisplays();
         PixelPoint cursor = origin ?? geometry.GetCursorPosition();

@@ -78,9 +78,9 @@ public static class CapturePathProbe
                     overlay.ContentRendered += (_, _) =>
                     { if (overlay.IsReadyForInitialPresentation) rendered.TrySetResult(overlay); };
                 };
-                window.NavigateTo(label == "屏幕取色" ? WorkbenchPage.Tools : WorkbenchPage.Home);
-                if (label is "长截图…" or "录制区域…" or "录制窗口…")
-                    Descendants<Expander>(window).Single(e => Equals(e.Header, "截图与录制选项")).IsExpanded = true;
+                window.NavigateTo(label.StartsWith("录制") ? WorkbenchPage.Recording : label == "屏幕取色" ? WorkbenchPage.Tools : WorkbenchPage.Home);
+                if (label is "长截图…")
+                    Descendants<Expander>(window).Single(e => Equals(e.Header, "截图选项")).IsExpanded = true;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 Click(window, label);
                 var selected = await rendered.Task.WaitAsync(TimeSpan.FromSeconds(5));

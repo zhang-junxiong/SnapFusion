@@ -15,7 +15,7 @@ public sealed partial class AsyncOutputTests
         window.SetImage(LayoutImage(640, 360));
         window.MinWidth = window.MinHeight = 0; window.Width = width; window.Height = height;
         await LayoutIdle();
-        var more = LayoutChildren<Expander>(window).Single(expander => expander.Header is string text && text.StartsWith("截图与录制选项"));
+        var more = LayoutChildren<Expander>(window).Single(expander => expander.Header is string text && text.StartsWith("截图选项"));
         var capture = Buttons(window).Single(button => Equals(button.Content, "区域 / 窗口截图"));
         double top = capture.TranslatePoint(new Point(), window).Y;
         more.IsExpanded = true; await LayoutIdle();
@@ -24,7 +24,7 @@ public sealed partial class AsyncOutputTests
         for (DependencyObject? parent = VisualTreeHelper.GetParent(drawer); parent is not null; parent = VisualTreeHelper.GetParent(parent))
             Assert.False(parent is ScrollViewer scroll && scroll.VerticalScrollBarVisibility is ScrollBarVisibility.Auto or ScrollBarVisibility.Visible);
         drawer.ScrollToEnd(); await LayoutIdle();
-        var recovery = Buttons(window).Single(button => Equals(button.Content, "录制恢复…"));
+        var recovery = Buttons(window).Single(button => Equals(button.Content, "长截图…"));
         AssertVisibleWithin(recovery, drawer);
         Assert.Equal(top, capture.TranslatePoint(new Point(), window).Y);
         AssertVisibleWithin(capture, (FrameworkElement)window.Content);

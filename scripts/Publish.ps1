@@ -1,4 +1,4 @@
-param([string]$Version)
+param([string]$Version, [switch]$PublicRelease)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -24,6 +24,15 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Recording worker publish failed.' }
     Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'LICENSE.txt') -Destination (Join-Path $packageRoot 'DOTNET-LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'ThirdPartyNotices.txt') -Destination (Join-Path $packageRoot 'DOTNET-ThirdPartyNotices.txt')
+    if ($PublicRelease) {
+        Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/PUBLIC_USER_GUIDE.md') -Destination (Join-Path $packageRoot 'USER_GUIDE.md')
+        # Public downloads contain the runnable application and license notices, not internal reports or debug symbols.
+        $verifiedPackageRoot = [IO.Path]::GetFullPath($packageRoot) + [IO.Path]::DirectorySeparatorChar
+        foreach ($symbols in Get-ChildItem -LiteralPath $packageRoot -Recurse -File -Filter '*.pdb') {
+            if (-not $symbols.FullName.StartsWith($verifiedPackageRoot, [StringComparison]::OrdinalIgnoreCase)) { throw 'Symbol path escaped package root.' }
+            Remove-Item -LiteralPath $symbols.FullName
+        }
+    } else {
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/USER_GUIDE.md') -Destination (Join-Path $packageRoot 'USER_GUIDE.md')
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/DEPENDENCIES.md') -Destination (Join-Path $packageRoot 'DEPENDENCIES.md')
     Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination (Join-Path $packageRoot 'docs') -Recurse
@@ -34,6 +43,8 @@ try {
     [System.IO.File]::WriteAllText($rootGuide, $guideText)
     $rootDependencies = Join-Path $packageRoot 'DEPENDENCIES.md'
     [System.IO.File]::WriteAllText($rootDependencies, [System.IO.File]::ReadAllText($rootDependencies).Replace('](../third_party/', '](third_party/'))
+    }
+    if ($PublicRelease) { Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination (Join-Path $packageRoot 'examples') -Recurse }
     $dependencyLicenses = Join-Path $projectRoot 'third_party/licenses'
     if (Test-Path -LiteralPath $dependencyLicenses) {
         New-Item -ItemType Directory -Path (Join-Path $packageRoot 'third_party') | Out-Null

@@ -55,6 +55,8 @@ public sealed class CaptureOverlayWindow : Window
     private PixelRect? mouseDownCandidate;
     private PixelRect sampleBounds;
     private BitmapSource? sampleBitmap;
+    private byte[]? samplePixels;
+    private bool pointerFramePending;
     private PixelColor sampleColor;
     private HwndSource? source;
     private nint handle;
@@ -206,12 +208,13 @@ public sealed class CaptureOverlayWindow : Window
         Activated += (_, _) => { if (started && IsFrameBound && IsVisible) hasActivated = true; };
         Deactivated += (_, _) => { if (hasActivated && !closed && !closing && !handingOffActivation) Close(); };
         Closing += (_, _) => { closing = true; closingEventQpc = Stopwatch.GetTimestamp(); };
-        pointerTimer.Tick += (_, _) => RefreshPointer();
+        pointerTimer.Tick += (_, _) => RefreshPointerAndDrag();
         Closed += (_, _) =>
         {
             closed = true;
             regionHandoffPending = false;
             pointerTimer.Stop();
+            CompositionTarget.Rendering -= OnPointerFrame;
             if (IsMouseCaptured) ReleaseMouseCapture();
             source?.RemoveHook(WindowHook);
             completion.TrySetResult(null);
@@ -290,6 +293,7 @@ public sealed class CaptureOverlayWindow : Window
             // EnsureHandle can fail after allocating a partial native surface.
             closed = true;
             pointerTimer.Stop();
+            CompositionTarget.Rendering -= OnPointerFrame;
             source?.RemoveHook(WindowHook);
             if (handle != 0) HwndSource.FromHwnd(handle)?.Dispose();
             completion.TrySetResult(null);
@@ -302,6 +306,7 @@ public sealed class CaptureOverlayWindow : Window
     {
         if (interactionStarted || !started || !IsFrameBound || !IsVisible || closed || closing) return;
         interactionStarted = true;
+        CompositionTarget.Rendering += OnPointerFrame;
         Activate();
         surface.Focus();
         Keyboard.Focus(surface);
@@ -473,6 +478,21 @@ public sealed class CaptureOverlayWindow : Window
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (closed || regionHandoffPending) return;
+        // High polling-rate mice can send many moves before the next displayed frame.
+        // Sample once per composition tick; button-down/up still sample synchronously.
+        pointerFramePending = true;
+    }
+
+    private void OnPointerFrame(object? sender, EventArgs args)
+    {
+        if (!pointerFramePending) return;
+        pointerFramePending = false;
+        RefreshPointerAndDrag();
+    }
+
+    private void RefreshPointerAndDrag()
+    {
         if (closed || regionHandoffPending) return;
         RefreshPointer();
         if (!selection.IsDragging) return;
@@ -721,7 +741,17 @@ public sealed class CaptureOverlayWindow : Window
         var height = Math.Min(13, frozenFrame.Height);
         sampleBounds = new PixelRect(Math.Clamp(cursor.X - width / 2, frozenFrame.Origin.X, frozenFrame.Bounds.Right - width),
             Math.Clamp(cursor.Y - height / 2, frozenFrame.Origin.Y, frozenFrame.Bounds.Bottom - height), width, height);
-        sampleBitmap = ImageTransfer.ToBitmap(frozenFrame.Crop(sampleBounds));
+        int stride = width * 4;
+        if (sampleBitmap is not WriteableBitmap bitmap || bitmap.PixelWidth != width || bitmap.PixelHeight != height)
+        {
+            bitmap = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+            sampleBitmap = bitmap;
+            samplePixels = new byte[stride * height];
+        }
+        for (int y = 0; y < height; y++)
+            Buffer.BlockCopy(frozenFrame.Bgra32, (sampleBounds.Y - frozenFrame.Origin.Y + y) * frozenFrame.Stride
+                + (sampleBounds.X - frozenFrame.Origin.X) * 4, samplePixels!, y * stride, stride);
+        bitmap.WritePixels(new Int32Rect(0, 0, width, height), samplePixels!, stride, 0);
         sampleColor = frozenFrame.GetPixel(cursor);
     }
 
@@ -732,6 +762,7 @@ public sealed class CaptureOverlayWindow : Window
         // being selected. The magnifier retains dimensions and the release/cancel hint.
         toolbar.Visibility = selection.IsDragging ? Visibility.Collapsed : Visibility.Visible;
         confirmButton.IsEnabled = !selection.IsDragging && selection.Selection is { IsEmpty: false };
+        if (selection.IsDragging) { surface.InvalidateVisual(); return; }
         selectionText.Text = bounds is { IsEmpty: false } rectangle
             ? $"{rectangle.Width} × {rectangle.Height} 像素 · 左上角 ({rectangle.X}, {rectangle.Y})" +
               (selection.Selection is null ? $" · 窗口 {candidateIndex + 1}/{candidates.Count}" : " · 可继续微调")

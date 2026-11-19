@@ -94,13 +94,15 @@ public sealed partial class AsyncOutputTests
             var button = Buttons(window).Single(b => Equals(b.Content, label)); button.BringIntoView(); await LayoutIdle();
             AssertVisibleWithin(button, (FrameworkElement)window.Content);
         }
-        var more = LayoutChildren<Expander>(window).Single(e => e.Header is string text && text.StartsWith("截图与录制选项"));
+        var more = LayoutChildren<Expander>(window).Single(e => e.Header is string text && text.StartsWith("截图选项"));
         more.IsExpanded = true; await LayoutIdle();
         Assert.InRange(LayoutViewport(window).ActualHeight, minimumCanvas, height);
         foreach (string label in new[] { "当前屏幕", "长截图…", "录制恢复…" })
         {
+            if (label.StartsWith("录制")) { window.NavigateTo(SnapFusion.App.WorkbenchPage.Recording); await LayoutIdle(); }
             var button = Buttons(window).Single(b => Equals(b.Content, label)); button.BringIntoView(); await LayoutIdle();
             AssertVisibleWithin(button, (FrameworkElement)window.Content);
+            window.NavigateTo(SnapFusion.App.WorkbenchPage.Home); await LayoutIdle();
         }
         AssertVisibleWithin(EditableChoice(window), (FrameworkElement)window.Content);
     });

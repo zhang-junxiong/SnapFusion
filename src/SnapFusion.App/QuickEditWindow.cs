@@ -50,7 +50,7 @@ internal readonly record struct QuickStartupStamp(long Qpc, long ThreadAllocated
 /// </summary>
 public sealed class QuickEditWindow : Window
 {
-    private const double ToolbarWidth = 736;
+    private const double ToolbarWidth = 896;
     private const double ToolbarGap = 8;
     private const double HandleSize = 9;
     private const double MinimumCrop = 4;
@@ -262,6 +262,12 @@ public sealed class QuickEditWindow : Window
         })
         {
             var toolButton = ToolbarButton(name, icon, () => SelectTool(kind), iconOnly: true);
+            var toolLabel = new TextBlock { Text = kind switch { InlineTool.Select => "选择", InlineTool.Range => "范围", _ => name },
+                FontSize = 10, Margin = new Thickness(0, 3, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
+            var toolContent = new StackPanel();
+            var toolGlyph = (UIElement)toolButton.Content; toolButton.Content = null;
+            toolContent.Children.Add(toolGlyph); toolContent.Children.Add(toolLabel);
+            toolButton.Content = toolContent; toolButton.Width = 46; toolButton.Height = 50; toolButton.Padding = new Thickness(4);
             toolButtons[kind] = toolButton;
             tools.Children.Add(toolButton);
         }
@@ -271,7 +277,7 @@ public sealed class QuickEditWindow : Window
         var pinButton = ToolbarButton("贴图", "pin", () => _ = PinAsync());
         var copyButton = ToolbarButton("复制", "copy", () => _ = CopyAsync());
         var saveButton = ToolbarButton("保存…", "save", () => _ = SaveAsync());
-        var advancedButton = ToolbarButton("高级编辑", "layers", () => _ = OpenAdvancedAsync(), iconOnly: true);
+        var advancedButton = ToolbarButton("高级编辑", "edit", () => _ = OpenAdvancedAsync());
         var closeButton = ToolbarButton("关闭", "close", CancelSession, iconOnly: true);
         outputButtons.AddRange([pinButton, copyButton, saveButton, advancedButton]);
         tools.Children.Add(Separator());
@@ -642,7 +648,8 @@ public sealed class QuickEditWindow : Window
         {
             button.Width = button.Height = 34;
             button.Padding = new Thickness(6);
-            var glyph = new Path { Data = UiTheme.GeometryFor(icon), Width = 18, Height = 18, Stretch = Stretch.Uniform };
+            var glyph = new Path { Data = UiTheme.GeometryFor(icon), Width = 20, Height = 20, Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             glyph.SetBinding(Shape.FillProperty, new Binding(nameof(Foreground)) { Source = button });
             button.Content = glyph;
         }

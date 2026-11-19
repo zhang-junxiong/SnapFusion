@@ -22,7 +22,7 @@ public sealed partial class AsyncOutputTests
         AssertFits(window);
         foreach (string label in new[] { "区域 / 窗口截图", "打开图片…", "复制  Ctrl+C", "保存…  Ctrl+S", "贴出当前图", "取消当前操作  Esc" })
             AssertVisibleWithin(Buttons(window).Single(b => Equals(b.Content, label)), (FrameworkElement)window.Content);
-        Assert.False(LayoutChildren<Expander>(window).Single(e => e.Header is string header && header.StartsWith("截图与录制选项")).IsExpanded);
+        Assert.False(LayoutChildren<Expander>(window).Single(e => e.Header is string header && header.StartsWith("截图选项")).IsExpanded);
     });
 
     [Theory]
@@ -53,7 +53,7 @@ public sealed partial class AsyncOutputTests
     public Task ExpandedAuxiliaryPanelsKeepCanvasAndBringCommandsIntoView() => WithWindow(async (window, _) =>
     {
         window.SetImage(LayoutImage(640, 360)); window.Width = 840; window.Height = 600; await LayoutIdle();
-        var more = LayoutChildren<Expander>(window).Single(e => e.Header is string header && header.StartsWith("截图与录制选项"));
+        var more = LayoutChildren<Expander>(window).Single(e => e.Header is string header && header.StartsWith("截图选项"));
         more.IsExpanded = true;
         Buttons(window.Editor!).Single(button => Equals(button.Content, "图像调整")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await LayoutIdle();
@@ -61,8 +61,11 @@ public sealed partial class AsyncOutputTests
         Assert.InRange(LayoutViewport(window).ActualHeight, 120, 600); AssertFits(window);
         foreach (string label in new[] { "当前屏幕", "全部屏幕", "长截图…", "录制区域…", "录制恢复…" })
         {
+            bool recording = label.StartsWith("录制");
+            if (recording) { window.NavigateTo(SnapFusion.App.WorkbenchPage.Recording); await LayoutIdle(); }
             var button = Buttons(window).Single(b => Equals(b.Content, label)); button.BringIntoView(); await LayoutIdle();
-            AssertVisibleWithin(button, (FrameworkElement)more.Content);
+            AssertVisibleWithin(button, recording ? window.ActivePageContent : (FrameworkElement)more.Content);
+            window.NavigateTo(SnapFusion.App.WorkbenchPage.Home); await LayoutIdle();
         }
         var background = Buttons(window.Editor!).Single(b => Equals(b.Content, "背景 / 边框…"));
         background.BringIntoView(); await LayoutIdle();

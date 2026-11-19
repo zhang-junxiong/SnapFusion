@@ -37,7 +37,8 @@ internal static class NavigationProbe
                     foreach (var page in Enum.GetValues<WorkbenchPage>())
                     {
                         string title = page switch { WorkbenchPage.Home => "工作台", WorkbenchPage.History => "历史记录",
-                            WorkbenchPage.Pins => "贴图管理", WorkbenchPage.Tools => "工具箱", _ => "偏好设置" };
+                            WorkbenchPage.Pins => "贴图管理", WorkbenchPage.Tools => "工具箱",
+                            WorkbenchPage.Recording => "屏幕录制", WorkbenchPage.Updates => "软件更新", _ => "偏好设置" };
                         var navigation = Children<Button>(window).Single(b => AutomationProperties.GetName(b) == title);
                         navigation.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await window.PendingCommand; await Idle();
                         string key = $"{theme}-{size.Item1}x{size.Item2}-{page}";
@@ -56,9 +57,16 @@ internal static class NavigationProbe
                             checks[key + "-tools-only"] = Children<Button>(content).Count(b => b.IsVisible) == 4
                                 && !Children<Button>(content).Any(b => Equals(b.Content, "当前屏幕") || Equals(b.Content, "文件贴图…") || Equals(b.Content, "退出"));
                         }
-                        checks[key + "-navigation-reachable"] = Children<Button>(window)
-                            .Where(b => new[] { "工作台", "历史记录", "贴图管理", "工具箱", "偏好设置" }.Contains(AutomationProperties.GetName(b)))
-                            .All(b => Visible(b, window));
+                        var navigationTargets = Children<Button>(window)
+                            .Where(b => new[] { "工作台", "屏幕录制", "历史记录", "贴图管理", "工具箱", "软件更新", "偏好设置" }.Contains(AutomationProperties.GetName(b)))
+                            .ToArray();
+                        checks[key + "-navigation-reachable"] = navigationTargets.Length == 7 && navigationTargets.All(b => Visible(b, window));
+                        if (page == WorkbenchPage.Home)
+                        {
+                            var rectangles = navigationTargets.Select(b => b.TransformToAncestor(window).TransformBounds(new Rect(b.RenderSize)))
+                                .OrderBy(r => r.Top).ToArray();
+                            checks[key + "-navigation-does-not-overlap"] = rectangles.Zip(rectangles.Skip(1), (a, b) => a.Bottom <= b.Top + .5).All(clear => clear);
+                        }
                         if (page == WorkbenchPage.Settings)
                         {
                             var tabs = Children<TabControl>(content).Single();
@@ -82,7 +90,7 @@ internal static class NavigationProbe
             finally { await window.CloseSessionAsync(); }
             if (failure is not null) break;
         }
-        bool passed = failure is null && checks.Count == 198 && checks.Values.All(v => v);
+        bool passed = failure is null && checks.Count == 276 && checks.Values.All(v => v);
         await File.WriteAllTextAsync(Path.Combine(directory, "report.json"), JsonSerializer.Serialize(new
         { passed, failure, checks, shots, scope = "Real sidebar commands, same main HWND, generated history/pin images, isolated local data; two themes and three sizes. No user profile or clipboard." }, new JsonSerializerOptions { WriteIndented = true }));
         return passed ? 0 : 1;

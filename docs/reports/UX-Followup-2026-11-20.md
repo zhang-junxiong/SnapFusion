@@ -2,7 +2,7 @@
 
 日期：2026-11-20。基线 `72d14dacf8edee4e0266ed3e98c4838c4d6c0179`，`main`，开始时工作树干净。本轮由原 Codex 直接实施，没有委托其他 Agent。用户明确选择“公开下载仓库，源码继续私有”。
 
-**当前记录：开发及回归已执行，最终验包、发布和匿名下载结果在本报告完成前补充。** 不宣称全项目或全部 Windows 显示环境验收完成。
+**已完成六项修改并发布 `1.0.1-ux.5` 公开预览版；实际包和匿名下载闭环通过。** 不宣称全项目或全部 Windows 显示环境验收完成。
 
 ## 六项反馈的落地
 
@@ -19,7 +19,15 @@
 
 ## 实际界面
 
-图片将在最终包 GUI 验证后从程序生成的自有测试场景中选取，不使用用户所附桌面截图，不将用户屏幕公开。
+以下均为最终 `ux.5` 实际包运行截图，使用程序生成的自有测试场景。亮紫色是夹具下层窗口标记，不是产品主题。图片未重绘；没有使用或上传用户附带的桌面截图。
+
+![带文字标签的快捷工具栏](assets/UX-Followup-2026-11-20/quick-light.png)
+
+![深色快捷工具栏](assets/UX-Followup-2026-11-20/quick-dark.png)
+
+![独立的屏幕录制页面](assets/UX-Followup-2026-11-20/recording-light.png)
+
+![默认不联网的软件更新页面](assets/UX-Followup-2026-11-20/updates-light.png)
 
 ## 验证记录
 
@@ -64,6 +72,8 @@ $env:VSTEST_TELEMETRY_OPTEDIN = '0'
 
 `ux.4` ZIP 也保留为内部候选，SHA256 `c00d4d1b726894010c6e6e68c3ff70e023208713933e67e8f28801f8d701b524`，未发布。最终候选为 **`1.0.1-ux.5`**。完整集成 1132/4/26 是上述最后两项修正前的完整运行；最终代码的专项和实际包结果另列，不能混为一次全量通过。
 
+`ux5/core.trx`：**324 PASS / 0 FAIL / 1 SKIP**，exit 0，1m50s；包含截图/原位编辑/工作台/贴图/更新 UI/录制让路与截止时间。唯一跳过是默认不启用的真实 GUI 视觉探针，最终包另行显式运行。`ux5/unit.trx`：**325 PASS / 0 FAIL / 0 SKIP**，exit 0，6s。`build-ux5.log`：构建 0 警告 / 0 错误。最终产品源码提交为 `2b6758c06f9c5751dd40815181df886b30d06f32`。
+
 ## 失败解释与保留问题
 
 1. 第一轮两个拖选失败来自测试在 `WM_MOUSEMOVE` 同步返回后立即断言，新实现按 composition tick 更新。测试改为最多等待 1 秒的可观察选区状态，保留真实原生消息、每行选区像素、鼠标释放及捕获中断断言；不是移除断言。产品同时保证拖动期间确认按钮禁用。定向 11 项通过。
@@ -74,7 +84,21 @@ $env:VSTEST_TELEMETRY_OPTEDIN = '0'
 
 源码仓库：[SnapFusion（私有）](https://github.com/zhang-junxiong/SnapFusion)。下载仓库：[SnapFusion-Releases（公开）](https://github.com/zhang-junxiong/SnapFusion-Releases)。公开 Git 树只存下载说明；ZIP 排除内部 docs/tasks、源码、测试、日志及 PDB，保留运行文件、模型、39 份第三方许可、.NET 许可与公开指南。
 
-实际 ZIP、哈希、26 组探针、包 GUI 和匿名下载结果在最终验证后登记。未发布前不以公开仓库存在代替更新闭环通过。
+已发布：[SnapFusion 1.0.1-ux.5](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.1-ux.5)。最终 ZIP 为 `SnapFusion-1.0.1-ux.5-win-x64.zip`，155,250,021 字节，SHA256 `b828f97b2b2babd5a0d8594e2c61d3b49521fe8fbe67139234aa877c18d3f65e`。
+
+| 最终实际产物验证 | 结果 |
+|---|---|
+| `Publish.ps1 -Version 1.0.1-ux.5 -PublicRelease` | exit 0；产品源码 `2b6758c`；旧包未覆盖 |
+| `Validate-Package.ps1 -ZipPath artifacts/packages/SnapFusion-1.0.1-ux.5-win-x64.zip -OutputDirectory artifacts/ux-followup-20261120/package-validation-ux5 -IncludeM8 -IncludeLanguages` | exit 0；26 组 / **891 检查**，39 份许可字节一致，3 个自包含运行时 |
+| 旧 M8 测量片段（含 80ms 准备） | P95 **140.5887ms**，30 测量样本，通过 200ms 门限 |
+| 工作台按钮到截图覆盖层 | P95 **93.8056ms**，通过 200ms 门限；不是物理全局热键实测 |
+| `Test-PackageUx.ps1 -Executable artifacts/ux-followup-20261120/package-validation-ux5/package/SnapFusion.exe -OutputRoot artifacts/ux-followup-20261120/package-gui-ux5` | 两种主题 **30 图 / 121 检查**；交接 **36 样本 / 30 测量样本 / 39 检查**，P50 56.6249ms / P95 **88.0657ms**，exit 0 |
+| `Release-GitHub.ps1` | 对同一 ZIP/验包报告执行，`-Version 1.0.1-ux.5 -Prerelease`，草稿上传 ZIP + SHA256 后发布成功；日志 `release-publish.log` |
+| 真实匿名检查与下载 | `live-update-probe/live-update.json`：PASS。调用包内 `GitHubUpdateClient`，模拟当前版本 1.0.0，完整下载 155,250,021 字节，SHA256 与本地 ZIP 相同；相同版本不推荐更新，稳定通道不推荐此预览版 |
+
+匿名探针加载的更新程序集 SHA256 为 `cc302aa6e435ae0eaff7bd0364f3531b952e5c945777eb5ea67a22bc671310da`，与包内 DLL 核对一致。它直接调用实际下载组件，不是假 HTTP，也不表示旧 `ux.2` 已具备自动升级功能。真实 UI 按钮/取消/请求时机另由 `UpdateViewTests` 覆盖；没有自动安装或替换测试声明。
+
+公开仓库 Git 树只有 README，Release 只有最终 ZIP 和 SHA256。公开包清单检查排除内部开发文件；图片只存私有源码报告中。源码仓库的公开性最终仍为 private。
 
 用户试用需重点核对：快捷键拖选是否流畅、每个图标是否易辨、贴图后工作台是否保持隐藏、边框在深浅桌面上是否合适；首次从旧 `ux.2` 升级需手动下载本次 ZIP，之后可通过“软件更新”下载后续 Release。真实中文 IME、4K/混合 DPI、Windows 10、HDR/RDP 仍需相应设备和人工场景验证。
 

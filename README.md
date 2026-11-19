@@ -6,7 +6,7 @@ SnapFusion 是面向 Windows 的本地截图与图像工具，使用 .NET 10、C
 
 [使用指南](docs/USER_GUIDE.md) · [需求入口](docs/00_START_HERE.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [最新体验改进与验证](docs/reports/UX-Followup-2026-11-20.md) · [下载预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases)
 
-> 当前源码包含 `1.0.1-ux.3` 候选版的体验改进，仍有验收项未关闭。Windows 10/11 x64 是产品目标；已执行的本机 Windows 11 验证不代表所有显示配置均已通过。此仓库保存源码、文档和必要资产，不包含本地安装包与原始测试产物。
+> 当前源码包含 `1.0.1-ux.4` 候选版的体验改进，仍有验收项未关闭。Windows 10/11 x64 是产品目标；已执行的本机 Windows 11 验证不代表所有显示配置均已通过。此仓库保存源码、文档和必要资产，不包含本地安装包与原始测试产物。
 
 ## 界面预览
 

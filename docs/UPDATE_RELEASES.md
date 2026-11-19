@@ -13,9 +13,9 @@
 ./scripts/Test.ps1 -UnitOnly -NoBuild
 ./scripts/Test.ps1 -NoBuild
 
-./scripts/Publish.ps1 -Version '1.0.1-ux.3' -PublicRelease
+./scripts/Publish.ps1 -Version '1.0.1-ux.4' -PublicRelease
 ./scripts/Validate-Package.ps1 `
-  -ZipPath artifacts/packages/SnapFusion-1.0.1-ux.3-win-x64.zip `
+  -ZipPath artifacts/packages/SnapFusion-1.0.1-ux.4-win-x64.zip `
   -OutputDirectory artifacts/update-release-validation/new-run `
   -IncludeM8 -IncludeLanguages
 ```
@@ -34,9 +34,9 @@
 
 ```powershell
 ./scripts/Release-GitHub.ps1 `
-  -ZipPath artifacts/packages/SnapFusion-1.0.1-ux.3-win-x64.zip `
+  -ZipPath artifacts/packages/SnapFusion-1.0.1-ux.4-win-x64.zip `
   -ValidationReport artifacts/update-release-validation/new-run/validation.json `
-  -Version '1.0.1-ux.3' `
+  -Version '1.0.1-ux.4' `
   -NotesPath artifacts/update-release-validation/release-notes.md `
   -GhPath .tools/github-cli-2.105.0/bin/gh.exe `
   -Prerelease

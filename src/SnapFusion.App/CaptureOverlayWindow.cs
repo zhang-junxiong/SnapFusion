@@ -306,7 +306,6 @@ public sealed class CaptureOverlayWindow : Window
     {
         if (interactionStarted || !started || !IsFrameBound || !IsVisible || closed || closing) return;
         interactionStarted = true;
-        CompositionTarget.Rendering += OnPointerFrame;
         Activate();
         surface.Focus();
         Keyboard.Focus(surface);
@@ -481,11 +480,18 @@ public sealed class CaptureOverlayWindow : Window
         if (closed || regionHandoffPending) return;
         // High polling-rate mice can send many moves before the next displayed frame.
         // Sample once per composition tick; button-down/up still sample synchronously.
-        pointerFramePending = true;
+        if (!pointerFramePending)
+        {
+            pointerFramePending = true;
+            CompositionTarget.Rendering += OnPointerFrame;
+        }
     }
 
     private void OnPointerFrame(object? sender, EventArgs args)
     {
+        // A permanent Rendering subscription keeps WPF drawing even while the pointer
+        // is idle and can starve first-presentation work. Request only the pending frame.
+        CompositionTarget.Rendering -= OnPointerFrame;
         if (!pointerFramePending) return;
         pointerFramePending = false;
         RefreshPointerAndDrag();

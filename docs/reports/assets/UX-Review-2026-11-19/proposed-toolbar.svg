@@ -1,0 +1,113 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1440' height='960' viewBox='0 0 1440 960'><title>SnapFusion original remediation proposal</title>
+<rect x='0' y='0' width='1440' height='960' rx='0' fill='#F3F5F8' stroke='none' stroke-width='1'/>
+<text x='48' y='35' font-family='Microsoft YaHei, sans-serif' font-size='31' font-weight='600' dominant-baseline='text-before-edge' fill='#152132'>选区就绪，常用操作就在手边</text>
+<text x='48' y='82' font-family='Microsoft YaHei, sans-serif' font-size='18' font-weight='400' dominant-baseline='text-before-edge' fill='#566377'>保留已经实现的原位编辑；这一轮只改善工具条的层级、密度与可移动性。</text>
+<text x='950' y='43' font-family='Microsoft YaHei, sans-serif' font-size='17' font-weight='400' dominant-baseline='text-before-edge' fill='#566377'>整改建议示意 · 尚未实现 · 非实测截图</text>
+<rect x='48' y='140' width='1344' height='648' rx='16' fill='#E5EBF2' stroke='#D7DFEA' stroke-width='1'/>
+<rect x='156' y='180' width='1128' height='370' rx='10' fill='#FFFFFF' stroke='#CED8E4' stroke-width='1'/>
+<text x='204' y='214' font-family='Microsoft YaHei, sans-serif' font-size='25' font-weight='600' dominant-baseline='text-before-edge' fill='#25344A'>迭代计划</text>
+<text x='1060' y='220' font-family='Microsoft YaHei, sans-serif' font-size='16' font-weight='400' dominant-baseline='text-before-edge' fill='#718096'>脱敏示例便笺</text>
+<line x1='204' y1='266' x2='1228' y2='266' stroke='#E5EAF0' stroke-width='1' stroke-linecap='round'/>
+<text x='204' y='295' font-family='Microsoft YaHei, sans-serif' font-size='21' font-weight='400' dominant-baseline='text-before-edge' fill='#46556A'>01  选中区域后，直接画框和圈选。</text>
+<text x='204' y='349' font-family='Microsoft YaHei, sans-serif' font-size='21' font-weight='400' dominant-baseline='text-before-edge' fill='#46556A'>02  敏感内容先遮挡，再复制或贴图。</text>
+<text x='204' y='403' font-family='Microsoft YaHei, sans-serif' font-size='21' font-weight='400' dominant-baseline='text-before-edge' fill='#46556A'>03  高级编辑按需打开，不打断快速截图。</text>
+<rect x='186' y='283' width='624' height='58' rx='3' fill='none' stroke='#E14C54' stroke-width='3'/>
+<line x1='875' y1='363' x2='923' y2='315' stroke='#E14C54' stroke-width='4.32' stroke-linecap='round'/>
+<line x1='900' y1='315' x2='923' y2='315' stroke='#E14C54' stroke-width='4.32' stroke-linecap='round'/>
+<line x1='923' y1='315' x2='923' y2='338' stroke='#E14C54' stroke-width='4.32' stroke-linecap='round'/>
+<text x='950' y='309' font-family='Microsoft YaHei, sans-serif' font-size='18' font-weight='400' dominant-baseline='text-before-edge' fill='#B23942'>先处理重要内容</text>
+<rect x='174' y='194' width='1062' height='328' rx='0' fill='none' stroke='#2AA799' stroke-width='1.5'/>
+<rect x='170' y='190' width='8' height='8' rx='0' fill='#FFFFFF' stroke='#2AA799' stroke-width='1.5'/>
+<rect x='1232' y='190' width='8' height='8' rx='0' fill='#FFFFFF' stroke='#2AA799' stroke-width='1.5'/>
+<rect x='170' y='518' width='8' height='8' rx='0' fill='#FFFFFF' stroke='#2AA799' stroke-width='1.5'/>
+<rect x='1232' y='518' width='8' height='8' rx='0' fill='#FFFFFF' stroke='#2AA799' stroke-width='1.5'/>
+<rect x='196' y='580' width='1048' height='72' rx='12' fill='#000000' stroke='none' stroke-width='1'/>
+<rect x='192' y='574' width='1048' height='66' rx='10' fill='#252D39' stroke='#414C5D' stroke-width='1'/>
+<ellipse cx='210.4' cy='599.8' rx='1.44' ry='1.44' fill='#A5B1C2' stroke='none' stroke-width='1'/>
+<ellipse cx='210.4' cy='607' rx='1.44' ry='1.44' fill='#A5B1C2' stroke='none' stroke-width='1'/>
+<ellipse cx='210.4' cy='614.2' rx='1.44' ry='1.44' fill='#A5B1C2' stroke='none' stroke-width='1'/>
+<ellipse cx='217.6' cy='599.8' rx='1.44' ry='1.44' fill='#A5B1C2' stroke='none' stroke-width='1'/>
+<ellipse cx='217.6' cy='607' rx='1.44' ry='1.44' fill='#A5B1C2' stroke='none' stroke-width='1'/>
+<ellipse cx='217.6' cy='614.2' rx='1.44' ry='1.44' fill='#A5B1C2' stroke='none' stroke-width='1'/>
+<polygon points='248.65,596.5 266.5,609 258,611 254,617.5' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='283' y='586' width='38' height='42' rx='6' fill='#3C495D' stroke='none' stroke-width='1'/>
+<rect x='291.5' y='599.65' width='21' height='14.7' rx='1' fill='none' stroke='#EEF2F8' stroke-width='1.89'/>
+<ellipse cx='348' cy='607' rx='10.5' ry='7.35' fill='none' stroke='#EEF2F8' stroke-width='1.89'/>
+<line x1='383.5' y1='617.5' x2='404.5' y2='596.5' stroke='#EEF2F8' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='395' y1='596.5' x2='404.5' y2='596.5' stroke='#EEF2F8' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='404.5' y1='596.5' x2='404.5' y2='606' stroke='#EEF2F8' stroke-width='1.89' stroke-linecap='round'/>
+<polygon points='430.55,616.45 432.65,609.1 446.3,595.45 451.55,600.7 437.9,614.35' fill='none' stroke='#EEF2F8' stroke-width='1.89'/>
+<line x1='443.15' y1='598.6' x2='448.4' y2='603.85' stroke='#EEF2F8' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='475.5' y1='596.5' x2='496.5' y2='596.5' stroke='#EEF2F8' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='486' y1='596.5' x2='486' y2='617.5' stroke='#EEF2F8' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='478.65' y1='617.5' x2='493.35' y2='617.5' stroke='#EEF2F8' stroke-width='1.89' stroke-linecap='round'/>
+<rect x='521.5' y='596.5' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='529.9' y='596.5' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='538.3' y='596.5' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='521.5' y='604.9' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='529.9' y='604.9' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='538.3' y='604.9' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='521.5' y='613.3' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='529.9' y='613.3' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<rect x='538.3' y='613.3' width='5.25' height='5.25' rx='0' fill='#EEF2F8' stroke='none' stroke-width='1'/>
+<line x1='566' y1='589' x2='566' y2='625' stroke='#4A5668' stroke-width='1' stroke-linecap='round'/>
+<line x1='585.6' y1='603.85' x2='597.15' y2='603.85' stroke='#E8EDF5' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='597.15' y1='603.85' x2='603.45' y2='610.15' stroke='#E8EDF5' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='603.45' y1='610.15' x2='599.25' y2='617.5' stroke='#E8EDF5' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='585.6' y1='603.85' x2='591.9' y2='597.55' stroke='#E8EDF5' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='585.6' y1='603.85' x2='591.9' y2='610.15' stroke='#E8EDF5' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='646.4' y1='603.85' x2='634.85' y2='603.85' stroke='#7D8A9D' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='634.85' y1='603.85' x2='628.55' y2='610.15' stroke='#7D8A9D' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='628.55' y1='610.15' x2='632.75' y2='617.5' stroke='#7D8A9D' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='646.4' y1='603.85' x2='640.1' y2='597.55' stroke='#7D8A9D' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='646.4' y1='603.85' x2='640.1' y2='610.15' stroke='#7D8A9D' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='669' y1='589' x2='669' y2='625' stroke='#4A5668' stroke-width='1' stroke-linecap='round'/>
+<polygon points='700,597 711,597 710,606 714,611 696,611 700,606' fill='none' stroke='#E8EDF5' stroke-width='1.8'/>
+<line x1='704' y1='611' x2='704' y2='619' stroke='#E8EDF5' stroke-width='1.8' stroke-linecap='round'/>
+<text x='725' y='593' font-family='Microsoft YaHei, sans-serif' font-size='20' font-weight='400' dominant-baseline='text-before-edge' fill='#E8EDF5'>贴图</text>
+<rect x='782' y='584' width='114' height='46' rx='7' fill='#2368E8' stroke='none' stroke-width='1'/>
+<rect x='796.5' y='597.5' width='13.3' height='15.2' rx='1' fill='none' stroke='#FFFFFF' stroke-width='1.71'/>
+<rect x='802.2' y='603.2' width='13.3' height='15.2' rx='1' fill='none' stroke='#FFFFFF' stroke-width='1.71'/>
+<text x='828' y='593' font-family='Microsoft YaHei, sans-serif' font-size='20' font-weight='600' dominant-baseline='text-before-edge' fill='#FFFFFF'>复制</text>
+<rect x='920' y='597' width='20' height='20' rx='1' fill='none' stroke='#E8EDF5' stroke-width='1.8'/>
+<rect x='925' y='598' width='10' height='7' rx='0' fill='none' stroke='#E8EDF5' stroke-width='1.8'/>
+<rect x='925' y='610' width='10' height='7' rx='0' fill='none' stroke='#E8EDF5' stroke-width='1.8'/>
+<text x='952' y='593' font-family='Microsoft YaHei, sans-serif' font-size='20' font-weight='400' dominant-baseline='text-before-edge' fill='#E8EDF5'>保存</text>
+<ellipse cx='1057.3' cy='607' rx='1.98' ry='1.98' fill='#E8EDF5' stroke='none' stroke-width='1'/>
+<ellipse cx='1065' cy='607' rx='1.98' ry='1.98' fill='#E8EDF5' stroke='none' stroke-width='1'/>
+<ellipse cx='1072.7' cy='607' rx='1.98' ry='1.98' fill='#E8EDF5' stroke='none' stroke-width='1'/>
+<line x1='1102' y1='590' x2='1102' y2='624' stroke='#4A5668' stroke-width='1' stroke-linecap='round'/>
+<line x1='1151.6' y1='598.6' x2='1168.4' y2='615.4' stroke='#E8EDF5' stroke-width='1.89' stroke-linecap='round'/>
+<line x1='1168.4' y1='598.6' x2='1151.6' y2='615.4' stroke='#E8EDF5' stroke-width='1.89' stroke-linecap='round'/>
+<text x='832' y='539' font-family='Microsoft YaHei, sans-serif' font-size='17' font-weight='400' dominant-baseline='text-before-edge' fill='#566377'>单行工具条 44 DIP · 常用输出不折叠</text>
+<rect x='282' y='657' width='490' height='56' rx='9' fill='#252D39' stroke='#414C5D' stroke-width='1'/>
+<text x='300' y='674' font-family='Microsoft YaHei, sans-serif' font-size='16' font-weight='400' dominant-baseline='text-before-edge' fill='#B7C3D5'>矩形</text>
+<ellipse cx='366' cy='685' rx='11' ry='11' fill='#EF4444' stroke='none' stroke-width='1'/>
+<ellipse cx='366' cy='685' rx='14' ry='14' fill='none' stroke='#F5F7FA' stroke-width='1'/>
+<ellipse cx='399' cy='685' rx='11' ry='11' fill='#F59E0B' stroke='none' stroke-width='1'/>
+<ellipse cx='432' cy='685' rx='11' ry='11' fill='#22C55E' stroke='none' stroke-width='1'/>
+<ellipse cx='465' cy='685' rx='11' ry='11' fill='#3B82F6' stroke='none' stroke-width='1'/>
+<ellipse cx='498' cy='685' rx='11' ry='11' fill='#FFFFFF' stroke='none' stroke-width='1'/>
+<line x1='534' y1='671' x2='534' y2='699' stroke='#4A5668' stroke-width='1' stroke-linecap='round'/>
+<text x='552' y='673' font-family='Microsoft YaHei, sans-serif' font-size='17' font-weight='400' dominant-baseline='text-before-edge' fill='#DEE6F2'>线宽</text>
+<rect x='604' y='667' width='76' height='35' rx='5' fill='#303B4C' stroke='#526074' stroke-width='1'/>
+<text x='624' y='673' font-family='Microsoft YaHei, sans-serif' font-size='17' font-weight='400' dominant-baseline='text-before-edge' fill='#FFFFFF'>3</text>
+<line x1='658' y1='681' x2='663' y2='686' stroke='#BEC9D8' stroke-width='1.5' stroke-linecap='round'/>
+<line x1='663' y1='686' x2='668' y2='681' stroke='#BEC9D8' stroke-width='1.5' stroke-linecap='round'/>
+<text x='691' y='673' font-family='Microsoft YaHei, sans-serif' font-size='16' font-weight='400' dominant-baseline='text-before-edge' fill='#A9B6C8'>px</text>
+<line x1='213' y1='567' x2='213' y2='538' stroke='#738196' stroke-width='1.5' stroke-linecap='round'/>
+<text x='106' y='505' font-family='Microsoft YaHei, sans-serif' font-size='17' font-weight='400' dominant-baseline='text-before-edge' fill='#45566E'>拖柄移开，露出被挡内容</text>
+<text x='310' y='732' font-family='Microsoft YaHei, sans-serif' font-size='17' font-weight='400' dominant-baseline='text-before-edge' fill='#45566E'>只展示当前工具的属性</text>
+<line x1='529' y1='720' x2='529' y2='711' stroke='#738196' stroke-width='1.5' stroke-linecap='round'/>
+<rect x='810' y='669' width='430' height='44' rx='7' fill='#FFFFFF' stroke='#CBD5E1' stroke-width='1'/>
+<text x='829' y='680' font-family='Microsoft YaHei, sans-serif' font-size='17' font-weight='400' dominant-baseline='text-before-edge' fill='#34445C'>悬停提示：复制  Ctrl+C / Enter</text>
+<text x='58' y='833' font-family='Microsoft YaHei, sans-serif' font-size='19' font-weight='600' dominant-baseline='text-before-edge' fill='#2368E8'>01</text>
+<text x='101' y='831' font-family='Microsoft YaHei, sans-serif' font-size='22' font-weight='600' dominant-baseline='text-before-edge' fill='#1F2D43'>选完即编辑</text>
+<text x='101' y='871' font-family='Microsoft YaHei, sans-serif' font-size='18' font-weight='400' dominant-baseline='text-before-edge' fill='#5C6B80'>不新增“完成选区”前置步骤。</text>
+<text x='513' y='833' font-family='Microsoft YaHei, sans-serif' font-size='19' font-weight='600' dominant-baseline='text-before-edge' fill='#2368E8'>02</text>
+<text x='556' y='831' font-family='Microsoft YaHei, sans-serif' font-size='22' font-weight='600' dominant-baseline='text-before-edge' fill='#1F2D43'>主操作一眼可见</text>
+<text x='556' y='871' font-family='Microsoft YaHei, sans-serif' font-size='18' font-weight='400' dominant-baseline='text-before-edge' fill='#5C6B80'>复制唯一强调；贴图、保存常显。</text>
+<text x='968' y='833' font-family='Microsoft YaHei, sans-serif' font-size='19' font-weight='600' dominant-baseline='text-before-edge' fill='#2368E8'>03</text>
+<text x='1011' y='831' font-family='Microsoft YaHei, sans-serif' font-size='22' font-weight='600' dominant-baseline='text-before-edge' fill='#1F2D43'>边界可用</text>
+<text x='1011' y='871' font-family='Microsoft YaHei, sans-serif' font-size='18' font-weight='400' dominant-baseline='text-before-edge' fill='#5C6B80'>小选区、贴边时翻转并限制在屏内。</text>
+</svg>

@@ -1,0 +1,78 @@
+{
+  "FetchedAtUtc": "2026-11-07T00:53:21.466266+08:00",
+  "Sources": [
+    {
+      "SavedFile": "Microsoft.Data.Sqlite-MIT-LICENSE.txt",
+      "OfficialSource": "https://raw.githubusercontent.com/dotnet/efcore/v10.0.14/LICENSE.txt",
+      "Characters": 1115
+    },
+    {
+      "SavedFile": "SQLitePCLRaw-Apache-2.0-LICENSE.txt",
+      "OfficialSource": "https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/ed046114d5a30534e13294d94d78eb73de896ad4/LICENSE.TXT",
+      "Characters": 11358
+    },
+    {
+      "SavedFile": "SQLitePCLRaw-NOTICE.txt",
+      "OfficialSource": "https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/ed046114d5a30534e13294d94d78eb73de896ad4/NOTICE.TXT",
+      "Characters": 1696
+    },
+    {
+      "SavedFile": "SQLite-Public-Domain-copyright.html",
+      "OfficialSource": "https://sqlite.org/copyright.html",
+      "Characters": 8351
+    }
+  ],
+  "SQLitePCLRawMainCommit": "ed046114d5a30534e13294d94d78eb73de896ad4",
+  "SQLitePCLRawPriorTag": "v2.1.12",
+  "SQLitePCLRawPriorCommit": "ca835d21508bff43121c65081035840ac5006c4c",
+  "NoticeMatchesPriorTag": false,
+  "ExactVersionTagLookup": "v2.1.13 returned HTTP 404; NuGet nuspec license expression is the exact package license evidence, upstream NOTICE is conservatively retained from pinned main and compared with v2.1.12.",
+  "PackageSignatureNote": "Archive contains .signature.p7s, but no signature validation command has run; SHA256 only fingerprints downloaded evidence.",
+  "RestoreNote": "No PackageReference added and no restore executed for this audit. Confirm actual net10 package graph and published runtime assets when implementing M3.",
+  "PublishInstructions": [
+    "Copy Microsoft.Data.Sqlite MIT license with copyright.",
+    "Copy full SQLitePCLRaw Apache-2.0 LICENSE and upstream NOTICE for managed wrappers and e_sqlite3 native package.",
+    "Retain SQLite Public Domain attribution evidence.",
+    "Preserve System.Memory LICENSE and THIRD-PARTY-NOTICES if distributed; re-check actual publish assets.",
+    "NuGet packages for Microsoft.Data.Sqlite and SQLitePCLRaw do not themselves include LICENSE/NOTICE files, so publish must copy reviewed texts explicitly."
+  ],
+  "PriorFullNoticeSource": "https://raw.githubusercontent.com/ericsink/SQLitePCL.raw/ca835d21508bff43121c65081035840ac5006c4c/NOTICE.TXT",
+  "NoticeDifference": "v2.1.12 includes generic SQLCipher/OpenSSL notices; pinned current upstream NOTICE contains SourceGear/SQLite/MS Open Tech sections applicable to this non-encrypted e_sqlite3 selection. No SQLCipher or OpenSSL package is in the selected graph. Both raw notices are retained for release review; do not describe v2.1.13 upstream tag as verified.",
+  "SavedLicenseFileHashes": [
+    {
+      "Name": "Microsoft.Data.Sqlite-MIT-LICENSE.txt",
+      "Sha256": "AE48DF11A335DC1A615F4F938B69CBA73BCF4485C4F97AF49B38EFB0F216353B",
+      "Bytes": 1115
+    },
+    {
+      "Name": "SQLite-Public-Domain-copyright.html",
+      "Sha256": "44CA9F793055C8E32FC65F65A4F5BCF813A33F5BDAAA084067DD617A4ED3CC70",
+      "Bytes": 8351
+    },
+    {
+      "Name": "SQLitePCLRaw-Apache-2.0-LICENSE.txt",
+      "Sha256": "CFC7749B96F63BD31C3C42B5C471BF756814053E847C10F3EB003417BC523D30",
+      "Bytes": 11358
+    },
+    {
+      "Name": "SQLitePCLRaw-NOTICE.txt",
+      "Sha256": "5A1AB2F670F86DD2F8D42E40A8459CC278CA6D5225A7E2A5FA3EA0184396A6D9",
+      "Bytes": 1697
+    },
+    {
+      "Name": "SQLitePCLRaw-v2.1.12-full-NOTICE.txt",
+      "Sha256": "485B276B3D2BFAA26DF348E1E5C84DF3648981E09B88531A6A53006F0705C24B",
+      "Bytes": 9756
+    },
+    {
+      "Name": "system.memory.4.5.3.LICENSE.TXT",
+      "Sha256": "D7A68596AB69B06F51CA278A6545148E4269A9381C26D597C13DF5D88E08CF5B",
+      "Bytes": 1139
+    },
+    {
+      "Name": "system.memory.4.5.3.THIRD-PARTY-NOTICES.TXT",
+      "Sha256": "7864A01E2FDEF7E8FDF81B906EFB1466F083206AFFEA7BA7E6DADEA429754765",
+      "Bytes": 15835
+    }
+  ]
+}

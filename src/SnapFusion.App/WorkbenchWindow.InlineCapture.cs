@@ -1,0 +1,156 @@
+using System.Windows;
+using System.Windows.Media.Imaging;
+using SnapFusion.App.Services;
+using SnapFusion.Core.Capture;
+using SnapFusion.Core.Geometry;
+
+namespace SnapFusion.App;
+
+public sealed partial class WorkbenchWindow
+{
+    internal async Task<InlineEditOutcome> RunInlineEdit(CaptureFrame source, PixelRect region,
+        CancellationToken cancellationToken = default, string? sourceApp = null, Func<bool>? confirm = null,
+        CaptureOverlayWindow? selectionHandoff = null, QuickEditWindow? preparedWindow = null)
+    {
+        CaptureSession session;
+        try { session = new CaptureSession(source, region); }
+        catch { preparedWindow?.CancelSession(); throw; }
+        QuickEditWindow? quick = preparedWindow;
+        var services = CreateQuickEditServices(session, () => quick, sourceApp, confirm);
+        try
+        {
+            if (quick is null) quick = new QuickEditWindow(session, services);
+            else quick.BindPreparedSession(session, services);
+            quick.Owner = this;
+        }
+        catch { quick?.CancelSession(); session.Close(); throw; }
+        activeQuickEdit = quick;
+        void Invalidate(object? sender, EventArgs args) => history.InvalidatePending(session.Id);
+        session.Document.Changed += Invalidate;
+        // Register before Show: native activation can reenter cancellation or application exit.
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        quickEditCleanup = cleanup.Task;
+        try
+        {
+            // RunAsync performs Show synchronously. Retire the old overlay only
+            // after the new HWND exists, before waiting for any editing/output.
+            Task<InlineEditOutcome> editing = selectionHandoff is null
+                ? quick.RunAsync(cancellationToken)
+                : selectionHandoff.HandoffRegion(() => quick.RunAsync(cancellationToken));
+            selectionHandoff = null; // Do not retain the retired full-desktop bitmap while editing.
+            return await editing;
+        }
+        finally
+        {
+            try { quick.CancelSession(); await quick.CleanupTask; }
+            finally
+            {
+                session.Document.Changed -= Invalidate;
+                if (ReferenceEquals(activeQuickEdit, quick)) activeQuickEdit = null;
+                cleanup.TrySetResult();
+            }
+        }
+    }
+
+    private QuickEditWindow PrepareInlineEditor(CaptureFrame frame)
+    {
+        var seed = new CaptureSession(frame, new PixelRect(frame.Bounds.X, frame.Bounds.Y, 1, 1));
+        QuickEditWindow? prepared = null;
+        try
+        {
+            prepared = new QuickEditWindow(seed, CreateQuickEditServices(seed, () => prepared)) { Owner = this };
+            prepared.PrepareNativeSurface();
+            return prepared;
+        }
+        catch { prepared?.CancelSession(); seed.Close(); throw; }
+    }
+
+    internal QuickEditServices CreateQuickEditServices(CaptureSession session, Func<Window?> owner,
+        string? sourceApp = null, Func<bool>? confirm = null,
+        Func<BitmapSource, CancellationToken, Task>? copy = null,
+        Func<BitmapSource, PixelPoint, CancellationToken, Task>? pin = null,
+        Func<Window?, string?>? chooseFile = null,
+        Func<BitmapSource, string, CancellationToken, Task>? save = null)
+    {
+        return new QuickEditServices
+        {
+            CopyAsync = (bitmap, token) => OutputAsync(bitmap, token, async operation =>
+            {
+                await (copy ?? ImageTransfer.CopyAsync)(bitmap, operation);
+                return true;
+            }),
+            PinAsync = (bitmap, origin, token) => OutputAsync(bitmap, token, async operation =>
+            {
+                operation.ThrowIfCancellationRequested();
+                if (pin is not null) await pin(bitmap, origin, operation);
+                else pins.Create(bitmap, origin);
+                return true;
+            }),
+            SaveAsync = async (bitmap, token) =>
+            {
+                bool saved = false;
+                await OutputAsync(bitmap, token, async operation =>
+                {
+                    string? path;
+                    if (chooseFile is not null) path = chooseFile(owner());
+                    else
+                    {
+                        var dialog = new Microsoft.Win32.SaveFileDialog
+                        {
+                            Filter = "PNG 图片|*.png|JPEG 图片|*.jpg", FileName = ComposeDefaultSaveFileName(),
+                            OverwritePrompt = true, AddExtension = true
+                        };
+                        path = dialog.ShowDialog(owner() ?? this) == true ? dialog.FileName : null;
+                    }
+                    operation.ThrowIfCancellationRequested();
+                    if (path is null) return false;
+                    await (save ?? ImageTransfer.SaveAsync)(bitmap, path, operation);
+                    saved = true;
+                    return true;
+                });
+                return saved ? null : "已取消保存，当前编辑保留。";
+            },
+            ConfirmAdvancedAsync = token =>
+            {
+                token.ThrowIfCancellationRequested();
+                bool accepted = ConfirmReplace(confirm ?? (() => MessageBox.Show(owner() ?? this,
+                    "工作台有尚未输出的编辑。继续将替换工作台图片；取消可返回当前快捷编辑。",
+                    "进入高级编辑？", MessageBoxButton.OKCancel, MessageBoxImage.Question,
+                    MessageBoxResult.Cancel) == MessageBoxResult.OK));
+                if (accepted)
+                {
+                    token.ThrowIfCancellationRequested();
+                    // Acceptance and replacement share one dispatcher turn. Do not leave a gap
+                    // between validating the old editor and installing the already-reviewed session.
+                    SetImage(ImageTransfer.ToBitmap(session.Region), session.Selection.Origin,
+                        sessionId: session.Id, sourceApp: sourceApp, document: session.Document);
+                    if (session.Document.HasEdits) editRevision = 1;
+                }
+                return Task.FromResult(accepted);
+            }
+        };
+
+        async Task OutputAsync(BitmapSource bitmap, CancellationToken token, Func<CancellationToken, Task<bool>> output)
+        {
+            token.ThrowIfCancellationRequested();
+            if (exiting) throw new OperationCanceledException("应用正在退出。", token);
+            int revision = session.Revision;
+            long policy = editablePolicyVersion;
+            bool keepEditable = retainEditable.IsChecked == true && retainEditable.IsEnabled;
+            retainEditable.IsChecked = false;
+            BitmapSource? original = keepEditable ? ImageTransfer.ToBitmap(session.Region) : null;
+            string? annotations = keepEditable ? session.Document.ToJson() : null;
+            await TrackOutputAsync(async operation =>
+            {
+                operation.Token.ThrowIfCancellationRequested();
+                if (!await output(operation.Token)) return;
+                // A successful side effect stays successful even if cancellation arrives afterwards.
+                // Only its matching, still-current document version may be retained in history.
+                if (!exiting && session.Revision == revision)
+                    QueueHistoryOutput(bitmap, session.Id, "capture", sourceApp,
+                        policy == editablePolicyVersion ? original : null,
+                        policy == editablePolicyVersion ? annotations : null);
+            }, token);
+        }
+    }
+}

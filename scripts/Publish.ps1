@@ -1,0 +1,44 @@
+param([string]$Version)
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($Version)) {
+    [xml]$project = Get-Content -LiteralPath (Join-Path $projectRoot 'src/SnapFusion.App/SnapFusion.App.csproj') -Raw
+    $Version = [string]$project.Project.PropertyGroup.Version
+}
+if ($Version -notmatch '^[0-9A-Za-z][0-9A-Za-z.-]*$') { throw 'Invalid version directory name.' }
+$env:DOTNET_CLI_HOME = Join-Path $projectRoot '.tools/dotnet-home'
+$env:DOTNET_ROOT = Join-Path $projectRoot '.tools/dotnet'
+$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$env:DOTNET_NOLOGO = '1'
+$packageName = "SnapFusion-$Version-win-x64"
+$packageRoot = Join-Path $projectRoot "artifacts/packages/$packageName"
+$zipPath = "$packageRoot.zip"
+if ((Test-Path -LiteralPath $packageRoot) -or (Test-Path -LiteralPath $zipPath)) { throw 'Output already exists; choose a new version to preserve previous artifacts.' }
+Push-Location $projectRoot
+try {
+    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.App/SnapFusion.App.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" -o $packageRoot
+    if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
+    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.Worker/SnapFusion.Worker.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" -o (Join-Path $packageRoot 'worker')
+    if ($LASTEXITCODE -ne 0) { throw 'Worker publish failed.' }
+    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.Recording.Worker/SnapFusion.Recording.Worker.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" -o (Join-Path $packageRoot 'recorder')
+    if ($LASTEXITCODE -ne 0) { throw 'Recording worker publish failed.' }
+    Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'LICENSE.txt') -Destination (Join-Path $packageRoot 'DOTNET-LICENSE.txt')
+    Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'ThirdPartyNotices.txt') -Destination (Join-Path $packageRoot 'DOTNET-ThirdPartyNotices.txt')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/USER_GUIDE.md') -Destination (Join-Path $packageRoot 'USER_GUIDE.md')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/DEPENDENCIES.md') -Destination (Join-Path $packageRoot 'DEPENDENCIES.md')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination (Join-Path $packageRoot 'docs') -Recurse
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'tasks') -Destination (Join-Path $packageRoot 'tasks') -Recurse
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'examples') -Destination (Join-Path $packageRoot 'examples') -Recurse
+    $rootGuide = Join-Path $packageRoot 'USER_GUIDE.md'
+    $guideText = [System.IO.File]::ReadAllText($rootGuide).Replace('](reports/', '](docs/reports/').Replace('](ADR/', '](docs/ADR/').Replace('](IMPLEMENTATION_STATUS.md)', '](docs/IMPLEMENTATION_STATUS.md)').Replace('](DATA_EXTENSIONS.md)', '](docs/DATA_EXTENSIONS.md)').Replace('](CHANGELOG.md)', '](docs/CHANGELOG.md)').Replace('](RELEASE_GATES.md)', '](docs/RELEASE_GATES.md)').Replace('](../tasks/', '](tasks/')
+    [System.IO.File]::WriteAllText($rootGuide, $guideText)
+    $rootDependencies = Join-Path $packageRoot 'DEPENDENCIES.md'
+    [System.IO.File]::WriteAllText($rootDependencies, [System.IO.File]::ReadAllText($rootDependencies).Replace('](../third_party/', '](third_party/'))
+    $dependencyLicenses = Join-Path $projectRoot 'third_party/licenses'
+    if (Test-Path -LiteralPath $dependencyLicenses) {
+        New-Item -ItemType Directory -Path (Join-Path $packageRoot 'third_party') | Out-Null
+        Copy-Item -LiteralPath $dependencyLicenses -Destination (Join-Path $packageRoot 'third_party/licenses') -Recurse
+    }
+    Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $zipPath
+    Get-FileHash -LiteralPath $zipPath -Algorithm SHA256
+} finally { Pop-Location }

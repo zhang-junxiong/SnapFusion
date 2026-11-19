@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="960" viewBox="0 0 1440 960" role="img">
+<title>SnapFusion original proposed UX illustration — not a product screenshot</title>
+<desc>Proposed design only. Generated from original vector primitives and fictional report content. Not implementation or test evidence.</desc>
+<rect x="0" y="0" width="1440" height="960" rx="0" fill="#F3F5F6" stroke="none" stroke-width="1" fill-opacity="1"/>
+<text x="40" y="27" fill="#0F766E" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700" dominant-baseline="text-before-edge">建议设计 · 非产品截图</text>
+<text x="40" y="56" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="29" font-weight="700" dominant-baseline="text-before-edge">区域选好，原地开始标注</text>
+<text x="40" y="98" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="17" font-weight="400" dominant-baseline="text-before-edge">主路径建议：选区 → 标注 → 贴图 / 复制 / 保存；不插入“完成后再打开编辑器”。</text>
+<text x="1300" y="42" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="17" font-weight="400" dominant-baseline="text-before-edge">01 / 02</text>
+<rect x="40" y="144" width="1016" height="688" rx="10" fill="#E8ECEF" stroke="#D9DFE4" stroke-width="1" fill-opacity="1"/>
+<rect x="64" y="164" width="968" height="646" rx="6" fill="#FFFFFF" stroke="none" stroke-width="1" fill-opacity="1"/>
+<text x="88" y="183" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="18" font-weight="700" dominant-baseline="text-before-edge">团队文档</text>
+<text x="816" y="187" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="14" font-weight="400" dominant-baseline="text-before-edge">最近更新  10:30</text>
+<line x1="88" y1="220" x2="1008" y2="220" stroke="#D9DFE4" stroke-width="1" stroke-linecap="round"/>
+<text x="194" y="283" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="25" font-weight="700" dominant-baseline="text-before-edge">项目周报 · 第 46 周</text>
+<text x="194" y="326" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">示例项目 / 协作记录 / 2026-11-10</text>
+<line x1="194" y1="365" x2="898" y2="365" stroke="#D9DFE4" stroke-width="1" stroke-linecap="round"/>
+<text x="194" y="389" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="19" font-weight="700" dominant-baseline="text-before-edge">本周进展</text>
+<rect x="194" y="441" width="6" height="6" rx="1" fill="#0F766E" stroke="none" stroke-width="1" fill-opacity="1"/>
+<text x="216" y="436" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="17" font-weight="400" dominant-baseline="text-before-edge">完成截图标注交互梳理</text>
+<text x="824" y="436" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">已完成</text>
+<line x1="194" y1="470" x2="898" y2="470" stroke="#E7EBEF" stroke-width="1" stroke-linecap="round"/>
+<rect x="194" y="489" width="6" height="6" rx="1" fill="#0F766E" stroke="none" stroke-width="1" fill-opacity="1"/>
+<text x="216" y="484" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="17" font-weight="400" dominant-baseline="text-before-edge">统一常用操作与键盘提示</text>
+<text x="824" y="484" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">已完成</text>
+<line x1="194" y1="518" x2="898" y2="518" stroke="#E7EBEF" stroke-width="1" stroke-linecap="round"/>
+<rect x="194" y="537" width="6" height="6" rx="1" fill="#0F766E" stroke="none" stroke-width="1" fill-opacity="1"/>
+<text x="216" y="532" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="17" font-weight="400" dominant-baseline="text-before-edge">验证马赛克导出和撤销重做</text>
+<text x="824" y="532" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">已完成</text>
+<line x1="194" y1="566" x2="898" y2="566" stroke="#E7EBEF" stroke-width="1" stroke-linecap="round"/>
+<text x="194" y="635" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="19" font-weight="700" dominant-baseline="text-before-edge">下周计划</text>
+<text x="194" y="673" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="17" font-weight="400" dominant-baseline="text-before-edge">继续完善常用工具的快捷键与错误恢复。</text>
+<rect x="40" y="144" width="1016" height="114" rx="0" fill="#17242E" stroke="none" stroke-width="1" fill-opacity="0.62"/>
+<rect x="40" y="258" width="128" height="380" rx="0" fill="#17242E" stroke="none" stroke-width="1" fill-opacity="0.62"/>
+<rect x="928" y="258" width="128" height="380" rx="0" fill="#17242E" stroke="none" stroke-width="1" fill-opacity="0.62"/>
+<rect x="40" y="638" width="1016" height="194" rx="0" fill="#17242E" stroke="none" stroke-width="1" fill-opacity="0.62"/>
+<rect x="168" y="222" width="137" height="27" rx="5" fill="#253941" stroke="none" stroke-width="1" fill-opacity="1"/>
+<text x="178" y="226" fill="#FFFFFF" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">760 × 380 px</text>
+<rect x="168" y="258" width="760" height="380" rx="0" fill="none" stroke="#0F766E" stroke-width="2" fill-opacity="1"/>
+<rect x="164" y="254" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="544" y="254" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="924" y="254" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="164" y="444" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="924" y="444" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="164" y="634" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="544" y="634" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="924" y="634" width="8" height="8" rx="1" fill="#FFFFFF" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<rect x="168" y="656" width="760" height="56" rx="8" fill="#FFFFFF" stroke="#CBD5DF" stroke-width="1" fill-opacity="1"/>
+<rect x="176" y="664" width="40" height="40" rx="5" fill="#E3EFED" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="185" y="675" width="22" height="17" rx="2" fill="none" stroke="#0F766E" stroke-width="2" fill-opacity="1"/>
+<ellipse cx="240" cy="683.5" rx="11" ry="9.5" fill="none" stroke="#1F2937" stroke-width="2"/>
+<line x1="274" y1="693" x2="294" y2="673" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="283" y1="673" x2="294" y2="673" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="294" y1="673" x2="294" y2="684" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="319" y1="693" x2="322" y2="684" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="322" y1="684" x2="335" y2="672" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="335" y1="672" x2="340" y2="677" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="340" y1="677" x2="327" y2="690" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="327" y1="690" x2="319" y2="693" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="362" y1="674" x2="382" y2="674" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="372" y1="674" x2="372" y2="694" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="366" y1="694" x2="378" y2="694" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<rect x="406" y="674" width="5" height="5" rx="0" fill="#1F2937" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="406" y="681" width="5" height="5" rx="0" fill="#A9B3BD" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="406" y="688" width="5" height="5" rx="0" fill="#1F2937" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="413" y="674" width="5" height="5" rx="0" fill="#A9B3BD" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="413" y="681" width="5" height="5" rx="0" fill="#1F2937" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="413" y="688" width="5" height="5" rx="0" fill="#A9B3BD" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="420" y="674" width="5" height="5" rx="0" fill="#1F2937" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="420" y="681" width="5" height="5" rx="0" fill="#A9B3BD" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="420" y="688" width="5" height="5" rx="0" fill="#1F2937" stroke="none" stroke-width="1" fill-opacity="1"/>
+<line x1="446" y1="669" x2="446" y2="699" stroke="#D9DFE4" stroke-width="1" stroke-linecap="round"/>
+<line x1="464" y1="677" x2="479" y2="677" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="479" y1="677" x2="483" y2="683" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="483" y1="683" x2="481" y2="690" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="481" y1="690" x2="471" y2="693" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="464" y1="677" x2="470" y2="671" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="464" y1="677" x2="470" y2="683" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="524" y1="677" x2="509" y2="677" stroke="#8A96A3" stroke-width="2" stroke-linecap="round"/>
+<line x1="509" y1="677" x2="505" y2="683" stroke="#8A96A3" stroke-width="2" stroke-linecap="round"/>
+<line x1="505" y1="683" x2="507" y2="690" stroke="#8A96A3" stroke-width="2" stroke-linecap="round"/>
+<line x1="507" y1="690" x2="517" y2="693" stroke="#8A96A3" stroke-width="2" stroke-linecap="round"/>
+<line x1="524" y1="677" x2="518" y2="671" stroke="#8A96A3" stroke-width="2" stroke-linecap="round"/>
+<line x1="524" y1="677" x2="518" y2="683" stroke="#8A96A3" stroke-width="2" stroke-linecap="round"/>
+<line x1="544" y1="669" x2="544" y2="699" stroke="#D9DFE4" stroke-width="1" stroke-linecap="round"/>
+<line x1="564" y1="671" x2="577" y2="671" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="566" y1="671" x2="566" y2="681" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="575" y1="671" x2="575" y2="681" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="562" y1="686" x2="579" y2="686" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="562" y1="686" x2="566" y2="681" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="579" y1="686" x2="575" y2="681" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="570" y1="686" x2="570" y2="695" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<text x="588" y="674" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">贴图</text>
+<rect x="632" y="664" width="84" height="40" rx="5" fill="#0F766E" stroke="none" stroke-width="1" fill-opacity="1"/>
+<rect x="640" y="672" width="16" height="18" rx="2" fill="none" stroke="#FFFFFF" stroke-width="2" fill-opacity="1"/>
+<rect x="646" y="678" width="16" height="18" rx="2" fill="none" stroke="#FFFFFF" stroke-width="2" fill-opacity="1"/>
+<text x="671" y="674" fill="#FFFFFF" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700" dominant-baseline="text-before-edge">复制</text>
+<rect x="731" y="672" width="23" height="23" rx="2" fill="none" stroke="#1F2937" stroke-width="2" fill-opacity="1"/>
+<rect x="736" y="672" width="12" height="8" rx="0" fill="none" stroke="#1F2937" stroke-width="2" fill-opacity="1"/>
+<rect x="736" y="686" width="13" height="9" rx="0" fill="none" stroke="#1F2937" stroke-width="2" fill-opacity="1"/>
+<text x="761" y="674" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">保存</text>
+<ellipse cx="818.5" cy="683.5" rx="1.5" ry="1.5" fill="#1F2937" stroke="none" stroke-width="2"/>
+<ellipse cx="828.5" cy="683.5" rx="1.5" ry="1.5" fill="#1F2937" stroke="none" stroke-width="2"/>
+<ellipse cx="838.5" cy="683.5" rx="1.5" ry="1.5" fill="#1F2937" stroke="none" stroke-width="2"/>
+<line x1="878" y1="675" x2="894" y2="691" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<line x1="894" y1="675" x2="878" y2="691" stroke="#1F2937" stroke-width="2" stroke-linecap="round"/>
+<rect x="168" y="724" width="448" height="46" rx="8" fill="#FFFFFF" stroke="#CBD5DF" stroke-width="1" fill-opacity="1"/>
+<text x="182" y="735" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="700" dominant-baseline="text-before-edge">矩形</text>
+<line x1="231" y1="734" x2="231" y2="759" stroke="#D9DFE4" stroke-width="1" stroke-linecap="round"/>
+<text x="245" y="735" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">边框</text>
+<rect x="291" y="735" width="21" height="21" rx="4" fill="#0F766E" stroke="#CAD3DA" stroke-width="1" fill-opacity="1"/>
+<rect x="322" y="735" width="21" height="21" rx="4" fill="#26313A" stroke="#CAD3DA" stroke-width="1" fill-opacity="1"/>
+<rect x="353" y="735" width="21" height="21" rx="4" fill="#94A3B8" stroke="#CAD3DA" stroke-width="1" fill-opacity="1"/>
+<rect x="384" y="735" width="21" height="21" rx="4" fill="#FFFFFF" stroke="#CAD3DA" stroke-width="1" fill-opacity="1"/>
+<rect x="287" y="731" width="29" height="29" rx="6" fill="none" stroke="#0F766E" stroke-width="1.5" fill-opacity="1"/>
+<line x1="421" y1="734" x2="421" y2="759" stroke="#D9DFE4" stroke-width="1" stroke-linecap="round"/>
+<text x="435" y="735" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">粗细</text>
+<line x1="481" y1="746" x2="505" y2="746" stroke="#0F766E" stroke-width="3" stroke-linecap="round"/>
+<text x="520" y="735" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="400" dominant-baseline="text-before-edge">3 px</text>
+<line x1="588" y1="742" x2="593" y2="747" stroke="#64748B" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="593" y1="747" x2="598" y2="742" stroke="#64748B" stroke-width="1.5" stroke-linecap="round"/>
+<ellipse cx="1110" cy="276" rx="16" ry="16" fill="#E3EFED" stroke="none" stroke-width="2"/>
+<text x="1104" y="264" fill="#0F766E" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700" dominant-baseline="text-before-edge">1</text>
+<text x="1140" y="261" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="20" font-weight="700" dominant-baseline="text-before-edge">松手即可编辑</text>
+<text x="1140" y="301" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">无需先点“完成”。</text>
+<text x="1140" y="327" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">选区边缘仍可调整。</text>
+<ellipse cx="1110" cy="442" rx="16" ry="16" fill="#E3EFED" stroke="none" stroke-width="2"/>
+<text x="1104" y="430" fill="#0F766E" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700" dominant-baseline="text-before-edge">2</text>
+<text x="1140" y="427" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="20" font-weight="700" dominant-baseline="text-before-edge">常用输出一步</text>
+<text x="1140" y="467" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">贴图、复制、保存常驻。</text>
+<text x="1140" y="493" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">复制是唯一主强调。</text>
+<ellipse cx="1110" cy="608" rx="16" ry="16" fill="#E3EFED" stroke="none" stroke-width="2"/>
+<text x="1104" y="596" fill="#0F766E" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700" dominant-baseline="text-before-edge">3</text>
+<text x="1140" y="593" fill="#1F2937" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="20" font-weight="700" dominant-baseline="text-before-edge">无须打开工作台</text>
+<text x="1140" y="633" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">简单标注留在当前画面。</text>
+<text x="1140" y="659" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">高级编辑按需进入。</text>
+<text x="40" y="864" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="17" font-weight="400" dominant-baseline="text-before-edge">工具图标顺序：矩形 · 椭圆 · 箭头 · 画笔 · 文字 · 马赛克；悬停显示名称与快捷键。</text>
+<text x="40" y="902" fill="#64748B" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="400" dominant-baseline="text-before-edge">建议稿：浮动工具栏贴近选区并避开屏幕边缘；此图不是产品已实现或实测通过的证据。</text>
+</svg>

@@ -1,0 +1,74 @@
+{
+  "_id": "6a155155b76aee3c9b6b20e9",
+  "id": "PaddlePaddle/PP-LCNet_x0_25_textline_ori_onnx",
+  "private": false,
+  "pipeline_tag": "image-to-text",
+  "library_name": "PaddleOCR",
+  "tags": [
+    "PaddleOCR",
+    "onnx",
+    "OCR",
+    "PaddlePaddle",
+    "textline_orientation_classification",
+    "image-to-text",
+    "en",
+    "zh",
+    "license:apache-2.0",
+    "region:us"
+  ],
+  "downloads": 3621,
+  "likes": 0,
+  "modelId": "PaddlePaddle/PP-LCNet_x0_25_textline_ori_onnx",
+  "author": "PaddlePaddle",
+  "sha": "aea1f18d97338aaf84b463f90192f2820524a00a",
+  "lastModified": "2026-06-10T07:29:35Z",
+  "gated": false,
+  "disabled": false,
+  "model-index": null,
+  "config": {},
+  "cardData": {
+    "license": "apache-2.0",
+    "library_name": "PaddleOCR",
+    "language": [
+      "en",
+      "zh"
+    ],
+    "pipeline_tag": "image-to-text",
+    "tags": [
+      "OCR",
+      "PaddlePaddle",
+      "PaddleOCR",
+      "textline_orientation_classification"
+    ]
+  },
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+      "size": 1519
+    },
+    {
+      "rfilename": "README.md",
+      "blobId": "0c28429746bcefa041434a648af3fe5cab804647",
+      "size": 1742
+    },
+    {
+      "rfilename": "inference.onnx",
+      "blobId": "4546a6aa8260c22ccb6fb2dcb7901f8d244d41c1",
+      "size": 1019454,
+      "lfs": {
+        "sha256": "94a6a0a0425f2b5f08b5df72086f2d72abe40f1d22f6d12d2cd83674f11f2ff3",
+        "size": 1019454,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "inference.yml",
+      "blobId": "75780082b188b45f19cfcaa88dc1a3774ac43abd",
+      "size": 736
+    }
+  ],
+  "spaces": [],
+  "createdAt": "2026-05-26T07:52:53Z",
+  "usedStorage": 1019454
+}

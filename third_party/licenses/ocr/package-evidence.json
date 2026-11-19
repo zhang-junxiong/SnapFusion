@@ -1,0 +1,22 @@
+[
+  {
+    "Package": "sdcb.simdpaddleocr.2.0.0.nupkg",
+    "Bytes": 917021,
+    "Sha256": "BBF41ADF8756F753CB7942B8EE6C32BCAAF84CF415D700E77113C1D369D067B6"
+  },
+  {
+    "Package": "sdcb.simdpaddleocr.modelprovider.1.0.0.nupkg",
+    "Bytes": 33681,
+    "Sha256": "3582BD3CE46AF17A1DDE5242E7BBA7D79A77EAC243B873770D25BD347A414C80"
+  },
+  {
+    "Package": "sdcb.simdpaddleocr.models.chinesev6tiny.1.0.0.nupkg",
+    "Bytes": 5752019,
+    "Sha256": "20675581DAB17B527F4E1CC76424B5910A34FDB8F3C79D84C87627A009F90852"
+  },
+  {
+    "Package": "sdcb.simdpaddleocr.models.textlineorientation.1.0.0.nupkg",
+    "Bytes": 961574,
+    "Sha256": "D925F70D542C4A2E829E423BE24B3BA17508BDE3215C7BDC0799D98E741303D8"
+  }
+]

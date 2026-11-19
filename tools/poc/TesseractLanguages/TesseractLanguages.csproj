@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <TesseractPocAssets>$(MSBuildThisFileDirectory)assets/package</TesseractPocAssets>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Tesseract"><HintPath>$(TesseractPocAssets)/lib/netstandard2.0/Tesseract.dll</HintPath></Reference>
+    <Content Include="$(TesseractPocAssets)/x64/*.dll">
+      <Link>x64/%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+</Project>
+

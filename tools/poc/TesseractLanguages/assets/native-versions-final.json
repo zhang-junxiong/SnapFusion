@@ -1,0 +1,12 @@
+{
+  "tesseract": "5.0.0",
+  "leptonica": "leptonica-1.82.0 (Nov  7 2022, 20:48:41) [MSC v.1933 LIB Release x64]",
+  "imageLibraries": "libgif 5.2.1 : libjpeg 6b (libjpeg-turbo 2.1.4) : libpng 1.6.37 : libtiff 4.4.0 : zlib 1.2.13",
+  "runtimes": [
+    "MSVCP140.dll",
+    "msvcp_win.dll",
+    "VCRUNTIME140.dll",
+    "VCRUNTIME140_1.dll"
+  ],
+  "scope": "Public version APIs and module names of this owned process only; no binary parsing or decompilation."
+}

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Fixtures/Scroll/*.bgra.gz" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.2" PrivateAssets="all" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all" />
+    <ProjectReference Include="../../src/SnapFusion.Core/SnapFusion.Core.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Infrastructure/SnapFusion.Infrastructure.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.History/SnapFusion.History.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Qr/SnapFusion.Qr.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Worker.Protocol/SnapFusion.Worker.Protocol.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Scroll/SnapFusion.Scroll.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Recording/SnapFusion.Recording.csproj" />
+    <Using Include="Xunit" />
+    <AssemblyAttribute Include="Xunit.v3.ParallelizationAttribute">
+      <Mode>Xunit.Sdk.ParallelMode.None</Mode>
+      <Mode_IsLiteral>true</Mode_IsLiteral>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>

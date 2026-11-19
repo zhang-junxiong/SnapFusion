@@ -1,0 +1,20 @@
+<Solution>
+  <Project Path="src/SnapFusion.App/SnapFusion.App.csproj" />
+  <Project Path="src/SnapFusion.Capture.Windows/SnapFusion.Capture.Windows.csproj" />
+  <Project Path="src/SnapFusion.Compare/SnapFusion.Compare.csproj" />
+  <Project Path="src/SnapFusion.Core/SnapFusion.Core.csproj" />
+  <Project Path="src/SnapFusion.Editor/SnapFusion.Editor.csproj" />
+  <Project Path="src/SnapFusion.History/SnapFusion.History.csproj" />
+  <Project Path="src/SnapFusion.Infrastructure/SnapFusion.Infrastructure.csproj" />
+  <Project Path="src/SnapFusion.Ocr/SnapFusion.Ocr.csproj" />
+  <Project Path="src/SnapFusion.Pin.Windows/SnapFusion.Pin.Windows.csproj" />
+  <Project Path="src/SnapFusion.Qr/SnapFusion.Qr.csproj" />
+  <Project Path="src/SnapFusion.Recording.Worker/SnapFusion.Recording.Worker.csproj" />
+  <Project Path="src/SnapFusion.Recording/SnapFusion.Recording.csproj" />
+  <Project Path="src/SnapFusion.Scroll/SnapFusion.Scroll.csproj" />
+  <Project Path="src/SnapFusion.Worker.Protocol/SnapFusion.Worker.Protocol.csproj" />
+  <Project Path="src/SnapFusion.Worker/SnapFusion.Worker.csproj" />
+  <Project Path="tests/SnapFusion.StartupProbe/SnapFusion.StartupProbe.csproj" />
+  <Project Path="tests/SnapFusion.Tests.Integration/SnapFusion.Tests.Integration.csproj" />
+  <Project Path="tests/SnapFusion.Tests.Unit/SnapFusion.Tests.Unit.csproj" />
+</Solution>

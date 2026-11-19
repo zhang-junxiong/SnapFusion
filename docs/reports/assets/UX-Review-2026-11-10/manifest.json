@@ -1,0 +1,57 @@
+[
+  {
+    "file": "current-dark-source-ui2.png",
+    "bytes": 80774,
+    "sha256": "2b754541586ffb3485e53c224f9ea7d007a458e71c591d97ae494fd8ca908d4a"
+  },
+  {
+    "file": "current-evidence.json",
+    "bytes": 1529,
+    "sha256": "13e41a5bed1ff4ff72b9268d971f3617d8aac0f023a96466f1948ea31c78af8c"
+  },
+  {
+    "file": "current-expanded-rc65.png",
+    "bytes": 49150,
+    "sha256": "3da1f3d9b1b04febd2b0bf7e0297be0f798d8234ffa68a92c69f937302e8802b"
+  },
+  {
+    "file": "current-settings-rc65.png",
+    "bytes": 42099,
+    "sha256": "cdcd23ffbc0c8b49167e90ca238fb535ea9f06228d342c22f141fc070d453577"
+  },
+  {
+    "file": "current-workbench-rc65.png",
+    "bytes": 82331,
+    "sha256": "c9cb3c5e9e3c2b1ab6e00fdf7cb42ad15dec3d6ae60279f1dcd98865cd05e0c7"
+  },
+  {
+    "file": "proposed-editor.png",
+    "bytes": 77973,
+    "sha256": "9c427f7826869b241bb8f3d1f9c2e5825063310178a754a1684d8d78a2cd9293"
+  },
+  {
+    "file": "proposed-editor.svg",
+    "bytes": 19631,
+    "sha256": "e3f8cc88fd52af9728829dd3e8765437900287a1c6d4a05519e779a663617dba"
+  },
+  {
+    "file": "proposed-generate.ps1",
+    "bytes": 16118,
+    "sha256": "9efc698917985ea2850a726999f35c6c8b50c335d8b775ae5afa005e730acbc8"
+  },
+  {
+    "file": "proposed-inline.png",
+    "bytes": 72364,
+    "sha256": "192fc77abc9738b5ffc338e76a3de2713d3ab6748a0195b387a8b765d8f4593f"
+  },
+  {
+    "file": "proposed-inline.svg",
+    "bytes": 18304,
+    "sha256": "ef3a35507b70b85bc2876b0410d973524ef6c054c424acfd3d87c71e7987f593"
+  },
+  {
+    "file": "review-observation.json",
+    "bytes": 823,
+    "sha256": "bdb1ec12bb75f112967b966aad5a9e82c61b3662a76dacea55977189e73e507a"
+  }
+]

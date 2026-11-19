@@ -1,0 +1,2167 @@
+﻿using System.ComponentModel;
+using System.Globalization;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+using SnapFusion.App.Services;
+using SnapFusion.Capture.Windows;
+using SnapFusion.Core.Geometry;
+using SnapFusion.Editor;
+
+namespace SnapFusion.App;
+
+public enum InlineEditOutcomeKind { Cancelled, Advanced, Copied, Pinned, Saved }
+
+public sealed record InlineEditOutcome(InlineEditOutcomeKind Kind, BitmapSource? Composed, string Message, PixelPoint? Origin = null,
+    BitmapSource? Original = null, AnnotationDocument? Document = null, Guid? SessionId = null);
+
+/// <summary>Output services shared with the workbench so quick editing reuses the same snapshot rules.</summary>
+public sealed class QuickEditServices
+{
+    public required Func<BitmapSource, CancellationToken, Task> CopyAsync { get; init; }
+    public required Func<BitmapSource, PixelPoint, CancellationToken, Task> PinAsync { get; init; }
+    /// <summary>Returns null on success or an error message when the session must stay open.</summary>
+    public required Func<BitmapSource, CancellationToken, Task<string?>> SaveAsync { get; init; }
+    public Func<CancellationToken, Task<bool>>? ConfirmAdvancedAsync { get; init; }
+}
+
+/// <summary>Tools available in the inline quick editor.</summary>
+public enum InlineTool { Select, Rectangle, Ellipse, Arrow, Pen, Text, Mosaic, Range }
+
+internal readonly record struct QuickStartupStamp(long Qpc, long ThreadAllocatedBytes, int Gen0, int Gen1, int Gen2)
+{
+    public static QuickStartupStamp Capture() => new(Stopwatch.GetTimestamp(), GC.GetAllocatedBytesForCurrentThread(),
+        GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2));
+}
+
+/// <summary>
+/// Inline editing host shown right after the selection is released.
+/// The frozen region stays on screen with a compact toolbar; copying, pinning and saving are explicit actions.
+/// </summary>
+public sealed class QuickEditWindow : Window
+{
+    private const double ToolbarWidth = 736;
+    private const double ToolbarGap = 8;
+    private const double HandleSize = 9;
+    private const double MinimumCrop = 4;
+    private const string DefaultColor = "#EF4444";
+    private const double DefaultThickness = 3;
+    private const double MosaicThickness = 8;
+    private const double DefaultFontSize = 24;
+    private const string DefaultFontFamily = "Microsoft YaHei UI";
+    private static readonly (string Name, string Color)[] Palette =
+    [
+        ("红", "#EF4444"), ("橙", "#F97316"), ("黄", "#EAB308"), ("绿", "#16A34A"),
+        ("蓝", "#2563EB"), ("紫", "#9333EA"), ("黑", "#171717"), ("白", "#FFFFFF")
+    ];
+
+    private readonly QuickStartupStamp fieldsStarted = QuickStartupStamp.Capture();
+    private QuickStartupStamp bodyEntered, bitmapReady, chromeReady, sourceEntered, sourceReturned,
+        loadedEntered, loadedReturned, showEntered, showReturned, activated;
+    private bool keyboardFocusSetOnLoaded;
+    private CaptureSession session;
+    private QuickEditServices services;
+    private BitmapSource sourceBitmap;
+    private AnnotationRenderService rendering;
+    private readonly DisplayGeometryService geometry = new();
+    private readonly Image preview = new() { Stretch = Stretch.Fill };
+    private readonly Rectangle inputBridge = new() { IsHitTestVisible = true };
+    private PixelPoint? toolbarPosition;
+    private readonly Thumb toolbarGrip = new() { Width = 18, Height = 34, Cursor = Cursors.SizeAll, Margin = new Thickness(0, 1, 4, 1) };
+    private readonly Rectangle previewWait = new() { Fill = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed };
+    private readonly TextBlock previewWaitLabel = new()
+    {
+        Text = "正在生成遮挡预览\n复制 / 保存会等待完成", Foreground = Brushes.White,
+        FontSize = 14, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap,
+        Visibility = Visibility.Collapsed, IsHitTestVisible = false
+    };
+    private readonly TextBlock previewStatus = new()
+    {
+        Text = "正在生成遮挡预览，复制 / 保存会等待完成。", FontSize = 12,
+        TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 0)
+    };
+    private readonly Rectangle outline = new() { Stroke = new SolidColorBrush(Color.FromRgb(45, 212, 191)), StrokeThickness = 1, Fill = null };
+    private readonly GestureSurface gestureSurface = new() { IsHitTestVisible = false };
+    private AnnotationObject? drawingPreview;
+    private int resizeCorner = -1;
+    private Point moveStartImage;
+    internal AnnotationObject? GesturePreview => movingPreview ?? drawingPreview;
+    private readonly Rectangle selectionBox = new()
+    {
+        Stroke = new SolidColorBrush(Color.FromRgb(45, 212, 191)), StrokeThickness = 1.5,
+        StrokeDashArray = [3, 2], Fill = null, Visibility = Visibility.Collapsed, IsHitTestVisible = false
+    };
+    private readonly Rectangle cropBox = new()
+    {
+        Stroke = new SolidColorBrush(Color.FromRgb(45, 212, 191)), StrokeThickness = 1.5,
+        StrokeDashArray = [4, 3], Fill = null, Visibility = Visibility.Collapsed, IsHitTestVisible = false
+    };
+    private readonly Path cropShade = new() { Fill = new SolidColorBrush(Color.FromArgb(120, 0, 0, 0)), Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+    private readonly Path rangeExpansionShade = new() { Fill = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
+    private readonly Rectangle[] cropHandles = new Rectangle[8];
+    private readonly Rectangle[] selectionHandles = new Rectangle[4];
+    private readonly TextBlock message = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+    private string StatusMessage
+    {
+        set
+        {
+            message.Text = value;
+            message.Visibility = Visibility.Collapsed;
+        }
+    }
+    private void ShowNotice(string value)
+    {
+        message.Text = value;
+        message.Visibility = Visibility.Visible;
+    }
+    private readonly Button undoButton;
+    private readonly Button redoButton;
+    private readonly Button deleteButton;
+    private readonly WrapPanel propertyStrip;
+    private readonly StackPanel palettePanel = new() { Orientation = Orientation.Horizontal };
+    private readonly ComboBox thicknessBox;
+    private readonly ComboBox fontSizeBox;
+    private readonly ComboBox fontFamilyBox;
+    private readonly TextBox colorBox = new()
+    {
+        Width = 104, Padding = new Thickness(4, 2, 4, 2), FontFamily = new FontFamily("Consolas"),
+        Text = DefaultColor, MaxLength = 7, Margin = new Thickness(4, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center
+    };
+    private readonly TextBlock fontSizeLabel = new() { Text = "字号", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+    private readonly TextBlock fontFamilyLabel = new() { Text = "字体", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+    private readonly TextBlock rangeLabel = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock thicknessLabel = new() { Text = "线宽", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
+    private readonly Dictionary<InlineTool, Button> toolButtons = [];
+    private readonly Border toolbar;
+    private readonly List<Button> outputButtons = [];
+    private readonly TaskCompletionSource<InlineEditOutcome> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private InlineEditOutcome? result;
+    private nint handle;
+    private uint dpi = 96;
+    private double scale = 1;
+    private PixelRect windowBounds;
+    private PixelRect toolbarBounds;
+    private Point dragStart;
+    private readonly List<Point> stroke = [];
+    private InlineTool tool = InlineTool.Rectangle;
+    private bool dragging;
+    private TextBox? textEditor;
+    private bool textEditing;
+    private AnnotationObject? editingExisting;
+    private Guid? selectedId;
+    private AnnotationObject? movingOriginal;
+    private AnnotationObject? movingPreview;
+    private ImageCrop? pendingCrop;
+    private ImageCrop? cropAtDragStart;
+    private int pendingCropHandle = -1;
+    private Point pendingCropStart;
+    private bool suppressDeactivate;
+    private bool syncingStyle;
+    private bool finished;
+    private bool surfaceReleased;
+    private bool started;
+    private bool placing;
+    private bool cancelAfterOutput;
+    private bool textComposing;
+    private Point textOrigin;
+    private CancellationToken sessionToken;
+    private CancellationTokenRegistration sessionCancellation;
+    private CancellationTokenSource? outputCancellation;
+    private Task outputTask = Task.CompletedTask;
+    private Task previewTask = Task.CompletedTask;
+    private Task retiredPreviewTasks = Task.CompletedTask;
+    private DispatcherOperation? documentRenderOperation;
+    private bool changingRangeBacking;
+    private long previewGeneration;
+    private string currentColor = DefaultColor;
+    private double currentThickness = DefaultThickness;
+    private double currentFontSize = DefaultFontSize;
+    private string currentFontFamily = DefaultFontFamily;
+    private bool thicknessTouched;
+    private bool nativeBoundsInitialized;
+    private bool shaping;
+    private PixelRect[] shapedRectangles = [];
+    private PixelRect shapedToolbar;
+    private int shapedCornerDiameter;
+    private bool toolStylesInitialized;
+    internal int NativePlacementCount { get; private set; }
+    internal int LayoutPassCount { get; private set; }
+    internal bool LoadedLayoutReused { get; private set; }
+    internal int SizeChangedLayoutPasses { get; private set; }
+    internal int DpiChangedLayoutPasses { get; private set; }
+    internal int DpiChangedLayoutSkipped { get; private set; }
+    internal double SourceVisualScale { get; private set; }
+    internal object? LoadedLayoutState { get; private set; }
+    internal object StartupDiagnostics => new { fieldsStarted, bodyEntered, bitmapReady, chromeReady,
+        sourceEntered, sourceReturned, loadedEntered, loadedReturned, showEntered, showReturned, activated,
+        keyboardFocusSetOnLoaded };
+
+    public QuickEditWindow(CaptureSession captureSession, QuickEditServices editServices)
+    {
+        bodyEntered = QuickStartupStamp.Capture();
+        session = captureSession ?? throw new ArgumentNullException(nameof(captureSession));
+        services = editServices ?? throw new ArgumentNullException(nameof(editServices));
+        sourceBitmap = ImageTransfer.ToBitmap(session.Region);
+        rendering = new AnnotationRenderService(sourceBitmap);
+        bitmapReady = QuickStartupStamp.Capture();
+        RenderOptions.SetBitmapScalingMode(preview, BitmapScalingMode.NearestNeighbor);
+
+        Title = "SnapFusion · 快捷标注";
+        WindowStyle = WindowStyle.None;
+        // A shaped ordinary HWND avoids submitting a per-pixel layered surface on
+        // every frame. The native region owns a short bridge to the toolbar and
+        // its corners; an opaque backing protects newly exposed preview areas.
+        AllowsTransparency = false;
+        UiTheme.SetThemeBrush(this, BackgroundProperty, "SurfaceBrush", Color.FromRgb(38, 40, 47));
+        ResizeMode = ResizeMode.NoResize;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        ShowInTaskbar = false;
+        Topmost = true;
+        ShowActivated = true;
+        UseLayoutRounding = true;
+
+        var tools = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+        var gripVisual = new FrameworkElementFactory(typeof(Path));
+        gripVisual.SetValue(Path.DataProperty, Geometry.Parse("M 3,7 A 1,1 0 1 1 3,9 A 1,1 0 1 1 3,7 M 9,7 A 1,1 0 1 1 9,9 A 1,1 0 1 1 9,7 M 3,15 A 1,1 0 1 1 3,17 A 1,1 0 1 1 3,15 M 9,15 A 1,1 0 1 1 9,17 A 1,1 0 1 1 9,15 M 3,23 A 1,1 0 1 1 3,25 A 1,1 0 1 1 3,23 M 9,23 A 1,1 0 1 1 9,25 A 1,1 0 1 1 9,23"));
+        gripVisual.SetResourceReference(Shape.FillProperty, "MutedForegroundBrush");
+        var gripBorder = new FrameworkElementFactory(typeof(Border));
+        gripBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        gripBorder.AppendChild(gripVisual);
+        toolbarGrip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = gripBorder };
+        toolbarGrip.ToolTip = "拖动工具栏，移开遮挡内容";
+        AutomationProperties.SetName(toolbarGrip, "移动快捷工具栏");
+        toolbarGrip.DragDelta += (_, args) =>
+        {
+            if (IsOutputPending || finished) return;
+            toolbarPosition = new(toolbarBounds.X + (int)Math.Round(args.HorizontalChange * scale),
+                toolbarBounds.Y + (int)Math.Round(args.VerticalChange * scale));
+            RefreshLayout();
+        };
+        tools.Children.Add(toolbarGrip);
+        Border Separator()
+        {
+            var line = new Border { Width = 1, Height = 22, Margin = new Thickness(5, 7, 5, 7) };
+            line.SetResourceReference(Border.BackgroundProperty, "BorderBrush");
+            return line;
+        }
+        foreach (var (kind, name, icon) in new (InlineTool, string, string)[]
+        {
+            (InlineTool.Select, "选择/移动", "cursor"), (InlineTool.Rectangle, "矩形", "rectangle"), (InlineTool.Ellipse, "椭圆", "ellipse"),
+            (InlineTool.Arrow, "箭头", "arrow"), (InlineTool.Pen, "画笔", "pen"), (InlineTool.Text, "文字", "text"),
+            (InlineTool.Mosaic, "马赛克", "mosaic"), (InlineTool.Range, "调整范围", "crop")
+        })
+        {
+            var toolButton = ToolbarButton(name, icon, () => SelectTool(kind), iconOnly: true);
+            toolButtons[kind] = toolButton;
+            tools.Children.Add(toolButton);
+        }
+        undoButton = ToolbarButton("撤销", "undo", () => Undo(), iconOnly: true);
+        redoButton = ToolbarButton("重做", "redo", () => Redo(), iconOnly: true);
+        deleteButton = ToolbarButton("删除对象", "close", () => DeleteSelected());
+        var pinButton = ToolbarButton("贴图", "pin", () => _ = PinAsync());
+        var copyButton = ToolbarButton("复制", "copy", () => _ = CopyAsync());
+        var saveButton = ToolbarButton("保存…", "save", () => _ = SaveAsync());
+        var advancedButton = ToolbarButton("高级编辑", "layers", () => _ = OpenAdvancedAsync(), iconOnly: true);
+        var closeButton = ToolbarButton("关闭", "close", CancelSession, iconOnly: true);
+        outputButtons.AddRange([pinButton, copyButton, saveButton, advancedButton]);
+        tools.Children.Add(Separator());
+        tools.Children.Add(undoButton);
+        tools.Children.Add(redoButton);
+        tools.Children.Add(Separator());
+        tools.Children.Add(pinButton);
+        tools.Children.Add(copyButton);
+        tools.Children.Add(saveButton);
+        tools.Children.Add(advancedButton);
+        tools.Children.Add(closeButton);
+        pinButton.ToolTip = "贴图（Ctrl+T）";
+        copyButton.ToolTip = "复制（Enter / Ctrl+C）";
+        saveButton.ToolTip = "保存（Ctrl+S）";
+        undoButton.ToolTip = "撤销（Ctrl+Z）";
+        redoButton.ToolTip = "重做（Ctrl+Y）";
+        advancedButton.ToolTip = "打开完整编辑器：裁剪、旋转与更多工具";
+        toolButtons[InlineTool.Range].ToolTip = "调整/重选范围：保留冻结画面和标注（R）";
+        if (UiTheme.Style("PrimaryButton") is { } primaryStyle) copyButton.Style = primaryStyle;
+
+        foreach (var (name, color) in Palette)
+        {
+            var swatch = new Button
+            {
+                Width = 22, Height = 22, MinHeight = 22, Padding = new Thickness(0), Margin = new Thickness(2),
+                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)), BorderThickness = new Thickness(1)
+            };
+            AutomationProperties.SetName(swatch, $"颜色 {name} {color}");
+            swatch.Click += (_, _) => ApplyColor(color);
+            palettePanel.Children.Add(swatch);
+        }
+        thicknessBox = NumberCombo([1, 2, 3, 4, 6, 8, 12, 16, 24, 32], currentThickness, 62);
+        AutomationProperties.SetName(thicknessBox, "线宽");
+        fontSizeBox = NumberCombo([12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96], currentFontSize, 62);
+        AutomationProperties.SetName(fontSizeBox, "字号");
+        fontFamilyBox = new ComboBox { IsEditable = true, Width = 150, Margin = new Thickness(2, 0, 2, 0) };
+        foreach (var family in new[] { DefaultFontFamily, "Segoe UI", "Arial", "Consolas", "SimSun" }) fontFamilyBox.Items.Add(family);
+        fontFamilyBox.Text = currentFontFamily;
+        AutomationProperties.SetName(fontFamilyBox, "字体");
+        EnsureEditableCombo(thicknessBox);
+        EnsureEditableCombo(fontSizeBox);
+        EnsureEditableCombo(fontFamilyBox);
+        propertyStrip = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
+        propertyStrip.Children.Add(palettePanel);
+        propertyStrip.Children.Add(colorBox);
+        AutomationProperties.SetName(colorBox, "颜色值");
+        colorBox.ToolTip = "颜色：#RRGGBB，例如 #2563EB";
+        propertyStrip.Children.Add(thicknessLabel);
+        propertyStrip.Children.Add(thicknessBox);
+        propertyStrip.Children.Add(fontSizeLabel);
+        propertyStrip.Children.Add(fontSizeBox);
+        propertyStrip.Children.Add(fontFamilyLabel);
+        propertyStrip.Children.Add(fontFamilyBox);
+        propertyStrip.Children.Add(deleteButton);
+        propertyStrip.Children.Add(rangeLabel);
+
+        var toolPanel = new StackPanel();
+        toolPanel.Children.Add(tools);
+        toolPanel.Children.Add(propertyStrip);
+        toolPanel.Children.Add(message);
+        toolPanel.Children.Add(previewStatus);
+        AutomationProperties.SetName(previewStatus, "预览生成状态");
+        AutomationProperties.SetName(previewWaitLabel, "预览保护占位提示");
+        UiTheme.SetThemeBrush(previewStatus, TextBlock.ForegroundProperty, "ForegroundBrush", Colors.White);
+        if (session.Source.Warnings.Count > 0)
+        {
+            var warning = new TextBlock
+            {
+                Text = string.Join(" ", session.Source.Warnings.Select(item => item.Message)),
+                TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 4, 0, 0)
+            };
+            UiTheme.SetThemeBrush(warning, TextBlock.ForegroundProperty, "WarningBrush", Color.FromRgb(180, 83, 9));
+            AutomationProperties.SetName(warning, "截图限制提示");
+            toolPanel.Children.Add(warning);
+        }
+        toolbar = new Border
+        {
+            Child = new ScrollViewer { Content = toolPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 6, 8, 6), Width = ToolbarWidth
+        };
+        UiTheme.SetThemeBrush(toolbar, Border.BackgroundProperty, "SurfaceBrush", Color.FromRgb(38, 40, 47));
+        UiTheme.SetThemeBrush(toolbar, Border.BorderBrushProperty, "BorderStrongBrush", Color.FromRgb(71, 85, 105));
+        UiTheme.SetThemeBrush(message, TextBlock.ForegroundProperty, "ForegroundBrush", Colors.White);
+        foreach (var label in new[] { thicknessLabel, fontSizeLabel, fontFamilyLabel, rangeLabel })
+            UiTheme.SetThemeBrush(label, TextBlock.ForegroundProperty, "ForegroundBrush", Colors.White);
+        message.SetBinding(ToolTipProperty, new Binding(nameof(TextBlock.Text)) { Source = message });
+
+        for (int index = 0; index < cropHandles.Length; index++)
+        {
+            var handle = new Rectangle
+            {
+                Width = HandleSize, Height = HandleSize, Fill = Brushes.White,
+                Stroke = new SolidColorBrush(Color.FromRgb(45, 212, 191)), StrokeThickness = 1.5,
+                Visibility = Visibility.Collapsed, IsHitTestVisible = false
+            };
+            cropHandles[index] = handle;
+        }
+        for (int index = 0; index < selectionHandles.Length; index++)
+            selectionHandles[index] = new Rectangle
+            {
+                Width = 6, Height = 6, Fill = Brushes.White,
+                Stroke = outline.Stroke, StrokeThickness = 1,
+                Visibility = Visibility.Collapsed, IsHitTestVisible = false
+            };
+
+        var root = new Canvas();
+        UiTheme.SetThemeBrush(inputBridge, Shape.FillProperty, "SurfaceBrush", Color.FromRgb(38, 40, 47));
+        root.Children.Add(inputBridge);
+        root.Children.Add(rangeExpansionShade);
+        root.Children.Add(preview);
+        root.Children.Add(previewWait);
+        root.Children.Add(previewWaitLabel);
+        root.Children.Add(outline);
+        root.Children.Add(gestureSurface);
+        root.Children.Add(cropShade);
+        root.Children.Add(cropBox);
+        root.Children.Add(selectionBox);
+        foreach (var cropHandle in cropHandles) root.Children.Add(cropHandle);
+        foreach (var selectionHandle in selectionHandles) root.Children.Add(selectionHandle);
+        root.Children.Add(toolbar);
+        Content = root;
+
+        SourceInitialized += (_, _) =>
+        {
+            sourceEntered = QuickStartupStamp.Capture();
+            handle = new WindowInteropHelper(this).Handle;
+            // This transient surface replaces the frozen selection immediately.
+            // A compositor opening transition only delays its first usable frame.
+            int disableTransitions = 1;
+            _ = DwmSetWindowAttribute(handle, 3, ref disableTransitions, sizeof(int));
+            HwndSource.FromHwnd(handle)?.AddHook(WindowHook);
+            // Use the HWND's actual DPI for its first measure and native placement.
+            dpi = geometry.GetDpiForWindow(handle);
+            scale = dpi / 96d;
+            SourceVisualScale = VisualTreeHelper.GetDpi(this).DpiScaleX;
+            RefreshLayout();
+            sourceReturned = QuickStartupStamp.Capture();
+        };
+        toolbar.SizeChanged += (_, args) =>
+        {
+            if (!placing && !finished &&
+                (ArrangedPixels(args.NewSize.Width, scale) != toolbarBounds.Width ||
+                 ArrangedPixels(args.NewSize.Height, scale) != toolbarBounds.Height))
+            {
+                SizeChangedLayoutPasses++;
+                RefreshLayout();
+            }
+        };
+        Loaded += (_, _) =>
+        {
+            if (finished) return;
+            loadedEntered = QuickStartupStamp.Capture();
+            uint actualDpi = geometry.GetDpiForWindow(handle);
+            LoadedLayoutState = new { actualDpi, dpi, visualScale = VisualTreeHelper.GetDpi(this).DpiScaleX,
+                toolbar.ActualWidth, toolbar.ActualHeight, toolbar.DesiredSize, toolbarBounds,
+                toolbar.IsMeasureValid, toolbar.IsArrangeValid, nativeBoundsMatch = NativeBoundsMatch() };
+            // SourceInitialized already measured and placed this surface. Avoid repeating
+            // display enumeration and a complete toolbar measure for an unchanged layout.
+            // Native bounds and actual toolbar size also catch changes made by WPF on Show.
+            LoadedLayoutReused = actualDpi == dpi && NativeBoundsMatch() &&
+                ArrangedPixels(toolbar.ActualWidth, scale) == toolbarBounds.Width &&
+                ArrangedPixels(toolbar.ActualHeight, scale) == toolbarBounds.Height;
+            dpi = actualDpi;
+            scale = actualDpi / 96d;
+            if (!LoadedLayoutReused) RefreshLayout();
+            keyboardFocusSetOnLoaded = IsVisible && ReferenceEquals(Keyboard.Focus(this), this);
+            loadedReturned = QuickStartupStamp.Capture();
+        };
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (finished) return;
+            uint actualDpi = geometry.GetDpiForWindow(handle);
+            // SourceInitialized may have already placed and measured at this DPI
+            // before WPF dispatches its initial DPI notification. Do not invalidate
+            // a complete layout again; genuine DPI/size/bounds changes still reflow.
+            if (actualDpi == dpi && VisualTreeHelper.GetDpi(this).DpiScaleX == scale &&
+                NativeBoundsMatch() && toolbar.IsMeasureValid && toolbar.IsArrangeValid &&
+                ArrangedPixels(toolbar.ActualWidth, scale) == toolbarBounds.Width &&
+                ArrangedPixels(toolbar.ActualHeight, scale) == toolbarBounds.Height)
+            {
+                DpiChangedLayoutSkipped++;
+                return;
+            }
+            dpi = actualDpi; scale = dpi / 96d;
+            DpiChangedLayoutPasses++;
+            RefreshLayout();
+        }));
+        Activated += (_, _) => activated = QuickStartupStamp.Capture();
+        Deactivated += (_, _) => { if (started && !finished && !suppressDeactivate) CancelSession(); };
+        Closing += (_, e) =>
+        {
+            if (!finished && IsOutputPending) { e.Cancel = true; CancelSession(); }
+        };
+        Closed += (_, _) => ReleaseSurface();
+        PreviewMouseLeftButtonDown += OnMouseDown;
+        PreviewMouseMove += OnMouseMove;
+        PreviewMouseLeftButtonUp += OnMouseUp;
+        PreviewKeyDown += OnPreviewKeyDown;
+        LostMouseCapture += (_, args) =>
+        {
+            if (ReferenceEquals(args.OriginalSource, this) && (dragging || pendingCrop is not null)) CancelGesture();
+        };
+        colorBox.LostKeyboardFocus += (_, _) => ApplyColor(colorBox.Text);
+        thicknessBox.SelectionChanged += (_, _) => ApplyThickness(thicknessBox.SelectedItem as string ?? thicknessBox.Text);
+        thicknessBox.LostKeyboardFocus += (_, _) => ApplyThickness(thicknessBox.Text);
+        thicknessBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyThickness(thicknessBox.Text); e.Handled = true; } };
+        fontSizeBox.SelectionChanged += (_, _) => ApplyFontSize(fontSizeBox.SelectedItem as string ?? fontSizeBox.Text);
+        fontSizeBox.LostKeyboardFocus += (_, _) => ApplyFontSize(fontSizeBox.Text);
+        fontSizeBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyFontSize(fontSizeBox.Text); e.Handled = true; } };
+        fontFamilyBox.SelectionChanged += (_, _) => ApplyFontFamily(fontFamilyBox.SelectedItem as string ?? fontFamilyBox.Text);
+        fontFamilyBox.LostKeyboardFocus += (_, _) => ApplyFontFamily(fontFamilyBox.Text);
+        session.Document.Changed += OnDocumentChanged;
+        // Initialize context visibility before the first HWND measure. Otherwise every font,
+        // range and object control is measured once, then removed and measured again on Loaded.
+        SelectTool(InlineTool.Rectangle);
+        chromeReady = QuickStartupStamp.Capture();
+    }
+
+    internal bool PreparedBeforeSelection { get; private set; }
+
+    internal void PrepareNativeSurface()
+    {
+        Dispatcher.VerifyAccess();
+        if (started || finished) throw new InvalidOperationException("Only an unused quick editor can be prepared.");
+        nint preparedHandle = new WindowInteropHelper(this).EnsureHandle();
+        Visibility = Visibility.Hidden;
+        // Realize and measure the controls while the native window is still hidden.
+        // EnsureHandle alone leaves WPF's visual attachment until Show.
+        if (HwndSource.FromHwnd(preparedHandle) is { } source) source.RootVisual = this;
+        UpdateLayout();
+        PreparedBeforeSelection = true;
+    }
+
+    internal void BindPreparedSession(CaptureSession selectedSession, QuickEditServices selectedServices)
+    {
+        Dispatcher.VerifyAccess();
+        if (!PreparedBeforeSelection || started || finished || IsVisible)
+            throw new InvalidOperationException("The prepared editor has already been used.");
+        ArgumentNullException.ThrowIfNull(selectedSession);
+        ArgumentNullException.ThrowIfNull(selectedServices);
+        var selectedBitmap = ImageTransfer.ToBitmap(selectedSession.Region);
+        var selectedRendering = new AnnotationRenderService(selectedBitmap);
+        session.Document.Changed -= OnDocumentChanged;
+        rendering.CancelPreview();
+        session.Close();
+        session = selectedSession; services = selectedServices;
+        sourceBitmap = selectedBitmap; rendering = selectedRendering;
+        session.Document.Changed += OnDocumentChanged;
+        Render();
+    }
+
+    public Task<InlineEditOutcome> RunAsync(CancellationToken cancellationToken = default)
+    {
+        if (started) return completion.Task;
+        started = true;
+        sessionToken = cancellationToken;
+        if (cancellationToken.IsCancellationRequested)
+        {
+            Finish(InlineEditOutcomeKind.Cancelled, "已取消截图，未产生输出。");
+            return completion.Task;
+        }
+        sessionCancellation = cancellationToken.Register(() =>
+        {
+            if (!Dispatcher.HasShutdownStarted) Dispatcher.BeginInvoke(new Action(CancelSession));
+        });
+        showEntered = QuickStartupStamp.Capture();
+        try
+        {
+            // Initialize placement and the native region while the HWND is hidden.
+            // The selection flow may have prepared this hidden HWND already. Show
+            // only attaches the selected pixels after the final bounds are installed.
+            new WindowInteropHelper(this).EnsureHandle();
+            Show();
+            if (PreparedBeforeSelection && !finished)
+                keyboardFocusSetOnLoaded = ReferenceEquals(Keyboard.Focus(this), this);
+        }
+        catch
+        {
+            finished = true;
+            result = new(InlineEditOutcomeKind.Cancelled, null, "快捷编辑窗口无法显示，未产生输出。");
+            try { Close(); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                // SourceInitialized can fail while WPF is still constructing the
+                // surface. Dispose that partially constructed HWND if Close cannot.
+                if (handle != 0) HwndSource.FromHwnd(handle)?.Dispose();
+            }
+            finally { ReleaseSurface(); }
+            throw;
+        }
+        showReturned = QuickStartupStamp.Capture();
+        return completion.Task;
+    }
+
+    private void ReleaseSurface()
+    {
+        if (surfaceReleased) return;
+        surfaceReleased = true;
+        session.Document.Changed -= OnDocumentChanged;
+        documentRenderOperation?.Abort();
+        documentRenderOperation = null;
+        sessionCancellation.Dispose();
+        ++previewGeneration;
+        rendering.CancelPreview();
+        if (handle != 0 && HwndSource.FromHwnd(handle) is { IsDisposed: false } source) source.RemoveHook(WindowHook);
+        session.Close();
+        completion.TrySetResult(result ?? new InlineEditOutcome(InlineEditOutcomeKind.Cancelled, null, "已取消截图，未产生输出。"));
+    }
+
+    public Task CleanupTask => Task.WhenAll(outputTask, previewTask, retiredPreviewTasks);
+    internal Task PreviewReady => previewTask;
+    internal bool IsPreviewPending => previewWait.Visibility == Visibility.Visible;
+
+    internal bool IsOutputPending => outputCancellation is not null;
+
+    public void CancelSession()
+    {
+        if (finished) return;
+        if (IsOutputPending)
+        {
+            cancelAfterOutput = true;
+            outputCancellation!.Cancel();
+            ShowNotice("正在取消输出并等待清理…");
+            return;
+        }
+        CancelGesture();
+        CancelText();
+        Finish(InlineEditOutcomeKind.Cancelled, "已取消截图，未产生输出。");
+    }
+
+    internal CaptureSession Session => session;
+
+    internal PixelRect WindowBounds => windowBounds;
+    internal PixelRect ToolbarBounds => toolbarBounds;
+
+    // Protect the short adjacent image-to-toolbar corridor, not the entire desktop.
+    // Deliberately moving the bar far away leaves normal app switching available.
+    internal PixelRect InputBridgeBounds
+    {
+        get
+        {
+            var image = session.Selection;
+            int left = Math.Max(image.X, toolbarBounds.X), right = Math.Min(image.Right, toolbarBounds.Right);
+            int top = toolbarBounds.Y >= image.Bottom ? image.Bottom : toolbarBounds.Bottom;
+            int bottom = toolbarBounds.Y >= image.Bottom ? toolbarBounds.Y : image.Y;
+            if (right > left && bottom > top && bottom - top <= Math.Ceiling(16 * scale))
+                return new(left, top, right - left, bottom - top);
+            return new(0, 0, 0, 0);
+        }
+    }
+
+    internal double Scale => scale;
+
+    /// <summary>Exported pixels honour the current range; the frozen region is never re-captured.</summary>
+    internal BitmapSource Compose() => new AnnotationRenderer(sourceBitmap).Render(session.Document);
+
+    /// <summary>Preview of the whole frozen region, independent of the export range.</summary>
+    internal BitmapSource PreviewSource() => new AnnotationRenderer(sourceBitmap).RenderSource(session.Document, movingPreview, movingOriginal?.Id);
+
+    internal AnnotationObject? Selected => selectedId is null ? null : session.Document.Items.FirstOrDefault(x => x.Id == selectedId);
+
+    private Button ToolbarButton(string text, string icon, Action action, bool iconOnly = false)
+    {
+        var button = new Button { Content = text, MinHeight = 34, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(1), ToolTip = text,
+            Style = UiTheme.Style("GhostButton") };
+        if (iconOnly)
+        {
+            button.Width = button.Height = 34;
+            button.Padding = new Thickness(6);
+            var glyph = new Path { Data = UiTheme.GeometryFor(icon), Width = 18, Height = 18, Stretch = Stretch.Uniform };
+            glyph.SetBinding(Shape.FillProperty, new Binding(nameof(Foreground)) { Source = button });
+            button.Content = glyph;
+        }
+        else UiTheme.SetButtonIcon(button, icon);
+        AutomationProperties.SetName(button, text);
+        button.Click += (_, _) => action();
+        ToolTipService.SetInitialShowDelay(button, 350);
+        return button;
+    }
+
+    private void SelectTool(InlineTool kind)
+    {
+        if (IsOutputPending || finished) return;
+        CancelGesture();
+        if (textEditor is { } activeText) CommitText(activeText);
+        InlineTool previousTool = tool;
+        tool = kind;
+        Cursor = kind == InlineTool.Select ? Cursors.Arrow : Cursors.Cross;
+        stroke.Clear();
+        movingOriginal = null;
+        movingPreview = null;
+        pendingCrop = null;
+        pendingCropHandle = -1;
+        if (kind != InlineTool.Select) selectedId = null;
+        if (kind == InlineTool.Mosaic && !thicknessTouched)
+        {
+            currentThickness = MosaicThickness;
+            SetThicknessControl(MosaicThickness);
+        }
+        foreach (var (candidate, button) in toolButtons)
+        {
+            AutomationProperties.SetItemStatus(button, candidate == kind ? "已选择" : string.Empty);
+            if (!toolStylesInitialized || (previousTool != kind && (candidate == previousTool || candidate == kind)))
+                UiTheme.SetThemeBrush(button, Control.BackgroundProperty, candidate == kind ? "SelectionBrush" : "SurfaceBrush",
+                    candidate == kind ? Color.FromRgb(35, 74, 80) : Color.FromRgb(15, 23, 42));
+            // Dynamic resources already react to theme changes; unrelated tools do not
+            // need their expressions removed and recreated on every selection.
+            if (!toolStylesInitialized)
+                UiTheme.SetThemeBrush(button, Control.ForegroundProperty, "ForegroundBrush", Colors.White);
+        }
+        toolStylesInitialized = true;
+        StatusMessage = kind switch
+        {
+            InlineTool.Select => "选择/移动：点击已有标注进行选择，拖动可移动，Delete 删除。",
+            InlineTool.Ellipse => "椭圆工具：在选区内拖动即可画出椭圆。",
+            InlineTool.Arrow => "箭头工具：从起点拖到终点画出箭头。",
+            InlineTool.Pen => "画笔工具：在选区内自由绘制。",
+            InlineTool.Text => "文字工具：在选区内点击即可直接输入文字。",
+            InlineTool.Mosaic => "马赛克工具：拖动选择要遮挡的区域。",
+            InlineTool.Range => "调整范围：拖动边缘、角点或内部，可在冻结屏幕内扩大或移动范围。",
+            _ => "矩形工具：在选区内拖动即可画出矩形。"
+        };
+        Render();
+    }
+
+    /// <summary>Re-measures the toolbar and re-places the window when the contextual property row changes size.</summary>
+    private void RefreshLayout()
+    {
+        // Native placement can synchronously raise Loaded/DPI/size notifications.
+        // The outer pass owns the complete placement/layout/region transaction.
+        if (handle == 0 || placing || shaping) return;
+        LayoutPassCount++;
+        Place();
+        LayoutContent();
+    }
+
+    private bool NativeBoundsMatch() => nativeBoundsInitialized && GetWindowRect(handle, out var actual) &&
+        actual.Left == windowBounds.X && actual.Top == windowBounds.Y &&
+        actual.Right == windowBounds.Right && actual.Bottom == windowBounds.Bottom;
+
+    // UseLayoutRounding has already aligned arranged sizes to device pixels. Applying
+    // Ceiling again turns floating-point round-off above an integer into a false resize.
+    private static int ArrangedPixels(double dips, double dpiScale) => (int)Math.Round(dips * dpiScale);
+
+    private void Place()
+    {
+        if (handle == 0 || placing) return;
+        placing = true;
+        try
+        {
+        PixelRect selection = session.Selection;
+        PixelRect proposed = pendingCrop is { } pending ? GlobalRange(pending) : selection;
+        var displays = geometry.GetDisplays();
+        var monitor = displays.OrderByDescending(display =>
+        {
+            var intersection = proposed.Intersect(display.Bounds);
+            return (long)intersection.Width * intersection.Height;
+        }).First();
+        int margin = Math.Min((int)Math.Round(8 * scale), Math.Min(monitor.WorkingArea.Width, monitor.WorkingArea.Height) / 4);
+        toolbar.Width = Math.Max(1, Math.Min(ToolbarWidth, (monitor.WorkingArea.Width - margin * 2) / scale));
+        rangeLabel.MaxWidth = Math.Max(1, toolbar.Width - 36);
+        toolbar.MaxHeight = Math.Max(1, (monitor.WorkingArea.Height - margin * 2) / scale);
+        toolbar.Measure(new Size(toolbar.Width, toolbar.MaxHeight));
+        toolbarBounds = CalculateToolbarBounds(proposed, monitor.WorkingArea,
+            (int)Math.Ceiling(toolbar.Width * scale), (int)Math.Ceiling(toolbar.DesiredSize.Height * scale),
+            (int)Math.Round(ToolbarGap * scale), margin);
+        if (toolbarPosition is { } position)
+        {
+            toolbarBounds = new PixelRect(
+                Math.Clamp(position.X, monitor.WorkingArea.X + margin, monitor.WorkingArea.Right - margin - toolbarBounds.Width),
+                Math.Clamp(position.Y, monitor.WorkingArea.Y + margin, monitor.WorkingArea.Bottom - margin - toolbarBounds.Height),
+                toolbarBounds.Width, toolbarBounds.Height);
+            toolbarPosition = toolbarBounds.Origin;
+        }
+        int left = Math.Min(Math.Min(selection.X, proposed.X), toolbarBounds.X);
+        int top = Math.Min(Math.Min(selection.Y, proposed.Y), toolbarBounds.Y);
+        int right = Math.Max(Math.Max(selection.Right, proposed.Right), toolbarBounds.Right);
+        int bottom = Math.Max(Math.Max(selection.Bottom, proposed.Bottom), toolbarBounds.Bottom);
+        windowBounds = new PixelRect(left, top, right - left, bottom - top);
+        if (!NativeBoundsMatch())
+        {
+            ProtectNativeResize();
+            if (!SetWindowPos(handle, new nint(-1), windowBounds.X, windowBounds.Y, windowBounds.Width, windowBounds.Height, 0x0010))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法定位快捷编辑窗口。");
+            nativeBoundsInitialized = true;
+            NativePlacementCount++;
+        }
+        }
+        finally { placing = false; }
+    }
+
+    private void ProtectNativeResize()
+    {
+        if (shapedRectangles.Length == 0) return; // The initial ordinary HWND is already opaque.
+        if (!GetWindowRect(handle, out var previous)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        // Position and region are separate Win32 calls. Until the final precise
+        // region is applied, protect both old and new extents with an opaque
+        // surface so a compositor frame between those calls cannot expose live
+        // desktop pixels in a newly expanded range. No additional paint is queued.
+        nint guard = CreateRectRgn(0, 0, Math.Max(previous.Right - previous.Left, windowBounds.Width),
+            Math.Max(previous.Bottom - previous.Top, windowBounds.Height));
+        if (guard == 0) throw new Win32Exception("无法保护待调整的截图区域。");
+        try
+        {
+            if (SetWindowRgn(handle, guard, false) == 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法保护待调整的截图区域。");
+            guard = 0;
+            shapedRectangles = []; // Force the precise region after placement/layout.
+        }
+        finally { if (guard != 0) DeleteObject(guard); }
+    }
+
+    internal static PixelRect CalculateToolbarBounds(PixelRect selection, PixelRect workArea, int width, int height, int gap, int margin)
+    {
+        margin = Math.Clamp(margin, 0, Math.Min(workArea.Width, workArea.Height) / 4);
+        var available = new PixelRect(workArea.X + margin, workArea.Y + margin,
+            Math.Max(1, workArea.Width - margin * 2), Math.Max(1, workArea.Height - margin * 2));
+        width = Math.Clamp(width, 1, available.Width);
+        height = Math.Clamp(height, 1, available.Height);
+        int top = selection.Bottom + gap;
+        if (top + height > available.Bottom)
+            top = selection.Y - gap - height >= available.Y ? selection.Y - gap - height : available.Bottom - height;
+        return new PixelRect(Math.Clamp(selection.X, available.X, available.Right - width),
+            Math.Clamp(top, available.Y, available.Bottom - height), width, height);
+    }
+
+    private void LayoutContent()
+    {
+        PixelRect selection = session.Selection;
+        double left = (selection.X - windowBounds.X) / scale;
+        double top = (selection.Y - windowBounds.Y) / scale;
+        double width = selection.Width / scale;
+        double height = selection.Height / scale;
+        Canvas.SetLeft(preview, left);
+        Canvas.SetTop(preview, top);
+        preview.Width = width;
+        preview.Height = height;
+        Canvas.SetLeft(previewWait, left);
+        Canvas.SetTop(previewWait, top);
+        previewWait.Width = width;
+        previewWait.Height = height;
+        previewWaitLabel.Width = Math.Max(1, width - 24);
+        Canvas.SetLeft(previewWaitLabel, left + 12);
+        Canvas.SetTop(previewWaitLabel, top + Math.Max(8, (height - 44) / 2));
+        previewWaitLabel.Visibility = IsPreviewPending && width >= 240 && height >= 70 ? Visibility.Visible : Visibility.Collapsed;
+        Canvas.SetLeft(outline, left);
+        Canvas.SetTop(outline, top);
+        outline.Width = width;
+        outline.Height = height;
+        Canvas.SetLeft(toolbar, (toolbarBounds.X - windowBounds.X) / scale);
+        Canvas.SetTop(toolbar, (toolbarBounds.Y - windowBounds.Y) / scale);
+        PixelRect bridge = InputBridgeBounds;
+        inputBridge.Visibility = bridge.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+        Canvas.SetLeft(inputBridge, (bridge.X - windowBounds.X) / scale);
+        Canvas.SetTop(inputBridge, (bridge.Y - windowBounds.Y) / scale);
+        inputBridge.Width = bridge.Width / scale;
+        inputBridge.Height = bridge.Height / scale;
+        UpdateGestureVisual();
+        UpdateSelectionVisuals();
+        UpdateCropVisuals();
+        UpdateWindowRegion();
+    }
+
+    private void SetPreviewPending(bool pending)
+    {
+        previewWait.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        previewStatus.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        if (pending)
+        {
+            previewWaitLabel.Text = "正在生成遮挡预览\n复制 / 保存会等待完成";
+            previewStatus.Text = "正在生成遮挡预览，复制 / 保存会等待完成。";
+        }
+        previewWaitLabel.Visibility = pending && previewWait.Width >= 240 && previewWait.Height >= 70
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateWindowRegion()
+    {
+        if (handle == 0 || !nativeBoundsInitialized || placing || shaping || finished) return;
+        var rectangles = new List<PixelRect>();
+        // Keep the outline's outer half and each visible handle, including the
+        // halves in the gap. The OS clips regions at the current HWND bounds.
+        AddGlobal(session.Selection, (int)Math.Ceiling(scale));
+        if (!InputBridgeBounds.IsEmpty) AddGlobal(InputBridgeBounds, 0);
+        if (pendingCrop is { } pending) AddGlobal(GlobalRange(pending), (int)Math.Ceiling(scale));
+        foreach (var visual in cropHandles.Concat(selectionHandles)) AddVisual(visual);
+        if (textEditor is not null) AddVisual(textEditor);
+        var localToolbar = new PixelRect(toolbarBounds.X - windowBounds.X, toolbarBounds.Y - windowBounds.Y,
+            toolbarBounds.Width, toolbarBounds.Height);
+        int diameter = Math.Max(1, (int)Math.Round(toolbar.CornerRadius.TopLeft * 2 * scale));
+        if (shapedToolbar == localToolbar && shapedCornerDiameter == diameter && shapedRectangles.SequenceEqual(rectangles)) return;
+        shaping = true;
+        nint region = CreateRectRgn(0, 0, 0, 0);
+        if (region == 0) { shaping = false; throw new Win32Exception("无法创建快捷编辑窗口区域。"); }
+        try
+        {
+            foreach (var rectangle in rectangles)
+                Union(CreateRectRgn(rectangle.X, rectangle.Y, rectangle.Right, rectangle.Bottom));
+            Union(CreateRectRgn(localToolbar.X, localToolbar.Y, localToolbar.Right + 1, localToolbar.Bottom + 1));
+            if (SetWindowRgn(handle, region, IsVisible) == 0)
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法设置快捷编辑窗口区域。");
+            region = 0; // SetWindowRgn transfers ownership to Windows on success.
+            shapedRectangles = rectangles.ToArray();
+            shapedToolbar = localToolbar;
+            shapedCornerDiameter = diameter;
+        }
+        finally { if (region != 0) DeleteObject(region); shaping = false; }
+
+        void AddGlobal(PixelRect bounds, int padding) => rectangles.Add(new(bounds.X - windowBounds.X - padding,
+            bounds.Y - windowBounds.Y - padding, bounds.Width + padding * 2, bounds.Height + padding * 2));
+        void AddVisual(FrameworkElement visual)
+        {
+            if (visual.Visibility != Visibility.Visible) return;
+            double width = double.IsNaN(visual.Width) ? visual.ActualWidth : visual.Width;
+            double height = double.IsNaN(visual.Height) ? visual.ActualHeight : visual.Height;
+            if (width <= 0 || height <= 0) return;
+            int x = (int)Math.Floor(Canvas.GetLeft(visual) * scale), y = (int)Math.Floor(Canvas.GetTop(visual) * scale);
+            rectangles.Add(new(x, y, (int)Math.Ceiling(width * scale) + 1, (int)Math.Ceiling(height * scale) + 1));
+        }
+        void Union(nint part)
+        {
+            if (part == 0) throw new Win32Exception("无法创建快捷编辑窗口区域。");
+            try { if (CombineRgn(region, region, part, 2) == 0) throw new Win32Exception("无法合并快捷编辑窗口区域。"); }
+            finally { DeleteObject(part); }
+        }
+    }
+
+    private void Render()
+    {
+        documentRenderOperation?.Abort();
+        documentRenderOperation = null;
+        long generation = ++previewGeneration;
+        if (!session.Document.HasEdits && movingPreview is null)
+        {
+            rendering.CancelPreview();
+            preview.Source = sourceBitmap;
+            SetPreviewPending(false);
+        }
+        else
+        {
+            // Clear the previous image synchronously before queuing new privacy work.
+            preview.Source = null;
+            SetPreviewPending(true);
+            previewTask = PreparePreviewAsync(generation, session.Revision);
+        }
+        undoButton.IsEnabled = !IsOutputPending && session.Document.CanUndo;
+        redoButton.IsEnabled = !IsOutputPending && session.Document.CanRedo;
+        UpdatePropertyStrip();
+        UpdateSelectionVisuals();
+        UpdateCropVisuals();
+        RefreshLayout();
+    }
+
+    private void OnDocumentChanged(object? sender, EventArgs args)
+    {
+        if (finished || changingRangeBacking) return;
+        // Hide stale pixels immediately, including direct Undo/Redo and privacy edits.
+        // Normal commands call Render themselves and cancel this coalesced fallback.
+        ++previewGeneration;
+        rendering.CancelPreview();
+        preview.Source = null;
+        SetPreviewPending(true);
+        if (documentRenderOperation is null && !IsOutputPending)
+            documentRenderOperation = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                documentRenderOperation = null;
+                if (!finished && !IsOutputPending) Render();
+            }));
+    }
+
+    private async Task PreparePreviewAsync(long generation, int revision)
+    {
+        try
+        {
+            // A vector move prepares its stationary background once. Pointer updates
+            // only redraw the lightweight shared vector geometry. Privacy moves keep
+            // the old protected composition underneath an opaque new mask.
+            Guid? excluded = dragging && movingOriginal is { Kind: not (AnnotationKind.Mosaic or AnnotationKind.Blur) }
+                ? movingOriginal.Id : null;
+            var drawing = await rendering.PreviewSourceAsync(session.Document, null, excluded);
+            if (finished || generation != previewGeneration || revision != session.Revision) return;
+            var image = new DrawingImage(drawing);
+            image.Freeze();
+            preview.Source = image;
+            SetPreviewPending(false);
+            RefreshLayout();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (finished || generation != previewGeneration) return;
+            ShowNotice("预览暂时无法生成，请撤销最近修改后重试：" + UiErrors.Describe(error));
+            previewStatus.Text = "遮挡预览生成失败，当前保护占位继续隐藏原始画面。";
+            previewWaitLabel.Text = "遮挡预览生成失败\n保护占位继续隐藏原始画面";
+            // The opaque placeholder remains: a stale image must never reveal a new privacy mask.
+        }
+    }
+
+    private void UpdateSelectionVisuals()
+    {
+        if ((movingPreview ?? Selected) is { } selected && tool == InlineTool.Select)
+        {
+            selectionBox.Visibility = Visibility.Visible;
+            selectionBox.Width = selected.Bounds.Width / scale;
+            selectionBox.Height = selected.Bounds.Height / scale;
+            Canvas.SetLeft(selectionBox, PreviewOrigin.X + selected.Bounds.X / scale);
+            Canvas.SetTop(selectionBox, PreviewOrigin.Y + selected.Bounds.Y / scale);
+            for (int index = 0; index < selectionHandles.Length; index++)
+            {
+                var corner = selectionHandles[index];
+                corner.Visibility = Visibility.Visible;
+                Canvas.SetLeft(corner, PreviewOrigin.X + (index is 1 or 2 ? selected.Bounds.Right : selected.Bounds.X) / scale - corner.Width / 2);
+                Canvas.SetTop(corner, PreviewOrigin.Y + (index >= 2 ? selected.Bounds.Bottom : selected.Bounds.Y) / scale - corner.Height / 2);
+            }
+        }
+        else
+        {
+            selectionBox.Visibility = Visibility.Collapsed;
+            foreach (var corner in selectionHandles) corner.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void UpdateCropVisuals()
+    {
+        ImageCrop crop = pendingCrop ?? session.Crop;
+        bool cropped = crop.X > 0.5 || crop.Y > 0.5 || crop.Width < session.Region.Width - 0.5 || crop.Height < session.Region.Height - 0.5;
+        double left = PreviewOrigin.X + crop.X / scale;
+        double top = PreviewOrigin.Y + crop.Y / scale;
+        double width = crop.Width / scale;
+        double height = crop.Height / scale;
+        bool expanding = pendingCrop is not null && !session.Selection.Contains(GlobalRange(crop));
+        if (expanding)
+        {
+            var target = new RectangleGeometry(new Rect(left, top, width, height));
+            var existing = new RectangleGeometry(new Rect(PreviewOrigin.X, PreviewOrigin.Y, session.Region.Width / scale, session.Region.Height / scale));
+            rangeExpansionShade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, target, existing);
+            rangeExpansionShade.Visibility = Visibility.Visible;
+        }
+        else { rangeExpansionShade.Data = null; rangeExpansionShade.Visibility = Visibility.Collapsed; }
+        if (cropped || tool == InlineTool.Range)
+        {
+            cropBox.Visibility = Visibility.Visible;
+            Canvas.SetLeft(cropBox, left);
+            Canvas.SetTop(cropBox, top);
+            cropBox.Width = width;
+            cropBox.Height = height;
+        }
+        else cropBox.Visibility = Visibility.Collapsed;
+        if (cropped)
+        {
+            var region = new RectangleGeometry(new Rect(PreviewOrigin.X, PreviewOrigin.Y, session.Region.Width / scale, session.Region.Height / scale));
+            var inside = new RectangleGeometry(new Rect(left, top, width, height));
+            cropShade.Data = new CombinedGeometry(GeometryCombineMode.Exclude, region, inside);
+            cropShade.Visibility = Visibility.Visible;
+        }
+        else cropShade.Visibility = Visibility.Collapsed;
+        bool handles = tool == InlineTool.Range;
+        double[] handleX = [left, left + width / 2, left + width, left + width, left + width, left + width / 2, left, left];
+        double[] handleY = [top, top, top, top + height / 2, top + height, top + height, top + height, top + height / 2];
+        for (int index = 0; index < cropHandles.Length; index++)
+        {
+            cropHandles[index].Visibility = handles ? Visibility.Visible : Visibility.Collapsed;
+            Canvas.SetLeft(cropHandles[index], handleX[index] - HandleSize / 2);
+            Canvas.SetTop(cropHandles[index], handleY[index] - HandleSize / 2);
+        }
+    }
+
+    private Point PreviewOrigin => new((session.Selection.X - windowBounds.X) / scale, (session.Selection.Y - windowBounds.Y) / scale);
+
+    private void UpdateGestureVisual()
+    {
+        Canvas.SetLeft(gestureSurface, PreviewOrigin.X);
+        Canvas.SetTop(gestureSurface, PreviewOrigin.Y);
+        gestureSurface.Width = session.Region.Width / scale;
+        gestureSurface.Height = session.Region.Height / scale;
+        gestureSurface.Scale = scale;
+        gestureSurface.Draft = GesturePreview;
+        gestureSurface.InvalidateVisual();
+    }
+
+    private sealed class GestureSurface : FrameworkElement
+    {
+        internal AnnotationObject? Draft;
+        internal double Scale = 1;
+        protected override void OnRender(DrawingContext context)
+        {
+            if (Draft is null) return;
+            context.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
+            context.PushTransform(new ScaleTransform(1 / Scale, 1 / Scale));
+            AnnotationRenderer.DrawGesture(context, Draft);
+            context.Pop(); context.Pop();
+        }
+    }
+
+    private int HitResizeCorner(Point imagePoint)
+    {
+        if (Selected is not { } selected) return -1;
+        double radius = 7 * scale;
+        for (int corner = 0; corner < 4; corner++)
+        {
+            double x = corner is 1 or 2 ? selected.Bounds.Right : selected.Bounds.X;
+            double y = corner >= 2 ? selected.Bounds.Bottom : selected.Bounds.Y;
+            if (Math.Abs(imagePoint.X - x) <= radius && Math.Abs(imagePoint.Y - y) <= radius) return corner;
+        }
+        return -1;
+    }
+
+    private void OnMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (IsWithinToolbar(e.OriginalSource as DependencyObject) || HasOpenPropertyPopup) return;
+        if (IsOutputPending || finished) { e.Handled = true; return; }
+        if (ReferenceEquals(e.OriginalSource, inputBridge)) { e.Handled = true; return; }
+        Point point = e.GetPosition(this);
+        if (textEditing) return;
+        if (tool == InlineTool.Range)
+        {
+            BeginCropDrag(point);
+            e.Handled = pendingCrop is not null;
+            return;
+        }
+        if (!IsInsideImage(point) && !(tool == InlineTool.Select && HitResizeCorner(ToImage(point)) >= 0))
+        {
+            if (tool == InlineTool.Select) SelectObject(null);
+            return;
+        }
+        if (tool == InlineTool.Select)
+        {
+            Point imagePoint = ToImage(point);
+            int corner = HitResizeCorner(imagePoint);
+            var hit = corner >= 0 ? Selected : HitTest(imagePoint);
+            SelectObject(hit?.Id);
+            if (hit is null) { e.Handled = true; return; }
+            if (e.ClickCount >= 2 && hit.Kind == AnnotationKind.Text)
+            {
+                StartTextEdit(hit);
+                e.Handled = true;
+                return;
+            }
+            movingOriginal = hit;
+            movingPreview = hit;
+            moveStartImage = imagePoint;
+            resizeCorner = corner;
+            dragStart = point;
+            dragging = true;
+            CaptureMouse();
+            Render();
+            UpdateGestureVisual();
+            e.Handled = true;
+            return;
+        }
+        if (tool == InlineTool.Text) { StartText(point); e.Handled = true; return; }
+        dragStart = point;
+        stroke.Clear();
+        stroke.Add(point);
+        dragging = true;
+        CaptureMouse();
+        e.Handled = true;
+    }
+
+    private void OnMouseMove(object sender, MouseEventArgs e)
+    {
+        if (IsOutputPending || finished) return;
+        Point point = e.GetPosition(this);
+        if (tool == InlineTool.Range && pendingCrop is not null)
+        {
+            UpdateCropDrag(point);
+            e.Handled = true;
+            return;
+        }
+        if (!dragging)
+        {
+            if (tool == InlineTool.Select && !IsWithinToolbar(e.OriginalSource as DependencyObject))
+                Cursor = HitResizeCorner(ToImage(point)) is 0 or 2 ? Cursors.SizeNWSE
+                    : HitResizeCorner(ToImage(point)) >= 0 ? Cursors.SizeNESW : Cursors.Arrow;
+            return;
+        }
+        if (tool == InlineTool.Select && movingOriginal is not null)
+        {
+            ContinueMove(point);
+            UpdateSelectionVisuals();
+            e.Handled = true;
+            return;
+        }
+        if (tool == InlineTool.Pen)
+        {
+            if (stroke.Count == 0 || (point - stroke[^1]).Length >= 1)
+            {
+                stroke.Add(point);
+            }
+        }
+        drawingPreview = BuildGesture(dragStart, point);
+        UpdateGestureVisual();
+        e.Handled = true;
+    }
+
+    private void OnMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (pendingCrop is not null)
+        {
+            UpdateCropDrag(e.GetPosition(this));
+            CommitCrop();
+            e.Handled = true;
+            return;
+        }
+        if (!dragging) return;
+        if (tool == InlineTool.Select)
+        {
+            ContinueMove(e.GetPosition(this));
+            EndMove();
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            e.Handled = true;
+            return;
+        }
+        dragging = false;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        drawingPreview = null;
+        UpdateGestureVisual();
+        Point point = e.GetPosition(this);
+        if (tool == InlineTool.Pen && (stroke.Count == 0 || (point - stroke[^1]).Length >= 1)) stroke.Add(point);
+        CommitGesture(dragStart, point);
+        e.Handled = true;
+    }
+
+    private bool IsInsideImage(Point point)
+    {
+        PixelRect selection = session.Selection;
+        double left = (selection.X - windowBounds.X) / scale;
+        double top = (selection.Y - windowBounds.Y) / scale;
+        return point.X >= left && point.Y >= top && point.X <= left + selection.Width / scale && point.Y <= top + selection.Height / scale;
+    }
+
+    private bool IsWithinToolbar(DependencyObject? source)
+    {
+        for (DependencyObject? current = source; current is not null; current = ParentOf(current))
+            if (ReferenceEquals(current, toolbar)) return true;
+        return false;
+    }
+
+    private static DependencyObject? ParentOf(DependencyObject current) => current is Visual
+        ? VisualTreeHelper.GetParent(current) : LogicalTreeHelper.GetParent(current);
+
+    private static bool IsTextInput(DependencyObject? source)
+    {
+        for (DependencyObject? current = source; current is not null; current = ParentOf(current))
+            if (current is TextBoxBase or ComboBox or PasswordBox) return true;
+        return false;
+    }
+
+    private bool HasOpenPropertyPopup => thicknessBox.IsDropDownOpen || fontSizeBox.IsDropDownOpen || fontFamilyBox.IsDropDownOpen;
+
+    private bool CancelGesture()
+    {
+        bool hadGesture = dragging || pendingCrop is not null;
+        dragging = false;
+        movingOriginal = movingPreview = null;
+        pendingCrop = cropAtDragStart = null;
+        pendingCropHandle = -1;
+        stroke.Clear();
+        drawingPreview = null;
+        resizeCorner = -1;
+        UpdateGestureVisual();
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        if (hadGesture) Render();
+        return hadGesture;
+    }
+
+    internal void CommitRectangle(Point start, Point end)
+    {
+        if (tool is InlineTool.Select or InlineTool.Range) return;
+        CommitGesture(start, end);
+    }
+
+    private void CommitGesture(Point start, Point end)
+    {
+        if (IsOutputPending || finished) return;
+        if (tool is InlineTool.Select or InlineTool.Range) return;
+        if (tool == InlineTool.Text) { StatusMessage = "文字工具：请点击要输入文字的位置。"; return; }
+        var annotation = BuildGesture(start, end);
+        try
+        {
+            session.Document.Add(annotation);
+            session.MarkChanged();
+            Render();
+            StatusMessage = $"已添加{ToolLabel(tool)}标注（{session.Document.Items.Count} 个）。可直接贴图、复制或保存。";
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or ArgumentOutOfRangeException)
+        {
+            ShowNotice("标注未添加：" + error.Message);
+        }
+    }
+
+    private AnnotationObject BuildGesture(Point start, Point end)
+    {
+        Point imageStart = ToImage(start);
+        Point imageEnd = ToImage(end);
+        IReadOnlyList<Point> points = tool == InlineTool.Pen && stroke.Count >= 2 ? stroke.Select(ToImage).ToArray() : [imageStart, imageEnd];
+        double left = Math.Clamp(Math.Min(points.Min(x => x.X), session.Region.Width - 1), 0, session.Region.Width - 1);
+        double top = Math.Clamp(Math.Min(points.Min(x => x.Y), session.Region.Height - 1), 0, session.Region.Height - 1);
+        double right = Math.Clamp(Math.Max(points.Max(x => x.X), left + 1), left + 1, session.Region.Width);
+        double bottom = Math.Clamp(Math.Max(points.Max(x => x.Y), top + 1), top + 1, session.Region.Height);
+        var bounds = new AnnotationRect(left, top, right - left, bottom - top);
+        var annotation = new AnnotationObject
+        {
+            Kind = AnnotationKindFor(tool), Bounds = bounds, Color = currentColor,
+            StrokeWidth = currentThickness,
+            FontFamily = currentFontFamily, FontSize = currentFontSize
+        };
+        if (tool is InlineTool.Arrow or InlineTool.Pen)
+            annotation = annotation with
+            {
+                Points = points.Select(x => new AnnotationPoint(
+                    Math.Clamp((x.X - left) / bounds.Width, 0, 1), Math.Clamp((x.Y - top) / bounds.Height, 0, 1))).ToArray()
+            };
+        return annotation;
+    }
+
+    private static string ToolLabel(InlineTool kind) => kind switch
+    {
+        InlineTool.Ellipse => "椭圆", InlineTool.Arrow => "箭头", InlineTool.Pen => "画笔",
+        InlineTool.Text => "文字", InlineTool.Mosaic => "马赛克", _ => "矩形"
+    };
+
+    private static AnnotationKind AnnotationKindFor(InlineTool tool) => tool switch
+    {
+        InlineTool.Ellipse => AnnotationKind.Ellipse,
+        InlineTool.Arrow => AnnotationKind.Arrow,
+        InlineTool.Pen => AnnotationKind.Pen,
+        InlineTool.Text => AnnotationKind.Text,
+        InlineTool.Mosaic => AnnotationKind.Mosaic,
+        _ => AnnotationKind.Rectangle
+    };
+
+    private Point ToImage(Point point)
+    {
+        double left = (session.Selection.X - windowBounds.X) / scale;
+        double top = (session.Selection.Y - windowBounds.Y) / scale;
+        return new Point(
+            Math.Clamp((point.X - left) * scale, 0, session.Region.Width),
+            Math.Clamp((point.Y - top) * scale, 0, session.Region.Height));
+    }
+
+    internal void StartText(Point point)
+    {
+        if (IsOutputPending || finished) return;
+        textEditing = true;
+        textOrigin = ToImage(point);
+        var editor = new TextBox
+        {
+            Background = Brushes.Transparent, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(currentColor)),
+            BorderThickness = new Thickness(0), FontSize = currentFontSize / scale,
+            FontFamily = new FontFamily(currentFontFamily), Padding = new Thickness(0), MinHeight = 0,
+            AcceptsReturn = false, MaxLength = 4096
+        };
+        Canvas.SetLeft(editor, point.X);
+        Canvas.SetTop(editor, point.Y);
+        editor.KeyDown += (_, e) =>
+        {
+            if (textComposing || e.Key == Key.ImeProcessed) return;
+            if (e.Key == Key.Enter) { CommitText(editor); e.Handled = true; }
+            else if (e.Key == Key.Escape) { CancelText(); e.Handled = true; }
+        };
+        editor.LostKeyboardFocus += (_, _) => CommitText(editor);
+        ((Canvas)Content).Children.Add(editor);
+        textEditor = editor;
+        editor.SizeChanged += (_, _) => UpdateWindowRegion();
+        TrackTextComposition(editor);
+        editor.Focus();
+        StatusMessage = "文字工具：直接输入（支持中文输入法），Enter 确认，Esc 取消。";
+    }
+
+    internal void StartTextEdit(AnnotationObject existing)
+    {
+        if (IsOutputPending || finished) return;
+        textEditing = true;
+        editingExisting = existing;
+        var editor = new TextBox
+        {
+            Background = Brushes.Transparent, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(existing.Color)),
+            BorderThickness = new Thickness(0), FontSize = existing.FontSize / scale,
+            FontFamily = new FontFamily(existing.FontFamily), Padding = new Thickness(0), MinHeight = 0,
+            AcceptsReturn = false, MaxLength = 4096, Text = existing.Text
+        };
+        Canvas.SetLeft(editor, PreviewOrigin.X + existing.Bounds.X / scale);
+        Canvas.SetTop(editor, PreviewOrigin.Y + existing.Bounds.Y / scale);
+        editor.KeyDown += (_, e) =>
+        {
+            if (textComposing || e.Key == Key.ImeProcessed) return;
+            if (e.Key == Key.Enter) { CommitText(editor); e.Handled = true; }
+            else if (e.Key == Key.Escape) { CancelText(); e.Handled = true; }
+        };
+        editor.LostKeyboardFocus += (_, _) => CommitText(editor);
+        ((Canvas)Content).Children.Add(editor);
+        textEditor = editor;
+        editor.SizeChanged += (_, _) => UpdateWindowRegion();
+        TrackTextComposition(editor);
+        editor.Focus();
+        editor.SelectAll();
+        StatusMessage = "编辑文字：Enter 确认，Esc 取消。";
+    }
+
+    private void CommitText(TextBox editor)
+    {
+        if (!textEditing) return;
+        textEditing = false;
+        textComposing = false;
+        string text = editor.Text;
+        ((Canvas)Content).Children.Remove(editor);
+        if (textEditor == editor) textEditor = null;
+        UpdateWindowRegion();
+        Keyboard.Focus(this);
+        if (editingExisting is { } existing)
+        {
+            editingExisting = null;
+            if (string.IsNullOrWhiteSpace(text)) { StatusMessage = "文字编辑已取消。"; Render(); return; }
+            try
+            {
+                // Text stays anchored to the frozen frame; the export range only decides what is exported.
+                session.Document.Replace(AnnotationLayout.FitText(existing with { Text = text }, session.Region.Width, session.Region.Height));
+                session.MarkChanged();
+                Render();
+                StatusMessage = "文字已更新。";
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or ArgumentOutOfRangeException)
+            { ShowNotice("文字未更新：" + error.Message); }
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(text)) { StatusMessage = "文字已取消。"; return; }
+        double left = Math.Clamp(textOrigin.X, 0, Math.Max(0, session.Region.Width - 1));
+        double top = Math.Clamp(textOrigin.Y, 0, Math.Max(0, session.Region.Height - 1));
+        var annotation = new AnnotationObject
+        {
+            Kind = AnnotationKind.Text, Bounds = new AnnotationRect(left, top, 1, 1), Color = currentColor,
+            StrokeWidth = currentThickness, FontSize = currentFontSize, FontFamily = currentFontFamily, Text = text
+        };
+        try
+        {
+            session.Document.Add(AnnotationLayout.FitText(annotation, session.Region.Width, session.Region.Height));
+            session.MarkChanged();
+            Render();
+            StatusMessage = $"已添加文字标注（{session.Document.Items.Count} 个）。";
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or ArgumentOutOfRangeException)
+        { ShowNotice("文字未添加：" + error.Message); }
+    }
+
+    private void CancelText()
+    {
+        if (!textEditing) return;
+        textEditing = false;
+        textComposing = false;
+        editingExisting = null;
+        if (textEditor is not null)
+        {
+            ((Canvas)Content).Children.Remove(textEditor);
+            textEditor = null;
+        }
+        UpdateWindowRegion();
+        StatusMessage = "文字已取消。";
+    }
+
+    private void TrackTextComposition(TextBox editor)
+    {
+        TextCompositionManager.AddPreviewTextInputStartHandler(editor, (_, _) => textComposing = true);
+        TextCompositionManager.AddPreviewTextInputUpdateHandler(editor, (_, _) => textComposing = true);
+        TextCompositionManager.AddPreviewTextInputHandler(editor, (_, _) => textComposing = false);
+    }
+
+    internal void Undo()
+    {
+        if (IsOutputPending || finished) return;
+        CancelGesture();
+        if (!session.Document.CanUndo) return;
+        session.Document.Undo();
+        session.MarkChanged();
+        if (selectedId is not null && session.Document.Items.All(x => x.Id != selectedId)) selectedId = null;
+        Render();
+        StatusMessage = "已撤销上一步。";
+    }
+
+    internal void Redo()
+    {
+        if (IsOutputPending || finished) return;
+        CancelGesture();
+        if (!session.Document.CanRedo) return;
+        session.Document.Redo();
+        session.MarkChanged();
+        if (selectedId is not null && session.Document.Items.All(x => x.Id != selectedId)) selectedId = null;
+        Render();
+        StatusMessage = "已重做。";
+    }
+
+    private void DeleteSelected()
+    {
+        if (IsOutputPending || finished) return;
+        if (selectedId is not { } id) return;
+        if (session.Document.Items.All(x => x.Id != id)) { selectedId = null; Render(); return; }
+        session.Document.Delete(id);
+        session.MarkChanged();
+        selectedId = null;
+        Render();
+        StatusMessage = "已删除选中的标注（可撤销）。";
+    }
+
+    internal void SelectObject(Guid? id)
+    {
+        if (IsOutputPending || finished) return;
+        selectedId = id;
+        if (id is not null && Selected is { } selected) LoadSelectionStyle(selected);
+        UpdatePropertyStrip();
+        UpdateSelectionVisuals();
+        RefreshLayout();
+    }
+
+    internal void SelectAt(Point imagePoint)
+    {
+        var hit = HitTest(imagePoint);
+        SelectObject(hit?.Id);
+    }
+
+    /// <summary>Drives the same selection-and-move gesture as a real drag over the frozen region.</summary>
+    internal void BeginMove(Point windowPoint)
+    {
+        if (IsOutputPending || finished) return;
+        moveStartImage = ToImage(windowPoint);
+        var hit = HitTest(moveStartImage);
+        SelectObject(hit?.Id);
+        if (hit is null) return;
+        movingOriginal = hit;
+        movingPreview = hit;
+        resizeCorner = -1;
+        dragStart = windowPoint;
+        dragging = true;
+        Render();
+    }
+
+    internal void ContinueMove(Point windowPoint)
+    {
+        if (!dragging || movingOriginal is not { } original) return;
+        Point imageEnd = ToImage(windowPoint);
+        double dx = imageEnd.X - moveStartImage.X;
+        double dy = imageEnd.Y - moveStartImage.Y;
+        var bounds = original.Bounds;
+        if (resizeCorner >= 0)
+        {
+            bool left = resizeCorner is 0 or 3, top = resizeCorner < 2;
+            double x1 = left ? Math.Clamp(bounds.X + dx, 0, bounds.Right - 1) : bounds.X;
+            double y1 = top ? Math.Clamp(bounds.Y + dy, 0, bounds.Bottom - 1) : bounds.Y;
+            double x2 = left ? bounds.Right : Math.Clamp(bounds.Right + dx, bounds.X + 1, session.Region.Width);
+            double y2 = top ? bounds.Bottom : Math.Clamp(bounds.Bottom + dy, bounds.Y + 1, session.Region.Height);
+            movingPreview = original with { Bounds = new(x1, y1, x2 - x1, y2 - y1) };
+        }
+        else
+        {
+            double x = Math.Clamp(bounds.X + dx, 0, session.Region.Width - bounds.Width);
+            double y = Math.Clamp(bounds.Y + dy, 0, session.Region.Height - bounds.Height);
+            movingPreview = original with { Bounds = bounds with { X = x, Y = y } };
+        }
+        UpdateGestureVisual();
+        UpdateSelectionVisuals();
+        UpdateWindowRegion();
+    }
+
+    internal void EndMove()
+    {
+        if (!dragging) return;
+        dragging = false;
+        // Moving changes only Bounds; normalized path Points stay untouched. A click or
+        // a drag clamped to the same bounds must not be reported as an edit.
+        if (movingPreview is { } moved && movingOriginal is { } original && moved.Bounds != original.Bounds)
+        {
+            try
+            {
+                session.Document.Replace(AnnotationLayout.FitText(moved, session.Region.Width, session.Region.Height));
+                session.MarkChanged();
+                StatusMessage = resizeCorner >= 0 ? "已调整标注大小（可撤销）。" : "已移动标注（可撤销）。";
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or ArgumentOutOfRangeException)
+            { ShowNotice("移动未提交：" + error.Message); }
+        }
+        else if (movingOriginal is not null) StatusMessage = "已选中标注，可拖动移动或修改属性。";
+        movingOriginal = null;
+        movingPreview = null;
+        resizeCorner = -1;
+        Render();
+    }
+
+    /// <summary>Drives the range handles exactly like a real drag on the selection border.</summary>
+    internal void BeginRangeDrag(Point windowPoint) => BeginCropDrag(windowPoint);
+
+    internal void ContinueRangeDrag(Point windowPoint) => UpdateCropDrag(windowPoint);
+
+    internal void EndRangeDrag() => CommitCrop();
+
+    internal string StatusText => message.Text;
+
+    internal double CurrentThickness => currentThickness;
+
+    internal double CurrentFontSize => currentFontSize;
+
+    internal string CurrentColor => currentColor;
+
+    private AnnotationObject? HitTest(Point imagePoint)
+    {
+        foreach (var item in session.Document.Items.Reverse())
+        {
+            var bounds = item.Bounds;
+            if (imagePoint.X >= bounds.X - 4 && imagePoint.X <= bounds.Right + 4 &&
+                imagePoint.Y >= bounds.Y - 4 && imagePoint.Y <= bounds.Bottom + 4) return item;
+        }
+        return null;
+    }
+
+    private void NudgeSelected(double dx, double dy)
+    {
+        if (IsOutputPending || finished) return;
+        if (Selected is not { } selected) return;
+        var bounds = selected.Bounds;
+        double x = Math.Clamp(bounds.X + dx, 0, session.Region.Width - bounds.Width);
+        double y = Math.Clamp(bounds.Y + dy, 0, session.Region.Height - bounds.Height);
+        if (x == bounds.X && y == bounds.Y) return;
+        try
+        {
+            session.Document.Replace(AnnotationLayout.FitText(selected with { Bounds = bounds with { X = x, Y = y } }, session.Region.Width, session.Region.Height));
+            session.MarkChanged();
+            Render();
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or ArgumentOutOfRangeException)
+        { ShowNotice("移动未提交：" + error.Message); }
+    }
+
+    private void ApplyColor(string color)
+    {
+        if (syncingStyle || IsOutputPending || finished) return;
+        if (!AnnotationDocument.IsValidColor(color))
+        {
+            ShowNotice("颜色格式为 #RRGGBB，例如 #EF4444。");
+            colorBox.Text = currentColor;
+            return;
+        }
+        currentColor = color.ToUpperInvariant();
+        colorBox.Text = currentColor;
+        ApplyToSelection(item => item with { Color = currentColor });
+    }
+
+    private void ApplyThickness(string text)
+    {
+        if (syncingStyle || IsOutputPending || finished) return;
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double width) || !double.IsFinite(width) || width is < 1 or > 64)
+        {
+            ShowNotice("线宽 / 遮挡强度应为 1 到 64。");
+            SetThicknessControl(currentThickness);
+            return;
+        }
+        currentThickness = width;
+        thicknessTouched = true;
+        ApplyToSelection(item => item with { StrokeWidth = width });
+    }
+
+    private void ApplyFontSize(string text)
+    {
+        if (syncingStyle || IsOutputPending || finished) return;
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double size) || !double.IsFinite(size) || size is < 6 or > 200)
+        {
+            ShowNotice("字号应为 6 到 200。");
+            fontSizeBox.Text = currentFontSize.ToString("G", CultureInfo.InvariantCulture);
+            return;
+        }
+        currentFontSize = size;
+        ApplyToSelection(item => item with { FontSize = size });
+    }
+
+    private void ApplyFontFamily(string text)
+    {
+        if (syncingStyle || IsOutputPending || finished) return;
+        string family = text.Trim();
+        if (!AnnotationDocument.IsValidFontFamily(family))
+        {
+            ShowNotice("请输入本机字体名称，不能使用路径或网址。");
+            fontFamilyBox.Text = currentFontFamily;
+            return;
+        }
+        currentFontFamily = family;
+        ApplyToSelection(item => item with { FontFamily = family });
+    }
+
+    private void ApplyToSelection(Func<AnnotationObject, AnnotationObject> transform)
+    {
+        if (IsOutputPending || finished) return;
+        if (Selected is not { } selected) return;
+        var updated = transform(selected);
+        if (updated == selected) return;
+        try
+        {
+            session.Document.Replace(AnnotationLayout.FitText(updated, session.Region.Width, session.Region.Height));
+            session.MarkChanged();
+            Render();
+            StatusMessage = "已更新选中对象的属性（可撤销）。";
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException or ArgumentOutOfRangeException)
+        { ShowNotice("属性未更新：" + error.Message); }
+    }
+
+    private void LoadSelectionStyle(AnnotationObject selected)
+    {
+        currentColor = selected.Color;
+        currentThickness = selected.StrokeWidth;
+        currentFontSize = selected.FontSize;
+        currentFontFamily = selected.FontFamily;
+        syncingStyle = true;
+        try
+        {
+            SetThicknessControl(selected.StrokeWidth);
+            colorBox.Text = selected.Color;
+            fontSizeBox.Text = selected.FontSize.ToString("G", CultureInfo.InvariantCulture);
+            fontFamilyBox.Text = selected.FontFamily;
+        }
+        finally { syncingStyle = false; }
+    }
+
+    private void SetThicknessControl(double value)
+    {
+        bool previous = syncingStyle;
+        syncingStyle = true;
+        try { thicknessBox.Text = value.ToString("G", CultureInfo.InvariantCulture); }
+        finally { syncingStyle = previous; }
+    }
+
+    private void UpdatePropertyStrip()
+    {
+        bool palette = false, thickness = false, font = false, delete = false;
+        string thicknessName = "线宽";
+        switch (tool)
+        {
+            case InlineTool.Rectangle:
+            case InlineTool.Ellipse:
+            case InlineTool.Arrow:
+            case InlineTool.Pen:
+                palette = true; thickness = true; break;
+            case InlineTool.Text:
+                palette = true; font = true; break;
+            case InlineTool.Mosaic:
+                thickness = true; thicknessName = "遮挡强度"; break;
+            case InlineTool.Select:
+                if (Selected is { } selected)
+                {
+                    switch (selected.Kind)
+                    {
+                        case AnnotationKind.Text: palette = true; font = true; break;
+                        case AnnotationKind.Mosaic: thickness = true; thicknessName = "遮挡强度"; break;
+                        default: palette = true; thickness = true; break;
+                    }
+                    delete = true;
+                }
+                break;
+        }
+        palettePanel.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
+        colorBox.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
+        thicknessBox.Visibility = thickness ? Visibility.Visible : Visibility.Collapsed;
+        thicknessLabel.Visibility = thickness ? Visibility.Visible : Visibility.Collapsed;
+        thicknessLabel.Text = thicknessName;
+        fontSizeBox.Visibility = font ? Visibility.Visible : Visibility.Collapsed;
+        fontFamilyBox.Visibility = font ? Visibility.Visible : Visibility.Collapsed;
+        fontSizeLabel.Visibility = fontFamilyLabel.Visibility = font ? Visibility.Visible : Visibility.Collapsed;
+        deleteButton.Visibility = delete ? Visibility.Visible : Visibility.Collapsed;
+        rangeLabel.Visibility = tool == InlineTool.Range ? Visibility.Visible : Visibility.Collapsed;
+        ImageCrop shownRange = pendingCrop ?? session.Crop;
+        rangeLabel.Text = $"范围 {shownRange.Width} × {shownRange.Height} 像素 · 方向键移动，Shift + 方向键调整大小 · 可在冻结屏幕内扩展";
+        if (pendingCrop is not null && !session.Selection.Contains(GlobalRange(shownRange)))
+            rangeLabel.Text += " · 新区域待松手确认，Esc 取消";
+        propertyStrip.Visibility = palette || thickness || font || delete || tool == InlineTool.Range ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BeginCropDrag(Point point)
+    {
+        if (IsOutputPending || finished) return;
+        ImageCrop crop = session.Crop;
+        cropAtDragStart = crop;
+        double left = PreviewOrigin.X + crop.X / scale;
+        double top = PreviewOrigin.Y + crop.Y / scale;
+        double width = crop.Width / scale;
+        double height = crop.Height / scale;
+        double[] handleX = [left, left + width / 2, left + width, left + width, left + width, left + width / 2, left, left];
+        double[] handleY = [top, top, top, top + height / 2, top + height, top + height, top + height, top + height / 2];
+        for (int index = 0; index < cropHandles.Length; index++)
+        {
+            if (Math.Abs(point.X - handleX[index]) <= HandleSize && Math.Abs(point.Y - handleY[index]) <= HandleSize)
+            {
+                pendingCropHandle = index;
+                pendingCropStart = ToImageUnclamped(point);
+                pendingCrop = crop;
+                if (!CaptureMouse()) CancelGesture();
+                return;
+            }
+        }
+        if (point.X >= left && point.X <= left + width && point.Y >= top && point.Y <= top + height)
+        {
+            pendingCropHandle = -2;
+            pendingCropStart = ToImageUnclamped(point);
+            pendingCrop = crop;
+            if (!CaptureMouse()) CancelGesture();
+            return;
+        }
+        pendingCropHandle = -1;
+        pendingCrop = null;
+    }
+
+    private void UpdateCropDrag(Point point)
+    {
+        if (cropAtDragStart is not { } crop || pendingCrop is null || pendingCropHandle == -1) return;
+        Point image = ToImageUnclamped(point);
+        Point start = pendingCropStart;
+        int minX = session.Source.Bounds.X - session.Selection.X;
+        int minY = session.Source.Bounds.Y - session.Selection.Y;
+        int maxX = session.Source.Bounds.Right - session.Selection.X;
+        int maxY = session.Source.Bounds.Bottom - session.Selection.Y;
+        int left = crop.X, top = crop.Y, right = crop.X + crop.Width, bottom = crop.Y + crop.Height;
+        if (pendingCropHandle == -2)
+        {
+            double dx = image.X - start.X;
+            double dy = image.Y - start.Y;
+            int x = (int)Math.Round(Math.Clamp(crop.X + dx, minX, maxX - crop.Width));
+            int y = (int)Math.Round(Math.Clamp(crop.Y + dy, minY, maxY - crop.Height));
+            pendingCrop = new ImageCrop(x, y, crop.Width, crop.Height);
+        }
+        else
+        {
+            int handle = pendingCropHandle;
+            double minimumWidth = Math.Min(MinimumCrop, crop.Width);
+            double minimumHeight = Math.Min(MinimumCrop, crop.Height);
+            if (handle is 0 or 1 or 2) top = (int)Math.Round(Math.Clamp(image.Y, minY, bottom - minimumHeight));
+            if (handle is 2 or 3 or 4) right = (int)Math.Round(Math.Clamp(image.X, left + minimumWidth, maxX));
+            if (handle is 4 or 5 or 6) bottom = (int)Math.Round(Math.Clamp(image.Y, top + minimumHeight, maxY));
+            if (handle is 6 or 7 or 0) left = (int)Math.Round(Math.Clamp(image.X, minX, right - minimumWidth));
+            pendingCrop = new ImageCrop(left, top, right - left, bottom - top);
+        }
+        UpdatePropertyStrip();
+        RefreshLayout();
+    }
+
+    private void CommitCrop()
+    {
+        if (pendingCrop is not { } crop || pendingCropHandle == -1)
+        {
+            pendingCrop = cropAtDragStart = null;
+            pendingCropHandle = -1;
+            if (IsMouseCaptured) ReleaseMouseCapture();
+            return;
+        }
+        pendingCrop = cropAtDragStart = null;
+        pendingCropHandle = -1;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        ImageCrop current = session.Crop;
+        if (Math.Abs(crop.X - current.X) < .5 && Math.Abs(crop.Y - current.Y) < .5 &&
+            Math.Abs(crop.Width - current.Width) < .5 && Math.Abs(crop.Height - current.Height) < .5)
+        {
+            UpdatePropertyStrip();
+            RefreshLayout();
+            return;
+        }
+        ApplyRange(GlobalRange(crop));
+    }
+
+    private Point ToImageUnclamped(Point point) => new(
+        point.X * scale + windowBounds.X - session.Selection.X,
+        point.Y * scale + windowBounds.Y - session.Selection.Y);
+
+    private PixelRect GlobalRange(ImageCrop crop) => new(
+        checked(session.Selection.X + crop.X), checked(session.Selection.Y + crop.Y), crop.Width, crop.Height);
+
+    private void ApplyRange(PixelRect outputBounds)
+    {
+        if (IsOutputPending || finished || outputBounds == session.OutputBounds) return;
+        bool committed = false;
+        try
+        {
+            var plan = session.PrepareOutputBounds(outputBounds);
+            BitmapSource nextBitmap = plan.BackingChanged ? ImageTransfer.ToBitmap(plan.Region) : sourceBitmap;
+            var nextRendering = plan.BackingChanged ? new AnnotationRenderService(nextBitmap) : rendering;
+            changingRangeBacking = true;
+            try
+            {
+                // Prepare all fallible allocations before publishing the new coordinate space.
+                // Apply validates the plan version, keeps the Document identity and rebases history.
+                session.ApplyOutputBounds(plan);
+                var previousRendering = rendering;
+                sourceBitmap = nextBitmap;
+                rendering = nextRendering;
+                committed = true;
+                ++previewGeneration;
+                previousRendering.CancelPreview();
+                if (plan.BackingChanged)
+                {
+                    retiredPreviewTasks = retiredPreviewTasks.IsCompleted ? previewTask : Task.WhenAll(retiredPreviewTasks, previewTask);
+                }
+            }
+            finally { changingRangeBacking = false; }
+            Render();
+            StatusMessage = $"导出范围已调整为 {outputBounds.Width} × {outputBounds.Height} 像素（可撤销）。";
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (committed)
+            {
+                ++previewGeneration;
+                rendering.CancelPreview();
+                preview.Source = null;
+                SetPreviewPending(true);
+                previewStatus.Text = "范围已调整，预览暂时无法显示；保护占位继续隐藏原始画面。";
+                previewWaitLabel.Text = "预览暂时无法显示\n保护占位继续隐藏原始画面";
+                ShowNotice("范围已调整并可撤销，但预览暂时无法显示：" + UiErrors.Describe(error));
+            }
+            else
+            {
+                ShowNotice("范围未调整，原编辑已保留：" + UiErrors.Describe(error));
+                UpdatePropertyStrip();
+                try { RefreshLayout(); }
+                catch (Win32Exception) { /* Keep the unchanged session available for cancel/retry. */ }
+            }
+        }
+    }
+
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.ImeProcessed) return;
+        if (textEditing)
+        {
+            if (e.Key == Key.Escape && !textComposing) { CancelText(); e.Handled = true; }
+            return;
+        }
+        if (HasOpenPropertyPopup)
+        {
+            if (e.Key == Key.Escape)
+            {
+                thicknessBox.IsDropDownOpen = fontSizeBox.IsDropDownOpen = fontFamilyBox.IsDropDownOpen = false;
+                e.Handled = true;
+            }
+            return;
+        }
+        if (IsOutputPending)
+        {
+            if (e.Key == Key.Escape) CancelSession();
+            e.Handled = true;
+            return;
+        }
+        if (IsTextInput(Keyboard.FocusedElement as DependencyObject) || IsTextInput(e.OriginalSource as DependencyObject))
+        {
+            if (e.Key == Key.Enter)
+            {
+                CommitPropertyInputs();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape)
+            {
+                thicknessBox.IsDropDownOpen = fontSizeBox.IsDropDownOpen = fontFamilyBox.IsDropDownOpen = false;
+                colorBox.Text = currentColor;
+                SetThicknessControl(currentThickness);
+                fontSizeBox.Text = currentFontSize.ToString("G", CultureInfo.InvariantCulture);
+                fontFamilyBox.Text = currentFontFamily;
+                Keyboard.Focus(this);
+                e.Handled = true;
+            }
+            return;
+        }
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            if (CancelGesture()) { StatusMessage = "已取消当前手势，已提交的标注保留。"; return; }
+            if (selectedId is not null) { SelectObject(null); StatusMessage = "已退出对象选择。"; return; }
+            CancelSession();
+            return;
+        }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Z) { e.Handled = true; Undo(); return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Y) { e.Handled = true; Redo(); return; }
+        if (e.Key == Key.Delete && selectedId is not null)
+        {
+            e.Handled = true;
+            CancelGesture();
+            DeleteSelected();
+            return;
+        }
+        if (dragging || pendingCrop is not null) return;
+        if (e.Key == Key.R && Keyboard.Modifiers == ModifierKeys.None)
+        { e.Handled = true; SelectTool(InlineTool.Range); return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.C) { e.Handled = true; _ = CopyAsync(); return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.S) { e.Handled = true; _ = SaveAsync(); return; }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.T) { e.Handled = true; _ = PinAsync(); return; }
+        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; _ = CopyAsync(); return; }
+        if (tool is InlineTool.Select or InlineTool.Range)
+        {
+            (double dx, double dy) = e.Key switch
+            {
+                Key.Left => (-1, 0), Key.Right => (1, 0), Key.Up => (0, -1), Key.Down => (0, 1), _ => (0, 0)
+            };
+            if (dx != 0 || dy != 0)
+            {
+                e.Handled = true;
+                if (tool == InlineTool.Range) NudgeRange((int)dx, (int)dy, Keyboard.Modifiers == ModifierKeys.Shift);
+                else NudgeSelected(dx, dy);
+            }
+        }
+    }
+
+    private void CommitPropertyInputs()
+    {
+        if (colorBox.Visibility == Visibility.Visible) ApplyColor(colorBox.Text);
+        if (thicknessBox.Visibility == Visibility.Visible) ApplyThickness(thicknessBox.Text);
+        if (fontSizeBox.Visibility == Visibility.Visible) ApplyFontSize(fontSizeBox.Text);
+        if (fontFamilyBox.Visibility == Visibility.Visible) ApplyFontFamily(fontFamilyBox.Text);
+    }
+
+    private void NudgeRange(int dx, int dy, bool resize)
+    {
+        var crop = session.OutputBounds;
+        var bounds = session.Source.Bounds;
+        var next = resize
+            ? new PixelRect(crop.X, crop.Y, Math.Clamp(crop.Width + dx, 1, bounds.Right - crop.X),
+                Math.Clamp(crop.Height + dy, 1, bounds.Bottom - crop.Y))
+            : new PixelRect(Math.Clamp(crop.X + dx, bounds.X, bounds.Right - crop.Width),
+                Math.Clamp(crop.Y + dy, bounds.Y, bounds.Bottom - crop.Height), crop.Width, crop.Height);
+        if (next == crop) return;
+        ApplyRange(next);
+    }
+
+    private Task CopyAsync() => BeginOperation(InlineEditOutcomeKind.Copied);
+    private Task PinAsync() => BeginOperation(InlineEditOutcomeKind.Pinned);
+    private Task SaveAsync() => BeginOperation(InlineEditOutcomeKind.Saved);
+    private Task OpenAdvancedAsync() => BeginOperation(InlineEditOutcomeKind.Advanced);
+
+    private Task BeginOperation(InlineEditOutcomeKind kind)
+    {
+        if (finished || IsOutputPending) return outputTask;
+        if (textEditor is { } activeText) CommitText(activeText);
+        CancelGesture();
+        CommitPropertyInputs();
+        session.BeginOutput();
+        outputCancellation = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
+        cancelAfterOutput = false;
+        ++previewGeneration;
+        rendering.CancelPreview();
+        SetOutputControlsEnabled(false);
+        outputTask = RunOperationAsync(kind, session.Revision, outputCancellation);
+        return outputTask;
+    }
+
+    private async Task RunOperationAsync(InlineEditOutcomeKind kind, int revision, CancellationTokenSource cancellation)
+    {
+        var token = cancellation.Token;
+        suppressDeactivate = kind is InlineEditOutcomeKind.Saved or InlineEditOutcomeKind.Advanced;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if (kind == InlineEditOutcomeKind.Advanced)
+            {
+                bool accepted = services.ConfirmAdvancedAsync is null || await services.ConfirmAdvancedAsync(token);
+                token.ThrowIfCancellationRequested();
+                if (!accepted)
+                {
+                    ShowNotice("已取消替换，当前截图和标注保留。");
+                    Activate();
+                    return;
+                }
+            }
+            else
+            {
+                PixelPoint origin = session.OutputOrigin;
+                ShowNotice("正在合成当前版本…可按 Esc 取消。");
+                BitmapSource bitmap = await rendering.ExportAsync(session.Document, token);
+                token.ThrowIfCancellationRequested();
+                if (session.Revision != revision)
+                {
+                    ShowNotice("编辑内容已变化，尚未输出；当前版本已保留，请重试。");
+                    return;
+                }
+                if (kind == InlineEditOutcomeKind.Copied) await services.CopyAsync(bitmap, token);
+                else if (kind == InlineEditOutcomeKind.Pinned) await services.PinAsync(bitmap, origin, token);
+                else
+                {
+                    string? error = await services.SaveAsync(bitmap, token);
+                    if (error is not null)
+                    {
+                        if (cancelAfterOutput || token.IsCancellationRequested)
+                            Finish(InlineEditOutcomeKind.Cancelled, "已取消截图，输出未完成。");
+                        else { ShowNotice(error); Activate(); }
+                        return;
+                    }
+                }
+            }
+            if (session.Revision != revision && !cancelAfterOutput && !sessionToken.IsCancellationRequested)
+            {
+                ShowNotice("所选版本已处理；当前编辑已变化并保留，请重新输出当前版本。");
+                return;
+            }
+            // A completed commit takes precedence over a late cancellation request: never claim it produced no output.
+            Finish(kind, kind switch
+            {
+                InlineEditOutcomeKind.Copied => "已复制合成后的 PNG 与位图。",
+                InlineEditOutcomeKind.Pinned => "已贴出合成图片。",
+                InlineEditOutcomeKind.Advanced => "已送入完整编辑器，可继续修改标注。",
+                _ => "合成图片已保存。"
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (cancelAfterOutput || sessionToken.IsCancellationRequested)
+                Finish(InlineEditOutcomeKind.Cancelled, "已取消截图，未完成的输出已清理。");
+            else ShowNotice("已取消输出，当前截图和标注保留。");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (cancelAfterOutput || sessionToken.IsCancellationRequested)
+                Finish(InlineEditOutcomeKind.Cancelled, "已结束截图，输出失败：" + UiErrors.Describe(error));
+            else ShowNotice("操作失败，当前编辑已保留，可重试：" + UiErrors.Describe(error));
+        }
+        finally
+        {
+            suppressDeactivate = false;
+            outputCancellation = null;
+            cancellation.Dispose();
+            session.EndOutput();
+            if (!finished) { Render(); SetOutputControlsEnabled(true); }
+        }
+    }
+
+    private void SetOutputControlsEnabled(bool enabled)
+    {
+        foreach (var button in toolButtons.Values.Concat(outputButtons)) button.IsEnabled = enabled;
+        propertyStrip.IsEnabled = enabled;
+        undoButton.IsEnabled = enabled && session.Document.CanUndo;
+        redoButton.IsEnabled = enabled && session.Document.CanRedo;
+    }
+
+    private void Finish(InlineEditOutcomeKind kind, string text)
+    {
+        if (finished) return;
+        var outcome = kind == InlineEditOutcomeKind.Advanced
+            ? new InlineEditOutcome(kind, null, text, session.Selection.Origin,
+                ImageTransfer.ToBitmap(session.Region), session.Document, session.Id)
+            : new InlineEditOutcome(kind, null, text, session.OutputOrigin);
+        finished = true;
+        result = outcome;
+        session.Close();
+        Close();
+    }
+
+    /// <summary>Routes keyboard focus into the editable part so typed values are visible and committed.</summary>
+    private static void EnsureEditableCombo(ComboBox box)
+    {
+        void Wire()
+        {
+            if (box.Template.FindName("PART_EditableTextBox", box) is not TextBox editor) return;
+            box.GotKeyboardFocus += (_, args) =>
+            {
+                if (!box.IsEditable || !ReferenceEquals(args.OriginalSource, box)) return;
+                editor.Focus();
+                editor.SelectAll();
+            };
+        }
+        box.Loaded += (_, _) => { box.ApplyTemplate(); Wire(); };
+    }
+
+    private static ComboBox NumberCombo(double[] values, double value, double width)
+    {
+        var combo = new ComboBox { IsEditable = true, Width = width, Margin = new Thickness(2, 0, 2, 0) };
+        foreach (var number in values) combo.Items.Add(number.ToString(CultureInfo.InvariantCulture));
+        combo.Text = value.ToString(CultureInfo.InvariantCulture);
+        return combo;
+    }
+
+    private nint WindowHook(nint hwnd, int messageId, nint wParam, nint lParam, ref bool handled)
+    {
+        if (messageId == 0x007E && !finished) // WM_DISPLAYCHANGE invalidates frozen desktop geometry.
+            Dispatcher.BeginInvoke(new Action(CancelSession));
+        return 0;
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(nint window, uint attribute, ref int value, int size);
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRectangle { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint window, out NativeRectangle rectangle);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern int SetWindowRgn(nint window, nint region, [MarshalAs(UnmanagedType.Bool)] bool redraw);
+    [DllImport("gdi32.dll")] private static extern nint CreateRectRgn(int left, int top, int right, int bottom);
+    [DllImport("gdi32.dll")] private static extern nint CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+    [DllImport("gdi32.dll")] private static extern int CombineRgn(nint destination, nint first, nint second, int mode);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DeleteObject(nint value);
+}

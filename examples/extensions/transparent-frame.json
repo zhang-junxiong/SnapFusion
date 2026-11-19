@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "snapfusion.transparent-frame",
+  "name": "恢复无边框透明画幅",
+  "license": "CC0-1.0",
+  "source": "SnapFusion 原创数据预设；可自由使用、修改和分发。",
+  "description": "取消额外留白和边框，保留原图透明度、标注与当前裁剪。",
+  "outputStyle": {
+    "padding": 0,
+    "backgroundColor": null,
+    "borderWidth": 0,
+    "borderColor": "#00000000"
+  }
+}

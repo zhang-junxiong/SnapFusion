@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SnapFusion.Core/SnapFusion.Core.csproj" />
+    <ProjectReference Include="../SnapFusion.Capture.Windows/SnapFusion.Capture.Windows.csproj" />
+    <InternalsVisibleTo Include="SnapFusion.Tests.Integration" />
+    <InternalsVisibleTo Include="SnapFusion" />
+  </ItemGroup>
+</Project>

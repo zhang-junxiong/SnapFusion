@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="Tesseract" Version="[5.2.0]" />
+    <ProjectReference Include="../SnapFusion.Worker.Protocol/SnapFusion.Worker.Protocol.csproj" />
+    <ProjectReference Include="../SnapFusion.Ocr/SnapFusion.Ocr.csproj" />
+    <ProjectReference Include="../SnapFusion.Qr/SnapFusion.Qr.csproj" />
+    <ProjectReference Include="../SnapFusion.Scroll/SnapFusion.Scroll.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="$(NuGetPackageRoot)/tesseract/5.2.0/x64/leptonica-1.82.0.dll;$(NuGetPackageRoot)/tesseract/5.2.0/x64/tesseract50.dll">
+      <Link>ocr/tesseract/x64/%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+    <Content Include="../../third_party/models/tesseract/eng.traineddata;../../third_party/models/tesseract/deu.traineddata">
+      <Link>ocr/tesseract/tessdata/%(Filename)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+</Project>

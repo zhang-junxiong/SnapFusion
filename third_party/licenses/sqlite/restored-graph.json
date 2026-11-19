@@ -1,0 +1,51 @@
+{
+  "CheckedAtUtc": "2026-11-06T17:37:09.6743592+00:00",
+  "Source": "src/SnapFusion.History/obj/project.assets.json",
+  "Target": "net10.0",
+  "PrunedSystemMemory": "(,5.0.32767]",
+  "Packages": [
+    {
+      "Package": "Microsoft.Data.Sqlite.Core/10.0.14",
+      "Sha512": "1p9rO3Q2X/L/9YrYog3vaDzi8u+WZfJCOkDYoHqmofqYP0DLPLPyZcS2Rnh/79JXAodgbs1AgsaNwLpIvC3Xew==",
+      "Dependencies": {
+        "SQLitePCLRaw.core": "2.1.13"
+      }
+    },
+    {
+      "Package": "Microsoft.Data.Sqlite/10.0.14",
+      "Sha512": "muyroan6rKrf0omZL8UF7Kw5uOGp/yBg1L/XWvkFN3WhKaNtK2IWqRZw93nIwVqjhTVDO0l4CEGhHIh+mb+sKg==",
+      "Dependencies": {
+        "Microsoft.Data.Sqlite.Core": "10.0.14",
+        "SQLitePCLRaw.bundle_e_sqlite3": "2.1.13",
+        "SQLitePCLRaw.core": "2.1.13"
+      }
+    },
+    {
+      "Package": "SQLitePCLRaw.bundle_e_sqlite3/2.1.13",
+      "Sha512": "NlDixlC7uHmo+ojXRgkNvN0tQtVGpLDZ3x2OpgNj+G07VHh5cXSszFDrAiC4BpUiPwkcaeuQkMV9WQ123xVtmQ==",
+      "Dependencies": {
+        "SQLitePCLRaw.lib.e_sqlite3": "2.1.13",
+        "SQLitePCLRaw.provider.e_sqlite3": "2.1.13"
+      }
+    },
+    {
+      "Package": "SQLitePCLRaw.core/2.1.13",
+      "Sha512": "2joofoinuHBFs0nMX3nKuXgxpXryRkCOdM2Ua6HBqQLLy6IW+5f28ZI+HAvMyF8vG7XfNz/lwfBfE6V4juru8Q==",
+      "Dependencies": null
+    },
+    {
+      "Package": "SQLitePCLRaw.lib.e_sqlite3/2.1.13",
+      "Sha512": "D2UAuiGxFYBqeRXjjjGgvJ5UQifzn6wefmSqeKU7XcNGKLbJRP6X7kcPZ6opOBJGdCIlgbSxTvDpBbLvsN594A==",
+      "Dependencies": null
+    },
+    {
+      "Package": "SQLitePCLRaw.provider.e_sqlite3/2.1.13",
+      "Sha512": "ZU60dSqoSNRe49KcQDUmOVgdRtjITOssVXFtiISs+zJXDI4D2Sndwpn2NOtzDQNPu0ZAvpoLPQ+GLKv6iEZn8Q==",
+      "Dependencies": {
+        "SQLitePCLRaw.core": "2.1.13"
+      }
+    }
+  ],
+  "WindowsX64NativeAsset": "runtimes/win-x64/native/e_sqlite3.dll",
+  "Note": "Restore evidence, not a signature verification or final publish inventory."
+}

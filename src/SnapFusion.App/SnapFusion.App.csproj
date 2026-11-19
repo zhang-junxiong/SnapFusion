@@ -1,0 +1,40 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/SnapFusion.ico</ApplicationIcon>
+    <Version>1.0.0</Version>
+    <AssemblyName>SnapFusion</AssemblyName>
+    <RootNamespace>SnapFusion.App</RootNamespace>
+    <StartupObject>SnapFusion.App.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets/SnapFusion.png" />
+    <Content Include="Assets/SnapFusion.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SnapFusion.Core/SnapFusion.Core.csproj" />
+    <ProjectReference Include="../SnapFusion.Capture.Windows/SnapFusion.Capture.Windows.csproj" />
+    <ProjectReference Include="../SnapFusion.Infrastructure/SnapFusion.Infrastructure.csproj" />
+    <ProjectReference Include="../SnapFusion.Editor/SnapFusion.Editor.csproj" />
+    <ProjectReference Include="../SnapFusion.Pin.Windows/SnapFusion.Pin.Windows.csproj" />
+    <ProjectReference Include="../SnapFusion.History/SnapFusion.History.csproj" />
+    <ProjectReference Include="../SnapFusion.Worker.Protocol/SnapFusion.Worker.Protocol.csproj" />
+    <ProjectReference Include="../SnapFusion.Worker/SnapFusion.Worker.csproj" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
+    <ProjectReference Include="../SnapFusion.Recording.Worker/SnapFusion.Recording.Worker.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <InternalsVisibleTo Include="SnapFusion.Tests.Integration" />
+  </ItemGroup>
+  <Target Name="CopyOfflineWorker" AfterTargets="Build">
+    <ItemGroup>
+      <WorkerFiles Include="../SnapFusion.Worker/bin/$(Configuration)/net10.0/**/*" Exclude="../SnapFusion.Worker/bin/$(Configuration)/net10.0/win-*/**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(WorkerFiles)" DestinationFiles="@(WorkerFiles->'$(TargetDir)worker/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyRecordingWorker" AfterTargets="Build">
+    <ItemGroup><RecordingWorkerFiles Include="../SnapFusion.Recording.Worker/bin/$(Configuration)/net10.0/**/*" Exclude="../SnapFusion.Recording.Worker/bin/$(Configuration)/net10.0/win-*/**/*" /></ItemGroup>
+    <Copy SourceFiles="@(RecordingWorkerFiles)" DestinationFiles="@(RecordingWorkerFiles->'$(TargetDir)recorder/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
+

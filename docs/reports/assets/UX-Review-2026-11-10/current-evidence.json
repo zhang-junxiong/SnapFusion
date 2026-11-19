@@ -1,0 +1,26 @@
+[
+  {
+    "file": "current-workbench-rc65.png",
+    "source": "artifacts/handoff/UI2/dev-20261110-07/package-validation/workbench-layout/1120x820.png",
+    "sha256": "c9cb3c5e9e3c2b1ab6e00fdf7cb42ad15dec3d6ae60279f1dcd98865cd05e0c7",
+    "provenance": "Existing developer WPF RenderTargetBitmap of owned fixture; copied without modification; not a fresh user-input screenshot"
+  },
+  {
+    "file": "current-expanded-rc65.png",
+    "source": "artifacts/handoff/UI2/dev-20261110-07/package-validation/workbench-layout/expanded-tools.png",
+    "sha256": "3da1f3d9b1b04febd2b0bf7e0297be0f798d8234ffa68a92c69f937302e8802b",
+    "provenance": "Existing developer WPF RenderTargetBitmap of owned fixture; copied without modification; not a fresh user-input screenshot"
+  },
+  {
+    "file": "current-dark-source-ui2.png",
+    "source": "artifacts/handoff/UI2/dev-20261110-02/dark/1120x820.png",
+    "sha256": "2b754541586ffb3485e53c224f9ea7d007a458e71c591d97ae494fd8ca908d4a",
+    "provenance": "Existing developer WPF RenderTargetBitmap of owned fixture; copied without modification; not a fresh user-input screenshot"
+  },
+  {
+    "file": "current-settings-rc65.png",
+    "source": "artifacts/handoff/UI2/dev-20261110-07/package-validation/secondary-layout/settings-960x516.png",
+    "sha256": "cdcd23ffbc0c8b49167e90ca238fb535ea9f06228d342c22f141fc070d453577",
+    "provenance": "Existing developer WPF RenderTargetBitmap of owned fixture; copied without modification; not a fresh user-input screenshot"
+  }
+]

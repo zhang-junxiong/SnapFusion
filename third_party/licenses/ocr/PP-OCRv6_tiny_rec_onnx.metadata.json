@@ -1,0 +1,82 @@
+{
+  "_id": "6a27bb184c9409f0db729be1",
+  "id": "PaddlePaddle/PP-OCRv6_tiny_rec_onnx",
+  "private": false,
+  "pipeline_tag": "image-to-text",
+  "library_name": "PaddleOCR",
+  "tags": [
+    "PaddleOCR",
+    "onnx",
+    "OCR",
+    "PaddlePaddle",
+    "text_recognition",
+    "image-to-text",
+    "en",
+    "zh",
+    "arxiv:2606.13108",
+    "license:apache-2.0",
+    "region:us"
+  ],
+  "downloads": 27607,
+  "likes": 21,
+  "modelId": "PaddlePaddle/PP-OCRv6_tiny_rec_onnx",
+  "author": "PaddlePaddle",
+  "sha": "2612ab37152ae0a677521bae4e1e3d4fb4cf7c30",
+  "lastModified": "2026-06-18T11:09:58Z",
+  "gated": false,
+  "disabled": false,
+  "model-index": null,
+  "config": {},
+  "cardData": {
+    "license": "apache-2.0",
+    "library_name": "PaddleOCR",
+    "language": [
+      "en",
+      "zh"
+    ],
+    "pipeline_tag": "image-to-text",
+    "tags": [
+      "OCR",
+      "PaddlePaddle",
+      "PaddleOCR",
+      "text_recognition"
+    ]
+  },
+  "siblings": [
+    {
+      "rfilename": ".gitattributes",
+      "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+      "size": 1519
+    },
+    {
+      "rfilename": "README.md",
+      "blobId": "80d32af7bb2845e0caca234c1541039b6a80353a",
+      "size": 16600
+    },
+    {
+      "rfilename": "inference.json",
+      "blobId": "a99e3694b20c1c6d584cf33850f69416fe83cce4",
+      "size": 108959
+    },
+    {
+      "rfilename": "inference.onnx",
+      "blobId": "f5c5ab038605f94421055d829639d37fbfd14cdf",
+      "size": 4462639,
+      "lfs": {
+        "sha256": "9ef676d6ed3c88256a2d92c640c44f25b0c40947e111b14b8be8f594091563e6",
+        "size": 4462639,
+        "pointerSize": 132
+      }
+    },
+    {
+      "rfilename": "inference.yml",
+      "blobId": "85905320b166ff9fd95efbb69d1b0107f8ea3150",
+      "size": 55571
+    }
+  ],
+  "spaces": [
+    "samurvivor-07/pocket-ocr-review"
+  ],
+  "createdAt": "2026-06-09T07:04:56Z",
+  "usedStorage": 4462639
+}

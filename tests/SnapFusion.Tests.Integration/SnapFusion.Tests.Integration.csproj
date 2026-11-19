@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <OutputType>Exe</OutputType>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" PrivateAssets="all" />
+    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.2" PrivateAssets="all" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1" PrivateAssets="all" />
+    <ProjectReference Include="../../src/SnapFusion.Core/SnapFusion.Core.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Capture.Windows/SnapFusion.Capture.Windows.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.App/SnapFusion.App.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Editor/SnapFusion.Editor.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Pin.Windows/SnapFusion.Pin.Windows.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Ocr/SnapFusion.Ocr.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Recording/SnapFusion.Recording.csproj" />
+    <Using Include="Xunit" />
+    <AssemblyAttribute Include="Xunit.v3.ParallelizationAttribute">
+      <Mode>Xunit.Sdk.ParallelMode.None</Mode>
+      <Mode_IsLiteral>true</Mode_IsLiteral>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <Target Name="CopyOfflineWorkerForTests" AfterTargets="Build">
+    <ItemGroup><WorkerFiles Include="../../src/SnapFusion.App/bin/$(Configuration)/net10.0-windows/worker/**/*" /></ItemGroup>
+    <Copy SourceFiles="@(WorkerFiles)" DestinationFiles="@(WorkerFiles->'$(TargetDir)worker/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyRecordingWorkerForTests" AfterTargets="Build">
+    <ItemGroup><RecordingWorkerFiles Include="../../src/SnapFusion.App/bin/$(Configuration)/net10.0-windows/recorder/**/*" /></ItemGroup>
+    <Copy SourceFiles="@(RecordingWorkerFiles)" DestinationFiles="@(RecordingWorkerFiles->'$(TargetDir)recorder/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

@@ -1,0 +1,533 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using SnapFusion.App;
+using SnapFusion.App.Services;
+using SnapFusion.Core.Capture;
+using SnapFusion.Core.Geometry;
+
+namespace SnapFusion.Tests.Integration;
+
+public sealed class ScrollCaptureWindowTests
+{
+    [Fact]
+    public Task NormalWorkbenchExitWaitsForIdleScrollSessionCleanup() => OnSta(async () =>
+    {
+        var disposeStarted = Signal(); var allowDispose = Signal();
+        var fake = new ControlledSession(Frame())
+        {
+            OnDispose = async () => { disposeStarted.TrySetResult(); await Await(allowDispose.Task); }
+        };
+        var scroll = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake));
+        var workbench = new WorkbenchWindow(false) { ShowActivated = false };
+        Task? exit = null;
+        try
+        {
+            workbench.Show(); scroll.Show(); await Click(scroll, "应用设置并开始");
+            typeof(WorkbenchWindow).GetField("scrollWindow", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(workbench, scroll);
+            exit = workbench.CloseSessionAsync();
+            await Await(disposeStarted.Task);
+            Assert.False(exit.IsCompleted); Assert.True(workbench.IsVisible); Assert.False(workbench.IsEnabled);
+            Assert.False(scroll.IsVisible); Assert.False(fake.Disposed);
+            allowDispose.TrySetResult(); await Await(exit);
+            Assert.True(fake.Disposed); Assert.False(workbench.IsVisible);
+        }
+        finally
+        {
+            allowDispose.TrySetResult();
+            if (exit is not null) await Await(exit);
+            await workbench.CloseSessionAsync(); await Close(scroll);
+        }
+    });
+
+    [Fact]
+    public Task ClosingDuringReplacementConfirmationDoesNotDeliverOutput() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); int deliveries = 0;
+        ScrollCaptureWindow? window = null;
+        window = new ScrollCaptureWindow(Frame(), _ => deliveries++, Operations(fake), () =>
+        {
+            window!.Close(); return true;
+        });
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); await Click(window, "完成回编辑器");
+            await Await(window.CleanupTask);
+            Assert.Equal(0, deliveries); Assert.Equal(1, fake.FinishCalls);
+            Assert.False(window.IsVisible); Assert.True(fake.Disposed);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task CoreCaptureDuringReplacementConfirmationRetainsOutputUntilResumed() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); int deliveries = 0, confirmations = 0;
+        ScrollCaptureWindow? window = null;
+        window = new ScrollCaptureWindow(Frame(), _ => deliveries++, Operations(fake), () =>
+        {
+            if (++confirmations == 1) window!.SuspendForCoreCapture();
+            return true;
+        });
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); await Click(window, "完成回编辑器");
+            Assert.Equal(0, deliveries); Assert.Equal(1, fake.FinishCalls); Assert.False(window.IsVisible);
+            window.ResumeAfterCoreCapture();
+            await Await(window.PendingOperation); await Await(window.CleanupTask);
+            Assert.Equal(1, deliveries); Assert.Equal(1, fake.FinishCalls); Assert.Equal(2, confirmations);
+            Assert.True(fake.Disposed);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task DecliningEditorReplacementRetainsFullOutputForRetry() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); bool replace = false; int deliveries = 0;
+        var window = new ScrollCaptureWindow(Frame(), _ => deliveries++, Operations(fake), () => replace);
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); await Click(window, "完成回编辑器");
+            Assert.True(window.IsVisible); Assert.Equal(0, deliveries); Assert.Equal(1, fake.FinishCalls);
+            Assert.Contains("完整长图仍保留", Status(window));
+            replace = true; await Click(window, "完成回编辑器"); await window.CleanupTask;
+            Assert.Equal(1, deliveries); Assert.Equal(1, fake.FinishCalls);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task FixedBandInputRejectsInvalidRowsAndLocksOnlyAfterStarting() => OnSta(async () =>
+    {
+        var fixture = Frame(); var fake = new ControlledSession(fixture);
+        int starts = 0; (bool Detect, int Top, int Bottom) options = default;
+        var window = new ScrollCaptureWindow(fixture, _ => { }, new(
+            (_, detect, top, bottom, _) => { starts++; options = (detect, top, bottom); return Task.FromResult<IScrollWindowSession>(fake); },
+            _ => Task.FromResult(Frame(40)), _ => Task.FromResult(new ScrollStepResult(true))));
+        try
+        {
+            window.Show(); await Idle();
+            Descendants<CheckBox>(window).Single(check => Equals(check.Content, "保守检测固定顶部和底部")).IsChecked = false;
+            Named<TextBox>(window, "固定顶部像素行数").Text = "90";
+            Named<TextBox>(window, "固定底部像素行数").Text = "20";
+            await Click(window, "应用设置并开始");
+            Assert.Equal(0, starts); Assert.Contains("25 行", Status(window));
+            Named<TextBox>(window, "固定顶部像素行数").Text = "10";
+            Named<TextBox>(window, "固定底部像素行数").Text = "5";
+            await Click(window, "应用设置并开始");
+            Assert.Equal((false, 10, 5), options); Assert.Equal(1, starts);
+            Assert.False(Named<TextBox>(window, "固定顶部像素行数").IsEnabled);
+            await Click(window, "重新取首帧并清空进度");
+            Assert.True(fake.Disposed); Assert.True(Named<TextBox>(window, "固定顶部像素行数").IsEnabled);
+            Assert.True(Button(window, "应用设置并开始").IsEnabled);
+            Assert.Contains("新首帧", Status(window));
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task ChangingPixelsPauseWithoutAppendingAndKeepAcceptedOutputAvailable() => OnSta(async () =>
+    {
+        var fixture = Frame(); var fake = new ControlledSession(fixture); int captures = 0;
+        BitmapSource? result = null;
+        ScrollCaptureWindow? window = null;
+        window = new(fixture, image => result = image, Operations(fake, _ =>
+        {
+            Assert.False(window!.IsVisible);
+            return Task.FromResult(Frame(++captures));
+        }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始");
+            await Click(window, "手动添加当前画面");
+            Assert.Equal(8, captures); Assert.Equal(0, fake.AppendCalls);
+            Assert.Contains("画面仍在变化", Status(window)); Assert.True(window.IsVisible);
+            Assert.True(Button(window, "完成回编辑器").IsEnabled); Assert.Null(result);
+            await Click(window, "完成回编辑器"); await window.CleanupTask;
+            Assert.Same(fake.Output, result); Assert.True(fake.Disposed);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task AsynchronousRepaintCanSettleBeforeAnAppendIsAccepted() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); int captures = 0;
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake,
+            _ => Task.FromResult(Frame(++captures == 1 ? 20 : 40))));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始");
+            await Click(window, "手动添加当前画面");
+            Assert.Equal(3, captures); Assert.Equal(1, fake.AppendCalls);
+            Assert.Equal(2, fake.Progress.FrameCount);
+            Assert.True(Button(window, "完成回编辑器").IsEnabled);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task CoreCaptureDuringStabilitySamplingDoesNotAppendOrReshowTheWindow() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); int captures = 0;
+        ScrollCaptureWindow? window = null;
+        window = new(Frame(), _ => { }, Operations(fake, _ =>
+        {
+            if (++captures == 2) window!.SuspendForCoreCapture();
+            return Task.FromResult(Frame(captures * 20));
+        }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始");
+            await Click(window, "手动添加当前画面");
+            Assert.Equal(2, captures); Assert.Equal(0, fake.AppendCalls);
+            Assert.False(window.IsVisible); Assert.False(fake.Disposed);
+            window.ResumeAfterCoreCapture();
+            Assert.True(window.IsVisible); Assert.True(Button(window, "完成回编辑器").IsEnabled);
+            Assert.False(window.IsAutomatic);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task StalledStabilityCaptureTimesOutWithoutBreakingTheAcceptedSession() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); CancellationToken samplingToken = default;
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake, async token =>
+        {
+            samplingToken = token;
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return Frame();
+        }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始");
+            await Click(window, "手动添加当前画面");
+            Assert.True(samplingToken.IsCancellationRequested);
+            Assert.Equal(0, fake.AppendCalls); Assert.False(fake.Disposed);
+            Assert.Contains("超时", Status(window));
+            Assert.True(Button(window, "完成回编辑器").IsEnabled);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task CancelStopsStabilitySamplingWithoutDeliveringAnyOutput() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); var entered = Signal(); int outputs = 0;
+        CancellationToken samplingToken = default;
+        var window = new ScrollCaptureWindow(Frame(), _ => outputs++, Operations(fake, async token =>
+        {
+            samplingToken = token; entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return Frame();
+        }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始");
+            Raise(window, "手动添加当前画面"); await Await(entered.Task);
+            Raise(window, "取消并丢弃"); await Await(window.PendingOperation); await Await(window.CleanupTask);
+            Assert.True(samplingToken.IsCancellationRequested);
+            Assert.Equal(0, fake.AppendCalls); Assert.Equal(0, outputs); Assert.True(fake.Disposed);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task PauseAndFinishDrainInFlightAppendWithoutCancellingIt() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame());
+        var entered = Signal(); var release = Signal(); CancellationToken appendToken = default;
+        fake.OnAppend = async token => { appendToken = token; entered.TrySetResult(); await release.Task.WaitAsync(token); };
+        int outputs = 0, steps = 0;
+        ScrollCaptureWindow? window = null;
+        window = new(Frame(), _ => outputs++, Operations(fake, _ =>
+        {
+            Assert.False(window!.IsVisible); return Task.FromResult(Frame(40));
+        }, _ => { steps++; Assert.False(window!.IsVisible); return Task.FromResult(new ScrollStepResult(true)); }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); Raise(window, "自动滚动");
+            await Await(entered.Task); Assert.True(window.IsProcessing); Assert.True(window.IsVisible);
+            Raise(window, "暂停"); Assert.False(window.IsAutomatic); Assert.False(appendToken.IsCancellationRequested);
+            Raise(window, "完成回编辑器"); Assert.Equal(0, fake.FinishCalls); Assert.Equal(0, outputs);
+            Assert.False(Button(window, "手动添加当前画面").IsEnabled);
+            release.TrySetResult(); await Await(window.PendingOperation); await window.CleanupTask;
+            Assert.False(fake.AppendWasCancelled); Assert.Equal(1, fake.FinishCalls); Assert.Equal(1, outputs); Assert.Equal(1, steps);
+        }
+        finally { release.TrySetResult(); await Close(window); }
+    });
+
+    [Fact]
+    public Task CancelTerminatesPendingWorkAndNeverCallsEditor() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); var entered = Signal(); var release = Signal(); int outputs = 0;
+        fake.OnAppend = async token => { entered.TrySetResult(); await release.Task.WaitAsync(token); };
+        var window = new ScrollCaptureWindow(Frame(), _ => outputs++, Operations(fake));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); Raise(window, "手动添加当前画面"); await Await(entered.Task);
+            Raise(window, "取消并丢弃"); await Await(window.PendingOperation); await Await(window.CleanupTask);
+            Assert.True(fake.AppendWasCancelled); Assert.True(fake.Disposed); Assert.Equal(0, outputs); Assert.False(window.IsVisible);
+        }
+        finally { release.TrySetResult(); await Close(window); }
+    });
+
+    [Fact]
+    public Task CoreCaptureSuspensionPreventsInFlightCaptureFromReshowingWindow() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); var entered = Signal(); var release = Signal(); int captures = 0;
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake, async token =>
+        {
+            captures++; entered.TrySetResult(); await release.Task.WaitAsync(token); return Frame(40);
+        }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); Raise(window, "自动滚动"); await Await(entered.Task);
+            window.SuspendForCoreCapture(); Assert.False(window.IsVisible);
+            release.TrySetResult(); await Await(window.PendingOperation); await Idle();
+            Assert.False(window.IsVisible); Assert.False(window.IsAutomatic); Assert.Equal(1, captures); Assert.Equal(0, fake.AppendCalls);
+            Assert.False(fake.Disposed);
+            window.ResumeAfterCoreCapture(); Assert.True(window.IsVisible); Assert.False(window.IsAutomatic);
+        }
+        finally { release.TrySetResult(); await Close(window); }
+    });
+
+    [Fact]
+    public Task CoreCaptureSuspensionLetsCurrentAppendFinishButDoesNotResumeAutomaticMode() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); var entered = Signal(); var release = Signal();
+        fake.OnAppend = async token => { entered.TrySetResult(); await release.Task.WaitAsync(token); };
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); Raise(window, "自动滚动"); await Await(entered.Task);
+            window.SuspendForCoreCapture(); release.TrySetResult(); await Await(window.PendingOperation);
+            Assert.False(window.IsVisible); Assert.False(fake.AppendWasCancelled); Assert.Equal(2, fake.Progress.FrameCount);
+            window.ResumeAfterCoreCapture(); Assert.True(window.IsVisible); Assert.False(window.IsAutomatic);
+            Assert.True(Button(window, "完成回编辑器").IsEnabled);
+        }
+        finally { release.TrySetResult(); await Close(window); }
+    });
+
+    [Fact]
+    public Task RapidCoreCaptureResumeDoesNotShowControlsInsideAnUnfinishedCapture() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); var entered = Signal(); var release = Signal();
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake, async token =>
+        {
+            entered.TrySetResult(); await release.Task.WaitAsync(token); return Frame(40);
+        }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); Raise(window, "手动添加当前画面"); await Await(entered.Task);
+            window.SuspendForCoreCapture(); window.ResumeAfterCoreCapture();
+            Assert.False(window.IsVisible);
+            release.TrySetResult(); await Await(window.PendingOperation);
+            Assert.True(window.IsVisible); Assert.Equal(0, fake.AppendCalls); Assert.False(window.IsAutomatic);
+        }
+        finally { release.TrySetResult(); await Close(window); }
+    });
+
+    [Fact]
+    public Task RejectedOverlapStopsAutomaticModeWithoutReplacingAcceptedPreview() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()) { RejectAppend = true }; int steps = 0;
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake, step: _ =>
+        {
+            steps++; return Task.FromResult(new ScrollStepResult(true));
+        }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); await Click(window, "自动滚动");
+            Assert.Equal(1, steps); Assert.Equal(1, fake.AppendCalls); Assert.False(window.IsAutomatic);
+            Assert.Equal(1, fake.Progress.FrameCount); Assert.Contains("未强制拼接", Status(window));
+            Assert.Contains("可能到底或未响应", Status(window));
+            Assert.Same(fake.Output, Named<Image>(window, "已接受的长截图预览").Source);
+            Assert.True(Button(window, "手动添加当前画面").IsEnabled); Assert.True(Button(window, "完成回编辑器").IsEnabled);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task FailedTargetResetPreservesTheExistingSessionAndTypedFeedback() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame());
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake,
+            _ => throw new ScrollCaptureException(ScrollCaptureErrorCode.TargetCovered)));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); await Click(window, "重新取首帧并清空进度");
+            Assert.False(fake.Disposed); Assert.Contains("遮挡", Status(window));
+            Assert.False(Button(window, "应用设置并开始").IsEnabled); Assert.True(Button(window, "完成回编辑器").IsEnabled);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task AutomaticMessageFailureOffersManualFallbackWithoutTakingFrames() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); int captures = 0;
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake,
+            _ => { captures++; return Task.FromResult(Frame()); },
+            _ => Task.FromResult(new ScrollStepResult(false, ScrollCaptureErrorCode.AutomaticUnavailable, "无法发送滚轮消息。"))));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); await Click(window, "自动滚动");
+            Assert.Equal(0, captures); Assert.Equal(0, fake.AppendCalls); Assert.False(window.IsAutomatic);
+            Assert.Contains("手动滚动", Status(window)); Assert.True(Button(window, "完成回编辑器").IsEnabled);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task FailedEditorCallbackCanRetryTheFinishedImageWithoutFinishingWorkerTwice() => OnSta(async () =>
+    {
+        var fake = new ControlledSession(Frame()); int callbacks = 0;
+        var window = new ScrollCaptureWindow(Frame(), _ =>
+        {
+            if (++callbacks == 1) throw new InvalidOperationException();
+        }, Operations(fake));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); await Click(window, "完成回编辑器");
+            Assert.True(window.IsVisible); Assert.Equal(1, fake.FinishCalls);
+            Assert.False(Button(window, "手动添加当前画面").IsEnabled);
+            await Click(window, "完成回编辑器"); await window.CleanupTask;
+            Assert.Equal(2, callbacks); Assert.Equal(1, fake.FinishCalls); Assert.True(fake.Disposed);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task RealWorkerButtonsAppendAndFinishExactSyntheticPixels() => OnSta(async () =>
+    {
+        var first = Frame(); BitmapSource? output = null;
+        var window = new ScrollCaptureWindow(first, image => output = image, new(
+            async (frame, detect, top, bottom, token) => new RealSession(await ScrollWorkerSession.StartAsync(frame, detect, top, bottom, token)),
+            _ => Task.FromResult(Frame(40)), _ => Task.FromResult(new ScrollStepResult(true))));
+        try
+        {
+            window.Show(); await Idle(); Descendants<CheckBox>(window).Single(check => Equals(check.Content, "保守检测固定顶部和底部")).IsChecked = false;
+            await Click(window, "应用设置并开始"); await Click(window, "手动添加当前画面");
+            Assert.Contains("64 × 140", Named<TextBlock>(window, "拼接尺寸与进度").Text);
+            await Click(window, "完成回编辑器"); await Await(window.CleanupTask);
+            Assert.NotNull(output); Assert.Equal(64, output.PixelWidth); Assert.Equal(140, output.PixelHeight);
+            byte[] actual = new byte[64 * 140 * 4]; output.CopyPixels(actual, 64 * 4, 0);
+            Assert.Equal(Frame(0, 140).Bgra32, actual); Assert.True(output.IsFrozen);
+        }
+        finally { await Close(window); }
+    });
+
+    private sealed class RealSession(ScrollWorkerSession inner) : IScrollWindowSession
+    {
+        public ScrollProgress Progress => inner.Progress;
+        public Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken) => inner.AppendAsync(frame, cancellationToken);
+        public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken) => inner.FinishAsync(cancellationToken);
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    private sealed class ControlledSession : IScrollWindowSession
+    {
+        public ControlledSession(CaptureFrame frame)
+        {
+            Output = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null, frame.Bgra32, frame.Stride);
+            Output.Freeze(); Progress = new(true, true, frame.Width, frame.Height, 1, 0, 0, 0, "首帧", Output);
+        }
+        public ScrollProgress Progress { get; private set; }
+        public BitmapSource Output { get; }
+        public Func<CancellationToken, Task>? OnAppend { get; set; }
+        public Func<Task>? OnDispose { get; set; }
+        public int AppendCalls { get; private set; }
+        public int FinishCalls { get; private set; }
+        public bool AppendWasCancelled { get; private set; }
+        public bool RejectAppend { get; set; }
+        public bool Disposed { get; private set; }
+        public async Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken)
+        {
+            AppendCalls++;
+            try { if (OnAppend is not null) await OnAppend(cancellationToken); }
+            catch (OperationCanceledException) { AppendWasCancelled = true; throw; }
+            return Progress = RejectAppend
+                ? Progress with { Accepted = false, AddedRows = 0, Message = "可能到底或未响应。" }
+                : Progress with { Accepted = true, FrameCount = Progress.FrameCount + 1, Height = Progress.Height + 40, AddedRows = 40, Message = "已追加。" };
+        }
+        public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested(); FinishCalls++; return Task.FromResult(Output);
+        }
+        public async ValueTask DisposeAsync()
+        {
+            if (OnDispose is not null) await OnDispose();
+            Disposed = true;
+        }
+    }
+
+    private static ScrollWindowOperations Operations(ControlledSession session,
+        Func<CancellationToken, Task<CaptureFrame>>? capture = null,
+        Func<CancellationToken, Task<ScrollStepResult>>? step = null) => new(
+        (_, _, _, _, _) => Task.FromResult<IScrollWindowSession>(session),
+        capture ?? (_ => Task.FromResult(Frame(40))), step ?? (_ => Task.FromResult(new ScrollStepResult(true))));
+
+    private static CaptureFrame Frame(int startRow = 0, int height = 100)
+    {
+        const int width = 64; byte[] pixels = new byte[width * height * 4];
+        for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = (y * width + x) * 4; uint value = (uint)((y + startRow) * 1103515245L + x * 2654435761L);
+            pixels[i] = (byte)value; pixels[i + 1] = (byte)(value >> 8); pixels[i + 2] = (byte)(value >> 16); pixels[i + 3] = 255;
+        }
+        return new CaptureFrame(new PixelPoint(0, 0), width, height, width * 4, pixels);
+    }
+
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static Task Await(Task task) => task.WaitAsync(TimeSpan.FromSeconds(40), TestContext.Current.CancellationToken);
+    private static string Status(ScrollCaptureWindow window) => Named<TextBlock>(window, "长截图状态").Text;
+    private static Button Button(Window window, string label) => Descendants<Button>(window).Single(button => Equals(button.Content, label));
+    private static T Named<T>(Window window, string name) where T : DependencyObject => Descendants<T>(window).Single(item => AutomationProperties.GetName(item) == name);
+    private static void Raise(ScrollCaptureWindow window, string label)
+    {
+        var button = Button(window, label); Assert.True(button.IsEnabled);
+        button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+    }
+    private static async Task Click(ScrollCaptureWindow window, string label) { Raise(window, label); await Await(window.PendingOperation); }
+    private static async Task Close(ScrollCaptureWindow window) { window.Close(); await Await(window.CleanupTask); }
+    private static async Task Idle() => await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+    private static IEnumerable<T> Descendants<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) yield return match;
+            foreach (var nested in Descendants<T>(child)) yield return nested;
+        }
+    }
+    private static async Task OnSta(Func<Task> action)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            nint old = SetThreadDpiAwarenessContext(new nint(-4));
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+            dispatcher.BeginInvoke(new Action(async () =>
+            {
+                try { await action(); completion.TrySetResult(); }
+                catch (Exception error) { completion.TrySetException(error); }
+                finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
+            }));
+            Dispatcher.Run(); SetThreadDpiAwarenessContext(old);
+        }) { IsBackground = true, Name = "SnapFusion scroll capture UI test" };
+        thread.SetApartmentState(ApartmentState.STA); thread.Start();
+        await completion.Task.WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+    }
+    [DllImport("user32.dll")] private static extern nint SetThreadDpiAwarenessContext(nint context);
+}

@@ -1,0 +1,26 @@
+{
+  "date": "2026-11-10",
+  "baseline": "07414acba80a538cafc96a297eee8c638cd54b8c",
+  "application": "rc.65 package via Computer Use sky",
+  "observation": "Workbench visual inspection only; no captured private image persisted",
+  "editableComboValues": {
+    "thickness": "3",
+    "font": "Microsoft YaHei UI",
+    "fontSize": "24"
+  },
+  "visualResult": "All three editable ComboBox displayed blank while UIA reported values",
+  "sourceFinding": "App.xaml ComboBox template missing PART_EditableTextBox",
+  "physicalCaptureWorkflowExecuted": false,
+  "clipboardWritten": false,
+  "build": {
+    "exit": 0,
+    "warnings": 0,
+    "errors": 0
+  },
+  "unit": {
+    "passed": 202,
+    "failed": 0,
+    "skipped": 0
+  },
+  "fullIntegrationThisReview": "not rerun; prior 843/0/8 independently parsed"
+}

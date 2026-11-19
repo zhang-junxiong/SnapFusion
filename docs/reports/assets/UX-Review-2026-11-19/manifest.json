@@ -1,0 +1,90 @@
+{
+  "proposals": [
+    {
+      "file": "generate.ps1",
+      "sha256": "C06AD3A7AFA159B1DEBA7177B9F823C9C97DB3039122E4015586299C13BCDF33",
+      "kind": "Original proposed layout; not implemented or a product screenshot"
+    },
+    {
+      "file": "proposed-toolbar.png",
+      "sha256": "1FE1D05A9E0DAD6F704DAA27D4B6604638A80E93CC39D911FA92D6CDF32F3B71",
+      "kind": "Original proposed layout; not implemented or a product screenshot"
+    },
+    {
+      "file": "proposed-toolbar.svg",
+      "sha256": "AE929B043456D35F48F91002EA635B0FFAD72CE9BA7CF972FD614DD811CCF606",
+      "kind": "Original proposed layout; not implemented or a product screenshot"
+    },
+    {
+      "file": "proposed-workbench.png",
+      "sha256": "66E2A855B588A311E9F583613478CE9023D12EC4673BC7CB54DC4FDC3E0C1B15",
+      "kind": "Original proposed layout; not implemented or a product screenshot"
+    },
+    {
+      "file": "proposed-workbench.svg",
+      "sha256": "250B0F3BFDBD663DB4C5332D2044D123B984590779EC83212790D3EA5DAC3866",
+      "kind": "Original proposed layout; not implemented or a product screenshot"
+    }
+  ],
+  "currentImages": [
+    {
+      "file": "current-editor.png",
+      "sha256": "9BD039B38D3047A276F660D7644E7C649FBC8DB37FA469D20D824B670A5AC865",
+      "kind": "Unmodified historical 1.0 package fixture screenshot, 2026-11-12; not a new capture",
+      "source": "artifacts\\release-1.0.0-20261112\\ux\\visual\\Light\\09-full-editor.png"
+    },
+    {
+      "file": "current-quick-ready.png",
+      "sha256": "84BF652FCA223BEA9FFAF1624DF654D1E70EAA1960923603A99697C946E09674",
+      "kind": "Unmodified historical 1.0 package fixture screenshot, 2026-11-12; not a new capture",
+      "source": "artifacts\\release-1.0.0-20261112\\ux\\visual\\Light\\04-selection-ready.png"
+    },
+    {
+      "file": "current-settings.png",
+      "sha256": "A0F099054038A74F97642C68A1F2A9B889E82C86B497590FDBB8DEBB62C85D95",
+      "kind": "Unmodified historical 1.0 package fixture screenshot, 2026-11-12; not a new capture",
+      "source": "artifacts\\release-1.0.0-20261112\\ux\\visual\\Light\\02-settings.png"
+    },
+    {
+      "file": "current-object-selected.png",
+      "sha256": "CF7CADA41FB7FC752C44AD0B10E257ABEA38F34DFE4D211D0DAF259CB73770EF",
+      "kind": "Unmodified historical 1.0 package fixture screenshot, 2026-11-12; not a new capture",
+      "source": "artifacts\\release-1.0.0-20261112\\ux\\visual\\Light\\05-rectangle-selected.png"
+    },
+    {
+      "file": "current-small-dark.png",
+      "sha256": "D74BA3DB6F18ED47DD16FB106D595650CCD46F4C1C4D7FC197A6031AFC15FB56",
+      "kind": "Unmodified historical 1.0 package fixture screenshot, 2026-11-12; not a new capture",
+      "source": "artifacts\\release-1.0.0-20261112\\ux\\visual\\Dark\\22-small-edge-selection.png"
+    }
+  ],
+  "runtimeObservation": {
+    "settingsSaved": false,
+    "method": "Computer Use read-only observation and page navigation",
+    "observed": [
+      "Capture hotkey conflict and previous unclean-exit notice share bottom status",
+      "Window edge expansion shown before common selection aids"
+    ],
+    "surfaces": [
+      "Workbench empty state",
+      "Settings Capture category"
+    ],
+    "clipboardWritten": false,
+    "program": "artifacts/packages/SnapFusion-1.0.0-win-x64/SnapFusion.exe",
+    "newCaptureGestureTested": false
+  },
+  "git": "Absent; no commit created",
+  "reviewDate": "2026-11-19",
+  "newValidation": {
+    "rawEvidence": "artifacts/ux-review-20261119",
+    "integrationRerun": false,
+    "warnings": 0,
+    "restoreExit": 0,
+    "unitPassed": 303,
+    "unitSkipped": 0,
+    "errors": 0,
+    "buildExit": 0,
+    "unitFailed": 0
+  },
+  "packageSha256": "F62D90B947321FD20BED01215F08CA48F6B6413DD5F53FFA4F6FCEE970C44833"
+}

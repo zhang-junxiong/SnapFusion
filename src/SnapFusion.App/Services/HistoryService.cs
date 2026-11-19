@@ -1,0 +1,180 @@
+using System.IO;
+using System.Windows.Media.Imaging;
+using SnapFusion.History;
+using SnapFusion.Infrastructure;
+
+namespace SnapFusion.App.Services;
+
+/// <summary>A bounded, serial background writer. Policy changes invalidate queued work and await the current commit.</summary>
+internal sealed class HistoryService : IAsyncDisposable
+{
+    private const long MaximumQueuedPixels = 40_000_000;
+    private readonly object gate = new();
+    private readonly SemaphoreSlim storage = new(1, 1);
+    private readonly Dictionary<Guid, PendingImage> pending = [];
+    private readonly Queue<Guid> order = new();
+    private readonly Dictionary<Guid, long> currentVersions = [];
+    private long nextVersion;
+    private readonly string directory;
+    private readonly SafeDiagnosticsLog log;
+    private readonly Action<string> notice;
+    private CancellationTokenSource policy = new();
+    private HistoryRepository? repository;
+    private Task worker = Task.CompletedTask;
+    private long queuedPixels;
+    private long capacityBytes = 2L * 1024 * 1024 * 1024;
+    private bool enabled;
+    private bool disposed;
+    private bool running;
+
+    public HistoryService(string directory, SafeDiagnosticsLog log, Action<string> notice)
+    { this.directory = directory; this.log = log; this.notice = notice; }
+
+    public async Task ConfigureAsync(bool allowWrites, long maximumBytes)
+    {
+        Task previous;
+        CancellationTokenSource previousPolicy;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            enabled = false;
+            previousPolicy = policy; previousPolicy.Cancel();
+            foreach (var entry in pending.Values) queuedPixels -= entry.Pixels;
+            pending.Clear(); order.Clear(); currentVersions.Clear(); previous = worker;
+        }
+        // No screen data may be committed by an older policy after this method completes.
+        await previous.ConfigureAwait(false);
+        await storage.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (capacityBytes != maximumBytes) { repository?.Dispose(); repository = null; capacityBytes = maximumBytes; }
+            lock (gate) { policy = new CancellationTokenSource(); enabled = allowWrites; }
+            previousPolicy.Dispose();
+        }
+        finally { storage.Release(); }
+    }
+
+    public bool TryEnqueue(Guid sessionId, BitmapSource composedImage, string sourceKind, string? sourceApp = null, BitmapSource? original = null, string? annotationsJson = null)
+    {
+        if (!composedImage.IsFrozen) throw new ArgumentException("History images must be frozen.", nameof(composedImage));
+        if ((original is null) != (annotationsJson is null)) throw new ArgumentException("An editable source requires annotations.");
+        if (original is not null && !original.IsFrozen) throw new ArgumentException("Editable history images must be frozen.");
+        long pixels = checked((long)composedImage.PixelWidth * composedImage.PixelHeight +
+            (original is null ? 0 : (long)original.PixelWidth * original.PixelHeight));
+        lock (gate)
+        {
+            if (disposed || !enabled) return false;
+            long previous = pending.TryGetValue(sessionId, out var replacement) ? replacement.Pixels : 0;
+            if ((replacement is null && pending.Count >= 3) || pixels > MaximumQueuedPixels - (queuedPixels - previous))
+            {
+                notice("图片已输出；历史队列已满，本次未写入历史。"); return false;
+            }
+            if (replacement is null) order.Enqueue(sessionId);
+            long version = ++nextVersion; currentVersions[sessionId] = version;
+            pending[sessionId] = new PendingImage(sessionId, composedImage, sourceKind, pixels, policy.Token, version, sourceApp, original, annotationsJson);
+            queuedPixels += pixels - previous;
+            if (!running) { running = true; worker = Task.Run(WritePendingAsync); }
+            return true;
+        }
+    }
+
+    // Once editing continues, a queued earlier export must not be written behind the newer privacy mask.
+    public void InvalidatePending(Guid sessionId)
+    {
+        lock (gate)
+        {
+            currentVersions.Remove(sessionId);
+            if (pending.Remove(sessionId, out var item)) queuedPixels -= item.Pixels;
+        }
+    }
+
+    private async Task WritePendingAsync()
+    {
+        while (true)
+        {
+            PendingImage? next = null;
+            lock (gate)
+            {
+                while (order.Count > 0 && next is null)
+                { if (pending.Remove(order.Dequeue(), out var entry)) next = entry; }
+                if (next is null) { running = false; return; }
+            }
+            try
+            {
+                next.Token.ThrowIfCancellationRequested();
+                byte[] png = ImageTransfer.EncodePng(next.Image);
+                next.Token.ThrowIfCancellationRequested();
+                EditableHistoryData? editable = next.Original is null ? null :
+                    new(ImageTransfer.EncodePng(next.Original), next.AnnotationsJson!);
+                next.Token.ThrowIfCancellationRequested();
+                await storage.WaitAsync(next.Token).ConfigureAwait(false);
+                try
+                {
+                    next.Token.ThrowIfCancellationRequested();
+                    lock (gate) if (currentVersions.GetValueOrDefault(next.Id) != next.Version) continue;
+                    repository ??= new HistoryRepository(directory, capacityBytes);
+                    repository.Save(png, new HistoryMetadata(Id: next.Id, SourceKind: next.SourceKind, SourceApp: next.SourceApp), next.Token, editable);
+                }
+                finally { storage.Release(); }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                log.Write(DiagnosticEventCode.HistoryWriteFailed, error);
+                notice("图片已输出，但历史更新失败。此前的历史副本可能仍存在；请打开历史检查或永久删除。");
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    queuedPixels -= next.Pixels;
+                    if (currentVersions.GetValueOrDefault(next.Id) == next.Version) currentVersions.Remove(next.Id);
+                }
+            }
+        }
+    }
+
+    public Task<T> ReadAsync<T>(Func<HistoryRepository, T> action, CancellationToken cancellationToken = default) => Task.Run(async () =>
+    {
+        await storage.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            cancellationToken.ThrowIfCancellationRequested();
+            repository ??= new HistoryRepository(directory, capacityBytes);
+            return action(repository);
+        }
+        finally { storage.Release(); }
+    }, cancellationToken);
+
+    public async Task<bool> RemoveAsync(Guid id, bool permanently, CancellationToken cancellationToken = default)
+    {
+        InvalidatePending(id);
+        // Queue the storage barrier before yielding to another UI command. Later explicit outputs may create
+        // a new record; work accepted before deletion cannot resurrect the old one.
+        await storage.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await Task.Run(() =>
+            {
+                ObjectDisposedException.ThrowIf(disposed, this); cancellationToken.ThrowIfCancellationRequested();
+                repository ??= new HistoryRepository(directory, capacityBytes);
+                return permanently ? repository.DeletePermanently(id) : repository.RemoveFromHistory(id);
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        finally { storage.Release(); }
+    }
+
+    internal Task DrainAsync() { lock (gate) return worker; }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (disposed) return;
+        await ConfigureAsync(false, capacityBytes).ConfigureAwait(false);
+        await storage.WaitAsync().ConfigureAwait(false);
+        try { lock (gate) disposed = true; repository?.Dispose(); repository = null; policy.Dispose(); }
+        finally { storage.Release(); }
+    }
+
+    private sealed record PendingImage(Guid Id, BitmapSource Image, string SourceKind, long Pixels, CancellationToken Token, long Version, string? SourceApp, BitmapSource? Original, string? AnnotationsJson);
+}

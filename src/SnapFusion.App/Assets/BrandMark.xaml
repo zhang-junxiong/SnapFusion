@@ -1,0 +1,45 @@
+<DrawingImage xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+  <DrawingImage.Drawing>
+    <DrawingGroup>
+      <GeometryDrawing Brush="Transparent" Geometry="M0,0 H100 V100 H0Z" />
+      <GeometryDrawing>
+        <GeometryDrawing.Brush>
+          <LinearGradientBrush StartPoint="0.1,0" EndPoint="0.85,1">
+            <GradientStop Color="#60D6F4" Offset="0" />
+            <GradientStop Color="#2486EF" Offset="0.42" />
+            <GradientStop Color="#5154D9" Offset="1" />
+          </LinearGradientBrush>
+        </GeometryDrawing.Brush>
+        <GeometryDrawing.Geometry><RectangleGeometry Rect="5,5,90,90" RadiusX="23" RadiusY="23" /></GeometryDrawing.Geometry>
+        <GeometryDrawing.Pen><Pen Brush="#557CCAFF" Thickness="0.7" /></GeometryDrawing.Pen>
+      </GeometryDrawing>
+      <GeometryDrawing Geometry="M28,5 H72 C85,5 95,15 95,28 V37 C66,54 31,55 5,45 V28 C5,15 15,5 28,5Z">
+        <GeometryDrawing.Brush>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="0.2,1">
+            <GradientStop Color="#45FFFFFF" Offset="0" />
+            <GradientStop Color="#00FFFFFF" Offset="1" />
+          </LinearGradientBrush>
+        </GeometryDrawing.Brush>
+      </GeometryDrawing>
+      <GeometryDrawing Brush="#240C2C86">
+        <GeometryDrawing.Geometry><RectangleGeometry Rect="30,30,47,47" RadiusX="11" RadiusY="11" /></GeometryDrawing.Geometry>
+      </GeometryDrawing>
+      <GeometryDrawing>
+        <GeometryDrawing.Geometry><RectangleGeometry Rect="34,23,43,43" RadiusX="10" RadiusY="10" /></GeometryDrawing.Geometry>
+        <GeometryDrawing.Brush>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+            <GradientStop Color="#A6FFFFFF" Offset="0" />
+            <GradientStop Color="#33D4EDFF" Offset="1" />
+          </LinearGradientBrush>
+        </GeometryDrawing.Brush>
+        <GeometryDrawing.Pen><Pen Brush="#ADFFFFFF" Thickness="1.2" /></GeometryDrawing.Pen>
+      </GeometryDrawing>
+      <GeometryDrawing Brush="#1DFFFFFF">
+        <GeometryDrawing.Geometry><RectangleGeometry Rect="23,34,43,43" RadiusX="10" RadiusY="10" /></GeometryDrawing.Geometry>
+      </GeometryDrawing>
+      <GeometryDrawing Geometry="M37,34 H30 Q23,34 23,41 V48 M52,34 H59 Q66,34 66,41 V48 M66,63 V70 Q66,77 59,77 H52 M37,77 H30 Q23,77 23,70 V63">
+        <GeometryDrawing.Pen><Pen Brush="White" Thickness="5.2" StartLineCap="Round" EndLineCap="Round" LineJoin="Round" /></GeometryDrawing.Pen>
+      </GeometryDrawing>
+    </DrawingGroup>
+  </DrawingImage.Drawing>
+</DrawingImage>

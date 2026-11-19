@@ -1,0 +1,62 @@
+[
+  {
+    "File": "ChineseV6TinyModel.cs.txt",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/315e4fff4466260fd8f09cd4d53a70ec3b63f65c/src/models/Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny/ChineseV6TinyModel.cs",
+    "Bytes": 2323,
+    "Sha256": "5593438929C457D56E261BE084A547A2B9B5145E9BBB1A45C8CE774BA505C88D"
+  },
+  {
+    "File": "sdcb-models-NOTICES.md",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/315e4fff4466260fd8f09cd4d53a70ec3b63f65c/THIRD-PARTY-NOTICES.md",
+    "Bytes": 1692,
+    "Sha256": "B0BA4232B13EF5923023BC8BCC30AE712D35921470CAA90E65447F672037F782"
+  },
+  {
+    "File": "cls.onnx",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/315e4fff4466260fd8f09cd4d53a70ec3b63f65c/models/cls.onnx",
+    "Bytes": 1018940,
+    "Sha256": "DD8B2B61983D76AB230A58DA9E0E0E84956B71C3877F2CE6E438FE22D74D2CF2"
+  },
+  {
+    "File": "sdcb-core-LICENSE.txt",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/697208399240f21ec8ff28218fc8cd2c4dbbe0ee/LICENSE",
+    "Bytes": 11367,
+    "Sha256": "FD0DAC27919D14940193B3A7C5DC6EF1D28BD68A224003D28D9C288D5A5CA270"
+  },
+  {
+    "File": "rec.onnx",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/315e4fff4466260fd8f09cd4d53a70ec3b63f65c/models/rec.onnx",
+    "Bytes": 4462639,
+    "Sha256": "9EF676D6ED3C88256A2D92C640C44F25B0C40947E111B14B8BE8F594091563E6"
+  },
+  {
+    "File": "det.onnx",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/315e4fff4466260fd8f09cd4d53a70ec3b63f65c/models/det.onnx",
+    "Bytes": 1780590,
+    "Sha256": "193BAB7A04FCA699A6C82E6ABB5B81BDB28177F0ABD4062552B04908DAFB19F8"
+  },
+  {
+    "File": "sdcb-core-NOTICES.md",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/697208399240f21ec8ff28218fc8cd2c4dbbe0ee/THIRD-PARTY-NOTICES.md",
+    "Bytes": 1686,
+    "Sha256": "E6682E8616015E46075369E3F3A663ED1322DCF24F384BE74722602A6BD16A40"
+  },
+  {
+    "File": "ppocr_keys.txt",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/315e4fff4466260fd8f09cd4d53a70ec3b63f65c/models/ppocr_keys.txt",
+    "Bytes": 27153,
+    "Sha256": "46E1B34EF45684CB46D75AC76D355341FE7F0A2C38D6EE02E63AE6B3878019FC"
+  },
+  {
+    "File": "tiny.csproj.txt",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/315e4fff4466260fd8f09cd4d53a70ec3b63f65c/src/models/Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny/Sdcb.SimdPaddleOCR.Models.ChineseV6Tiny.csproj",
+    "Bytes": 1088,
+    "Sha256": "23962282E0E9B98144271E8C2C1EF619B3A4C47833C586DCEB481E74FBD03E94"
+  },
+  {
+    "File": "core.csproj.txt",
+    "Source": "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR/697208399240f21ec8ff28218fc8cd2c4dbbe0ee/src/Sdcb.SimdPaddleOCR/Sdcb.SimdPaddleOCR.csproj",
+    "Bytes": 2242,
+    "Sha256": "4D93822B0CD9CFF28E9BAA1665D4939E25BE34119A1E3B83167812A188D750F5"
+  }
+]

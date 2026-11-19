@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="SnapFusion.Tests.Integration" />
+    <ProjectReference Include="../SnapFusion.Core/SnapFusion.Core.csproj" />
+  </ItemGroup>
+</Project>

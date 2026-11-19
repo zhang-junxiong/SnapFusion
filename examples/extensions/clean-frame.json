@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "snapfusion.clean-frame",
+  "name": "清爽浅色边框",
+  "license": "CC0-1.0",
+  "source": "SnapFusion 原创数据预设；可自由使用、修改和分发。",
+  "description": "为截图添加 24 像素浅色留白与 1 像素灰色边框；可在编辑器撤销。",
+  "outputStyle": {
+    "padding": 24,
+    "backgroundColor": "#F5F7FA",
+    "borderWidth": 1,
+    "borderColor": "#CBD5DF"
+  }
+}

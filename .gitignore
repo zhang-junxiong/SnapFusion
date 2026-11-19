@@ -1,0 +1,33 @@
+# Local SDK, package cache, diagnostics and release packages
+.tools/
+artifacts/
+deliverables/
+
+# Build and IDE output
+**/bin/
+**/obj/
+*.user
+*.suo
+.vs/
+**/TestResults/
+.idea/
+
+# Machine-local configuration, credentials and runtime data
+.env
+.env.*
+!.env.example
+*.local.json
+*.pfx
+*.p12
+*.pem
+*.key
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+*.dmp
+*.tmp
+Thumbs.db
+.DS_Store

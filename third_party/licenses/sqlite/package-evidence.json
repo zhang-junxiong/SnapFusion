@@ -1,0 +1,112 @@
+[
+  {
+    "Package": "Microsoft.Data.Sqlite",
+    "Version": "10.0.14",
+    "NuspecUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.data.sqlite/10.0.14/microsoft.data.sqlite.nuspec",
+    "PackageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.data.sqlite/10.0.14/microsoft.data.sqlite.10.0.14.nupkg",
+    "LicenseExpression": "MIT",
+    "LegacyLicenseUrl": "https://licenses.nuget.org/MIT",
+    "Repository": "https://github.com/dotnet/dotnet",
+    "Commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+    "PackageBytes": 30469,
+    "PackageSha256": "34EE7848923872DCBF341E89B6C192170F222815CB9CB2604AC707B25B7FB0B4",
+    "LicenseEntries": [],
+    "WinX64NativeEntries": [],
+    "SignedPackageEntryPresent": true
+  },
+  {
+    "Package": "Microsoft.Data.Sqlite.Core",
+    "Version": "10.0.14",
+    "NuspecUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.data.sqlite.core/10.0.14/microsoft.data.sqlite.core.nuspec",
+    "PackageUrl": "https://api.nuget.org/v3-flatcontainer/microsoft.data.sqlite.core/10.0.14/microsoft.data.sqlite.core.10.0.14.nupkg",
+    "LicenseExpression": "MIT",
+    "LegacyLicenseUrl": "https://licenses.nuget.org/MIT",
+    "Repository": "https://github.com/dotnet/dotnet",
+    "Commit": "0427b9abbead3fa64c6655eb4290c537397131fa",
+    "PackageBytes": 208438,
+    "PackageSha256": "DF0828E3861A1E0240C9A3EC1891CDC1942CDC47B61C8D2FB36CE2542F02B092",
+    "LicenseEntries": [],
+    "WinX64NativeEntries": [],
+    "SignedPackageEntryPresent": true
+  },
+  {
+    "Package": "SQLitePCLRaw.bundle_e_sqlite3",
+    "Version": "2.1.13",
+    "NuspecUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.bundle_e_sqlite3/2.1.13/sqlitepclraw.bundle_e_sqlite3.nuspec",
+    "PackageUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.bundle_e_sqlite3/2.1.13/sqlitepclraw.bundle_e_sqlite3.2.1.13.nupkg",
+    "LicenseExpression": "Apache-2.0",
+    "LegacyLicenseUrl": "https://licenses.nuget.org/Apache-2.0",
+    "Repository": "https://github.com/ericsink/SQLitePCL.raw",
+    "Commit": null,
+    "PackageBytes": 34062,
+    "PackageSha256": "89A216F8059D09CABCB45AB75AC2F180B733323C27D41CF9A981DC5F5B5C6C0F",
+    "LicenseEntries": [],
+    "WinX64NativeEntries": [],
+    "SignedPackageEntryPresent": true
+  },
+  {
+    "Package": "SQLitePCLRaw.core",
+    "Version": "2.1.13",
+    "NuspecUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.core/2.1.13/sqlitepclraw.core.nuspec",
+    "PackageUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.core/2.1.13/sqlitepclraw.core.2.1.13.nupkg",
+    "LicenseExpression": "Apache-2.0",
+    "LegacyLicenseUrl": "https://licenses.nuget.org/Apache-2.0",
+    "Repository": "https://github.com/ericsink/SQLitePCL.raw",
+    "Commit": null,
+    "PackageBytes": 36010,
+    "PackageSha256": "D93D5F7AB3F864C47722A2D90048C31A1AAC743E153D87B9F4A07589EE2F9DAF",
+    "LicenseEntries": [],
+    "WinX64NativeEntries": [],
+    "SignedPackageEntryPresent": true
+  },
+  {
+    "Package": "SQLitePCLRaw.provider.e_sqlite3",
+    "Version": "2.1.13",
+    "NuspecUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.provider.e_sqlite3/2.1.13/sqlitepclraw.provider.e_sqlite3.nuspec",
+    "PackageUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.provider.e_sqlite3/2.1.13/sqlitepclraw.provider.e_sqlite3.2.1.13.nupkg",
+    "LicenseExpression": "Apache-2.0",
+    "LegacyLicenseUrl": "https://licenses.nuget.org/Apache-2.0",
+    "Repository": "https://github.com/ericsink/SQLitePCL.raw",
+    "Commit": null,
+    "PackageBytes": 60221,
+    "PackageSha256": "513EF2BA5D01C14D1E8032D9D2CA2C8985DF7EC7D351F0E40917476114AC1F9C",
+    "LicenseEntries": [],
+    "WinX64NativeEntries": [],
+    "SignedPackageEntryPresent": true
+  },
+  {
+    "Package": "SQLitePCLRaw.lib.e_sqlite3",
+    "Version": "2.1.13",
+    "NuspecUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.lib.e_sqlite3/2.1.13/sqlitepclraw.lib.e_sqlite3.nuspec",
+    "PackageUrl": "https://api.nuget.org/v3-flatcontainer/sqlitepclraw.lib.e_sqlite3/2.1.13/sqlitepclraw.lib.e_sqlite3.2.1.13.nupkg",
+    "LicenseExpression": "Apache-2.0",
+    "LegacyLicenseUrl": "https://licenses.nuget.org/Apache-2.0",
+    "Repository": "https://github.com/ericsink/SQLitePCL.raw",
+    "Commit": null,
+    "PackageBytes": 18762900,
+    "PackageSha256": "D07D13B4779123CFA56B3348B504D57A2AB6FC10C764FB6E2C9D787987E39201",
+    "LicenseEntries": [],
+    "WinX64NativeEntries": [
+      "runtimes/win-x64/native/e_sqlite3.dll"
+    ],
+    "SignedPackageEntryPresent": true
+  },
+  {
+    "Package": "System.Memory",
+    "Version": "4.5.3",
+    "NuspecUrl": "https://api.nuget.org/v3-flatcontainer/system.memory/4.5.3/system.memory.nuspec",
+    "PackageUrl": "https://api.nuget.org/v3-flatcontainer/system.memory/4.5.3/system.memory.4.5.3.nupkg",
+    "LicenseExpression": null,
+    "LegacyLicenseUrl": "https://github.com/dotnet/corefx/blob/master/LICENSE.TXT",
+    "Repository": null,
+    "Commit": null,
+    "PackageBytes": 154054,
+    "PackageSha256": "0AF97B45B45B46EF6A2B37910568DABD492C793DA3859054595D523E2A545859",
+    "LicenseEntries": [
+      "LICENSE.TXT",
+      "THIRD-PARTY-NOTICES.TXT"
+    ],
+    "WinX64NativeEntries": [],
+    "SignedPackageEntryPresent": true
+  }
+]

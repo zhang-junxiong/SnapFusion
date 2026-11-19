@@ -60,6 +60,10 @@ $env:VSTEST_TELEMETRY_OPTEDIN = '0'
 
 对应证据为 `package-validation/performance`、`m8-baseline-ux2`、`m8-candidate-control`、`m8-frame-fix`；失败 `ux.3` ZIP 保留，SHA256 `fd00c0f6746dda1ae428f5fddcf8077c5cd00bf52fd0f643522b29d309916302`，**未公开发布**。正式送验候选递增为 `1.0.1-ux.4`，重新执行核心相关集成和实际包验证，不沿用失败包的放行结论。
 
+`ux.4` 的广泛相关集成（过滤 Capture/Overlay/Inline/QuickEdit/Workbench/PinWindow/UpdateView）为 **404 PASS / 2 FAIL / 4 SKIP**，3m29s。其中一个是已知区域录制颜色失败；另一个 `ManagedFallbackKeepsTheOriginalDeadlineAndNeedsNoNativeHandle` 发现托管降级计时先于 `DueQpc` 取消。源码原来直接使用 `CancellationTokenSource.CancelAfter`，没有回调中的 QPC 复核。本轮将降级计时也接入既有截止时间检查，过早唤醒时重新等待，并补充 24 次连续截止时间验证、提前释放和回调自释放两模式测试。
+
+`ux.4` ZIP 也保留为内部候选，SHA256 `c00d4d1b726894010c6e6e68c3ff70e023208713933e67e8f28801f8d701b524`，未发布。最终候选为 **`1.0.1-ux.5`**。完整集成 1132/4/26 是上述最后两项修正前的完整运行；最终代码的专项和实际包结果另列，不能混为一次全量通过。
+
 ## 失败解释与保留问题
 
 1. 第一轮两个拖选失败来自测试在 `WM_MOUSEMOVE` 同步返回后立即断言，新实现按 composition tick 更新。测试改为最多等待 1 秒的可观察选区状态，保留真实原生消息、每行选区像素、鼠标释放及捕获中断断言；不是移除断言。产品同时保证拖动期间确认按钮禁用。定向 11 项通过。

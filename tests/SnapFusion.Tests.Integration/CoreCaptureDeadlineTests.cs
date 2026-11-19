@@ -20,10 +20,12 @@ public sealed class CoreCaptureDeadlineTests
         AssertReleased(deadline);
     }
 
-    [Fact]
-    public async Task CompletedPauseReleasesTheTimerWithoutLateCancellation()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CompletedPauseReleasesTheTimerWithoutLateCancellation(bool enableHighResolution)
     {
-        using var deadline = new CoreCaptureDeadline(TimeSpan.FromMilliseconds(80));
+        using var deadline = new CoreCaptureDeadline(TimeSpan.FromMilliseconds(80), enableHighResolution);
         CancellationToken token = deadline.Token;
         var canceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var observed = token.Register(() => canceled.TrySetResult());
@@ -49,9 +51,25 @@ public sealed class CoreCaptureDeadlineTests
     }
 
     [Fact]
-    public async Task CancellationCallbackCanDisposeItsOwnDeadlineWithoutDeadlock()
+    public async Task ManagedFallbackNeverShortensRepeatedDeadlines()
     {
-        using var deadline = new CoreCaptureDeadline(TimeSpan.FromMilliseconds(80));
+        for (int i = 0; i < 24; i++)
+        {
+            using var deadline = new CoreCaptureDeadline(TimeSpan.FromMilliseconds(80), enableHighResolution: false);
+            var elapsed = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var observed = deadline.Token.Register(() => elapsed.TrySetResult(Stopwatch.GetTimestamp()));
+            long signaled = await elapsed.Task.WaitAsync(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+            Assert.True(signaled >= deadline.DueQpc, $"Iteration {i} canceled before its QPC deadline.");
+            Assert.True(deadline.SignalQpc >= deadline.DueQpc);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellationCallbackCanDisposeItsOwnDeadlineWithoutDeadlock(bool enableHighResolution)
+    {
+        using var deadline = new CoreCaptureDeadline(TimeSpan.FromMilliseconds(80), enableHighResolution);
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var observed = deadline.Token.Register(() =>
         {

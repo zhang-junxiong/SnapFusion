@@ -12,6 +12,7 @@ internal sealed class CoreCaptureDeadline : IDisposable
     private readonly CancellationTokenSource cancellation = new();
     private TimerWaitHandle? timer;
     private RegisteredWaitHandle? registration;
+    private Timer? managedTimer;
     private bool disposed;
     private int callbackDepth;
     internal string Mode { get; private set; } = "managed";
@@ -79,9 +80,11 @@ internal sealed class CoreCaptureDeadline : IDisposable
     private void ArmManagedRemainder()
     {
         Mode = "managed-fallback";
-        // Round upward so fallback cannot shorten the originally requested deadline.
+        // A managed timer can wake before the QPC deadline despite millisecond rounding.
+        // Route it through the same deadline check as the native timer before cancellation.
         double milliseconds = Math.Max(0, (DueQpc - Stopwatch.GetTimestamp()) * 1000d / Stopwatch.Frequency);
-        cancellation.CancelAfter(TimeSpan.FromMilliseconds(Math.Ceiling(milliseconds)));
+        managedTimer ??= new Timer(static state => ((CoreCaptureDeadline)state!).OnTimer(), this, Timeout.Infinite, Timeout.Infinite);
+        managedTimer.Change(TimeSpan.FromMilliseconds(Math.Max(1, Math.Ceiling(milliseconds))), Timeout.InfiniteTimeSpan);
         ArmedQpc = Stopwatch.GetTimestamp();
     }
 
@@ -93,7 +96,7 @@ internal sealed class CoreCaptureDeadline : IDisposable
             if (Stopwatch.GetTimestamp() < DueQpc)
             {
                 // Hardware signaling is not permission to interrupt before 80 ms.
-                try { ArmNative(); }
+                try { if (Mode == "managed-fallback") ArmManagedRemainder(); else ArmNative(); }
                 catch (Win32Exception error)
                 {
                     NativeError = error.NativeErrorCode;
@@ -134,6 +137,7 @@ internal sealed class CoreCaptureDeadline : IDisposable
             if (disposed) return;
             disposed = true;
             ReleaseNative();
+            managedTimer?.Dispose(); managedTimer = null;
             if (callbackDepth == 0) cancellation.Dispose();
         }
     }

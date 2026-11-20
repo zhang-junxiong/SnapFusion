@@ -525,8 +525,9 @@ public sealed class CaptureOverlayWindow : Window
         }
         else
         {
-            selection.Select(mouseDownCandidate ?? new PixelRect(cursor.X, cursor.Y, 1, 1));
-            selectionFromWindow = mouseDownCandidate is not null;
+            var windowBounds = mouseDownCandidate is not null ? HoverBoundsForSelection() : null;
+            selection.Select(windowBounds ?? new PixelRect(cursor.X, cursor.Y, 1, 1));
+            selectionFromWindow = windowBounds is not null;
         }
         if (regionOnly && selection.Selection is { IsEmpty: false } region) { e.Handled = true; CompleteRegion(region); return; }
         if (IsMouseCaptured) ReleaseMouseCapture();
@@ -566,6 +567,7 @@ public sealed class CaptureOverlayWindow : Window
         if (e.Key == Key.Tab)
         {
             if (pickColor) return;
+            if (!selection.IsDragging && selection.Selection is null) _ = HoverBoundsForSelection();
             if (!selection.IsDragging && candidates.Count > 0 && (selection.Selection is null || selectionFromWindow))
             {
                 candidateIndex = (candidateIndex + (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? candidates.Count - 1 : 1)) % candidates.Count;
@@ -598,7 +600,7 @@ public sealed class CaptureOverlayWindow : Window
             return;
         }
         if (selection.Selection is null)
-            selection.Select(HoverBounds ?? new PixelRect(cursor.X, cursor.Y, 1, 1));
+            selection.Select(HoverBoundsForSelection() ?? new PixelRect(cursor.X, cursor.Y, 1, 1));
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) selection.Resize(delta.Item1, delta.Item2);
         else selection.Move(delta.Item1, delta.Item2);
         RefreshSelectionVisuals();
@@ -622,7 +624,7 @@ public sealed class CaptureOverlayWindow : Window
     {
         if (!IsFrameBound || closed || regionHandoffPending || selection.IsDragging) return;
         if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
-        if (selection.Selection is null && HoverBounds is { } hovered) selection.Select(hovered);
+        if (selection.Selection is null && HoverBoundsForSelection() is { } hovered) selection.Select(hovered);
         if (selection.Selection is not { IsEmpty: false } bounds) return;
         if (regionOnly) { CompleteRegion(bounds); return; }
         completion.TrySetResult(frozenFrame.Crop(bounds));
@@ -691,19 +693,7 @@ public sealed class CaptureOverlayWindow : Window
             // Hovering the confirmation toolbar must not silently change the selected color.
             if (pickColor && ((sampleBitmap is not null && !physicallyMoved) || toolbar.IsMouseOver)) return;
             var next = ClampPixel(physical);
-            if (cursor != next || sampleBitmap is null)
-            {
-                cursor = next;
-                if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
-                if (selection.Selection is null)
-                {
-                    candidates = [];
-                    candidateIndex = 0;
-                }
-                UpdateMagnifier();
-                PositionToolbar();
-                RefreshSelectionVisuals();
-            }
+            if (cursor != next || sampleBitmap is null) UpdatePointerPosition(next);
             if (!pickColor && !selection.IsDragging && selection.Selection is null && !toolbar.IsMouseOver && !queryPending &&
                 lastQueriedPoint != cursor && Environment.TickCount64 - lastQueryAt >= 80)
                 _ = QueryCandidatesAsync(cursor);
@@ -715,6 +705,54 @@ public sealed class CaptureOverlayWindow : Window
         }
     }
 
+    private void UpdatePointerPosition(PixelPoint point)
+    {
+        cursor = point;
+        if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
+        if (selection.Selection is null && HoverBounds is null)
+        {
+            candidates = [];
+            candidateIndex = 0;
+            lastQueriedPoint = null;
+        }
+        UpdateMagnifier();
+        PositionToolbar();
+        RefreshSelectionVisuals();
+    }
+
+    private PixelRect? HoverBoundsForSelection()
+    {
+        var visual = HoverBounds;
+        if (visual is null || lastQueriedPoint == cursor) return visual;
+
+        // Keep the old highlight in the same window while a fresh scan is pending.
+        // Resolve the current hit before selecting; the stacked windows may have changed.
+        try { ApplyCandidates(locator.FindCandidates(cursor, includeWindowBorders), cursor); }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException or ArgumentException)
+        { ApplyCandidateFailure(cursor); }
+
+        return HoverBounds;
+    }
+
+    private void ApplyCandidates(IReadOnlyList<WindowCandidate> found, PixelPoint point)
+    {
+        candidates = found.Select(candidate => candidate with { Bounds = candidate.Bounds.Intersect(frozenFrame.Bounds) })
+            .Where(candidate => !candidate.Bounds.IsEmpty).Take(64).ToArray();
+        candidateIndex = 0;
+        lastQueriedPoint = point;
+        candidateError = null;
+        RefreshSelectionVisuals();
+    }
+
+    private void ApplyCandidateFailure(PixelPoint point)
+    {
+        candidates = [];
+        candidateIndex = 0;
+        candidateError = "窗口识别暂不可用；仍可拖动选择。";
+        lastQueriedPoint = point;
+        RefreshSelectionVisuals();
+    }
+
     private async Task QueryCandidatesAsync(PixelPoint point)
     {
         queryPending = true;
@@ -723,20 +761,12 @@ public sealed class CaptureOverlayWindow : Window
         {
             var found = await Task.Run(() => locator.FindCandidates(point, includeWindowBorders));
             if (closed || regionHandoffPending || cursor != point || selection.IsDragging || selection.Selection is not null) return;
-            candidates = found.Select(x => x with { Bounds = x.Bounds.Intersect(frozenFrame.Bounds) })
-                .Where(x => !x.Bounds.IsEmpty).Take(64).ToArray();
-            candidateIndex = 0;
-            lastQueriedPoint = point;
-            candidateError = null;
-            RefreshSelectionVisuals();
+            ApplyCandidates(found, point);
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or ArgumentException)
         {
-            if (closed || regionHandoffPending) return;
-            candidates = [];
-            candidateError = "窗口识别暂不可用；仍可拖动选择。";
-            lastQueriedPoint = point;
-            RefreshSelectionVisuals();
+            if (closed || regionHandoffPending || cursor != point || selection.IsDragging || selection.Selection is not null) return;
+            ApplyCandidateFailure(point);
         }
         finally { queryPending = false; }
     }

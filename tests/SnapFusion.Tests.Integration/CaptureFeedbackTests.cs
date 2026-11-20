@@ -4,12 +4,42 @@ using System.Windows.Media.Imaging;
 using SnapFusion.App;
 using SnapFusion.Core.Capture;
 using SnapFusion.Core.Geometry;
+using SnapFusion.Core.Windows;
 
 namespace SnapFusion.Tests.Integration;
 
 [Collection("desktop-fixtures")]
 public sealed class CaptureFeedbackTests(ITestOutputHelper output)
 {
+    [Fact]
+    public Task WindowHighlightStaysVisibleWhileThePointerRemainsInsideTheCandidate() =>
+        G02TestSupport.RunOnStaDispatcherAsync((_, _) =>
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var window = new CaptureOverlayWindow(new CaptureFrame(new(0, 0), 320, 240, 320 * 4, new byte[320 * 240 * 4]));
+            try
+            {
+                var update = typeof(CaptureOverlayWindow).GetMethod("UpdatePointerPosition", flags)!
+                    .CreateDelegate<Action<PixelPoint>>(window);
+                var candidates = typeof(CaptureOverlayWindow).GetField("candidates", flags)!;
+                var hover = typeof(CaptureOverlayWindow).GetProperty("HoverBounds", flags)!;
+                var bounds = new PixelRect(20, 20, 150, 120);
+                update(new PixelPoint(40, 40));
+                candidates.SetValue(window, new WindowCandidate[] { new((nint)1, bounds, false) });
+                Assert.Equal<PixelRect?>(bounds, (PixelRect?)hover.GetValue(window));
+
+                update(new PixelPoint(153, 90));
+                Assert.Equal<PixelRect?>(bounds, (PixelRect?)hover.GetValue(window));
+                Assert.Single(window.CandidateSnapshot);
+
+                update(new PixelPoint(bounds.Right, 90));
+                Assert.Null(hover.GetValue(window));
+                Assert.Empty(window.CandidateSnapshot);
+            }
+            finally { window.Close(); }
+            return Task.CompletedTask;
+        }, TestContext.Current.CancellationToken, null);
+
     [Fact]
     public Task MagnifierSamplingPreservesFrozenPixelsAndMeasuresUpdateCost() =>
         G02TestSupport.RunOnStaDispatcherAsync((_, _) =>

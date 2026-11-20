@@ -96,7 +96,8 @@ public sealed partial class RecordingWorkerTests
             Assert.All(targets, row =>
             {
                 var sample = row.Observation; string detail = JsonSerializer.Serialize(row);
-                Assert.True(sample.CursorPixels is >= 16 and <= 4096 && sample.OutsidePixels == 0, detail);
+                Assert.True(sample.OutsidePixels == 0, "Unexpected non-cursor background: " + detail);
+                Assert.True(sample.CursorPixels is >= 16 and <= 4096, "Unexpected cursor footprint: " + detail);
                 Assert.True(row.MatchesOwnedReference == true, detail);
                 Assert.True(sample.BeforeCursor.Flags == 1 && sample.AfterCursor.Flags == 1 &&
                     sample.BeforeCursor.Cursor == cursor.ToInt64() && sample.AfterCursor.Cursor == cursor.ToInt64() &&
@@ -116,7 +117,8 @@ public sealed partial class RecordingWorkerTests
                 File.WriteAllBytes(Path.Combine(folder, $"{role}-session-{session}-frame-{index:D3}.png"),
                     WicPngCodec.EncodeBgra(320, 200, frame.Pixels, budget.Token));
                 var row = new ObservedCursorFrame(role, new(session, index, beforeCreate, afterCreate, received, frame.Timestamp,
-                    pixels.CursorPixels, pixels.OutsidePixels, pixels.Hash, cursorBefore, cursorAfter, native),
+                    pixels.CursorPixels, pixels.OutsidePixels, pixels.Hash, cursorBefore, cursorAfter, native)
+                    { BackgroundSample = SampleRecordingBackground(frame.Pixels) },
                     (role == "observer" ? expectedPixels : referencePixels) is byte[] reference && SameOwnedPixels(reference, frame.Pixels));
                 observations.Add(row); TestContext.Current.TestOutputHelper!.WriteLine(JsonSerializer.Serialize(row)); return row;
             }

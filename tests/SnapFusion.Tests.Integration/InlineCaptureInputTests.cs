@@ -426,6 +426,53 @@ public sealed partial class InlineCaptureEditingTests
         finally { window.CancelSession(); await window.CleanupTask; }
     });
 
+    [Theory]
+    [InlineData("矩形")]
+    [InlineData("马赛克")]
+    public Task ChangingToolsKeepsTheReadyPreviewAndLabeledHistoryControls(string annotationTool) => OnSta(async () =>
+    {
+        var window = new QuickEditWindow(InputSession(), NoOutputServices());
+        try
+        {
+            _ = window.RunAsync();
+            await Ready(window);
+            var undo = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "撤销");
+            var redo = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "重做");
+            Assert.Equal("撤销", Descendants<TextBlock>(undo).Single().Text);
+            Assert.Equal("重做", Descendants<TextBlock>(redo).Single().Text);
+            Assert.False(undo.IsEnabled);
+            Assert.False(redo.IsEnabled);
+
+            await NativeClick(window, annotationTool);
+            await NativeDrag(window, ImagePoint(window, 10, 12), ImagePoint(window, 80, 65));
+            await window.PreviewReady.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            var preview = Descendants<Image>(window).Single();
+            var image = Assert.IsAssignableFrom<ImageSource>(preview.Source);
+            int revision = window.Session.Revision;
+            Assert.True(undo.IsEnabled);
+
+            await AnnotationRenderThread.RasterSlot.WaitAsync(TestContext.Current.CancellationToken);
+            try
+            {
+                foreach (string tool in new[] { "画笔", "文字", "选择/移动" })
+                {
+                    await NativeClick(window, tool);
+                    Assert.Equal(revision, window.Session.Revision);
+                    Assert.Same(image, preview.Source);
+                    Assert.False(window.IsPreviewPending);
+                }
+            }
+            finally { AnnotationRenderThread.RasterSlot.Release(); }
+
+            await NativeClick(window, "撤销");
+            Assert.True(redo.IsEnabled);
+            await NativeClick(window, "重做");
+            Assert.True(undo.IsEnabled);
+            Assert.False(redo.IsEnabled);
+        }
+        finally { window.CancelSession(); await window.CleanupTask; }
+    });
+
     [Fact]
     public Task PendingPrivacyPreviewHidesOldPixelsAndOutputCanCancelBeforeTheRenderSlotIsFree() => OnSta(async () =>
     {

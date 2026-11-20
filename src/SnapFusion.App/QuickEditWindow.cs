@@ -72,6 +72,7 @@ public sealed class QuickEditWindow : Window
     private CaptureSession session;
     private QuickEditServices services;
     private BitmapSource sourceBitmap;
+    private BitmapSource? previewBacking;
     private AnnotationRenderService rendering;
     private readonly DisplayGeometryService geometry = new();
     private readonly Image preview = new() { Stretch = Stretch.Fill };
@@ -261,18 +262,16 @@ public sealed class QuickEditWindow : Window
             (InlineTool.Mosaic, "马赛克", "mosaic"), (InlineTool.Range, "调整范围", "crop")
         })
         {
-            var toolButton = ToolbarButton(name, icon, () => SelectTool(kind), iconOnly: true);
-            var toolLabel = new TextBlock { Text = kind switch { InlineTool.Select => "选择", InlineTool.Range => "范围", _ => name },
-                FontSize = 10, Margin = new Thickness(0, 3, 0, 0), HorizontalAlignment = HorizontalAlignment.Center };
-            var toolContent = new StackPanel();
-            var toolGlyph = (UIElement)toolButton.Content; toolButton.Content = null;
-            toolContent.Children.Add(toolGlyph); toolContent.Children.Add(toolLabel);
-            toolButton.Content = toolContent; toolButton.Width = 46; toolButton.Height = 50; toolButton.Padding = new Thickness(4);
+            string label = kind switch { InlineTool.Select => "选择", InlineTool.Range => "范围", _ => name };
+            var toolButton = ToolbarButton(name, icon, () => SelectTool(kind), compactLabel: label);
             toolButtons[kind] = toolButton;
             tools.Children.Add(toolButton);
         }
-        undoButton = ToolbarButton("撤销", "undo", () => Undo(), iconOnly: true);
-        redoButton = ToolbarButton("重做", "redo", () => Redo(), iconOnly: true);
+        undoButton = ToolbarButton("撤销", "undo", Undo, compactLabel: "撤销");
+        redoButton = ToolbarButton("重做", "redo", Redo, compactLabel: "重做");
+        var historyTools = new StackPanel { Orientation = Orientation.Horizontal };
+        historyTools.Children.Add(undoButton);
+        historyTools.Children.Add(redoButton);
         deleteButton = ToolbarButton("删除对象", "close", () => DeleteSelected());
         var pinButton = ToolbarButton("贴图", "pin", () => _ = PinAsync());
         var copyButton = ToolbarButton("复制", "copy", () => _ = CopyAsync());
@@ -281,8 +280,7 @@ public sealed class QuickEditWindow : Window
         var closeButton = ToolbarButton("关闭", "close", CancelSession, iconOnly: true);
         outputButtons.AddRange([pinButton, copyButton, saveButton, advancedButton]);
         tools.Children.Add(Separator());
-        tools.Children.Add(undoButton);
-        tools.Children.Add(redoButton);
+        tools.Children.Add(historyTools);
         tools.Children.Add(Separator());
         tools.Children.Add(pinButton);
         tools.Children.Add(copyButton);
@@ -493,6 +491,7 @@ public sealed class QuickEditWindow : Window
         session.Document.Changed += OnDocumentChanged;
         // Initialize context visibility before the first HWND measure. Otherwise every font,
         // range and object control is measured once, then removed and measured again on Loaded.
+        RenderPreview();
         SelectTool(InlineTool.Rectangle);
         chromeReady = QuickStartupStamp.Capture();
     }
@@ -640,18 +639,35 @@ public sealed class QuickEditWindow : Window
 
     internal AnnotationObject? Selected => selectedId is null ? null : session.Document.Items.FirstOrDefault(x => x.Id == selectedId);
 
-    private Button ToolbarButton(string text, string icon, Action action, bool iconOnly = false)
+    private Button ToolbarButton(string text, string icon, Action action, bool iconOnly = false, string? compactLabel = null)
     {
         var button = new Button { Content = text, MinHeight = 34, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(1), ToolTip = text,
             Style = UiTheme.Style("GhostButton") };
-        if (iconOnly)
+        if (iconOnly || compactLabel is not null)
         {
-            button.Width = button.Height = 34;
-            button.Padding = new Thickness(6);
             var glyph = new Path { Data = UiTheme.GeometryFor(icon), Width = 20, Height = 20, Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             glyph.SetBinding(Shape.FillProperty, new Binding(nameof(Foreground)) { Source = button });
-            button.Content = glyph;
+            if (compactLabel is null)
+            {
+                button.Width = button.Height = 34;
+                button.Padding = new Thickness(6);
+                button.Content = glyph;
+            }
+            else
+            {
+                var content = new StackPanel();
+                content.Children.Add(glyph);
+                content.Children.Add(new TextBlock
+                {
+                    Text = compactLabel, FontSize = 10, Margin = new Thickness(0, 3, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                button.Width = 46;
+                button.Height = 50;
+                button.Padding = new Thickness(4);
+                button.Content = content;
+            }
         }
         else UiTheme.SetButtonIcon(button, icon);
         AutomationProperties.SetName(button, text);
@@ -702,7 +718,8 @@ public sealed class QuickEditWindow : Window
             InlineTool.Range => "调整范围：拖动边缘、角点或内部，可在冻结屏幕内扩大或移动范围。",
             _ => "矩形工具：在选区内拖动即可画出矩形。"
         };
-        Render();
+        // CancelGesture and CommitText render only when they actually change the image.
+        RefreshEditorControls();
     }
 
     /// <summary>Re-measures the toolbar and re-places the window when the contextual property row changes size.</summary>
@@ -909,22 +926,29 @@ public sealed class QuickEditWindow : Window
 
     private void Render()
     {
+        RenderPreview();
+        RefreshEditorControls();
+    }
+
+    private void RenderPreview()
+    {
         documentRenderOperation?.Abort();
         documentRenderOperation = null;
         long generation = ++previewGeneration;
         if (!session.Document.HasEdits && movingPreview is null)
         {
             rendering.CancelPreview();
-            preview.Source = sourceBitmap;
-            SetPreviewPending(false);
+            PresentPreview(sourceBitmap);
         }
         else
         {
-            // Clear the previous image synchronously before queuing new privacy work.
-            preview.Source = null;
-            SetPreviewPending(true);
+            GuardPreview();
             previewTask = PreparePreviewAsync(generation, session.Revision);
         }
+    }
+
+    private void RefreshEditorControls()
+    {
         undoButton.IsEnabled = !IsOutputPending && session.Document.CanUndo;
         redoButton.IsEnabled = !IsOutputPending && session.Document.CanRedo;
         UpdatePropertyStrip();
@@ -936,18 +960,37 @@ public sealed class QuickEditWindow : Window
     private void OnDocumentChanged(object? sender, EventArgs args)
     {
         if (finished || changingRangeBacking) return;
-        // Hide stale pixels immediately, including direct Undo/Redo and privacy edits.
-        // Normal commands call Render themselves and cancel this coalesced fallback.
+        // Guard privacy edits immediately. Commands that render directly replace
+        // the queued fallback, but a direct document edit must also be protected.
         ++previewGeneration;
         rendering.CancelPreview();
-        preview.Source = null;
-        SetPreviewPending(true);
+        GuardPreview();
         if (documentRenderOperation is null && !IsOutputPending)
             documentRenderOperation = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 documentRenderOperation = null;
                 if (!finished && !IsOutputPending) Render();
             }));
+    }
+
+    private void GuardPreview()
+    {
+        // An unchanged backing with only ordinary marks may keep its last
+        // complete preview. A mask or changed backing requires synchronous cover.
+        if (ReferenceEquals(previewBacking, sourceBitmap) &&
+            !session.Document.Items.Any(item => item.Kind is AnnotationKind.Mosaic or AnnotationKind.Blur))
+            return;
+
+        previewBacking = null;
+        preview.Source = null;
+        SetPreviewPending(true);
+    }
+
+    private void PresentPreview(ImageSource image)
+    {
+        preview.Source = image;
+        previewBacking = sourceBitmap;
+        SetPreviewPending(false);
     }
 
     private async Task PreparePreviewAsync(long generation, int revision)
@@ -963,8 +1006,7 @@ public sealed class QuickEditWindow : Window
             if (finished || generation != previewGeneration || revision != session.Revision) return;
             var image = new DrawingImage(drawing);
             image.Freeze();
-            preview.Source = image;
-            SetPreviewPending(false);
+            PresentPreview(image);
             RefreshLayout();
         }
         catch (OperationCanceledException) { }
@@ -972,6 +1014,7 @@ public sealed class QuickEditWindow : Window
         {
             if (finished || generation != previewGeneration) return;
             ShowNotice("预览暂时无法生成，请撤销最近修改后重试：" + UiErrors.Describe(error));
+            if (!IsPreviewPending) return;
             previewStatus.Text = "遮挡预览生成失败，当前保护占位继续隐藏原始画面。";
             previewWaitLabel.Text = "遮挡预览生成失败\n保护占位继续隐藏原始画面";
             // The opaque placeholder remains: a stale image must never reveal a new privacy mask.
@@ -1885,6 +1928,7 @@ public sealed class QuickEditWindow : Window
             {
                 ++previewGeneration;
                 rendering.CancelPreview();
+                previewBacking = null;
                 preview.Source = null;
                 SetPreviewPending(true);
                 previewStatus.Text = "范围已调整，预览暂时无法显示；保护占位继续隐藏原始画面。";

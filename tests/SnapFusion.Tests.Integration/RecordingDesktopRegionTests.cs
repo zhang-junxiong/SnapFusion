@@ -121,7 +121,10 @@ public sealed partial class RecordingWorkerTests
                             WicPngCodec.EncodeBgra(captured.Width, captured.Height, captured.Pixels, TestContext.Current.CancellationToken));
                         var row = new DesktopFirstFrameObservation(session, frame, beforeCreate, afterCreate, received,
                             captured.Timestamp, description.CursorPixels, description.OutsidePixels, description.Hash,
-                            beforeCursor, afterCursor, capture.LastFrameDiagnostic);
+                            beforeCursor, afterCursor, capture.LastFrameDiagnostic)
+                        {
+                            BackgroundSample = SampleRecordingBackground(captured.Pixels)
+                        };
                         observations.Add(row);
                         TestContext.Current.TestOutputHelper!.WriteLine(JsonSerializer.Serialize(row));
                         return description;
@@ -135,8 +138,8 @@ public sealed partial class RecordingWorkerTests
             foreach (var row in firstFrames)
             {
                 string detail = JsonSerializer.Serialize(row);
-                Assert.True(row.CursorPixels is >= 16 and <= 4096, detail);
-                Assert.True(row.OutsidePixels == 0, detail);
+                Assert.True(row.OutsidePixels == 0, "Unexpected non-cursor background: " + detail);
+                Assert.True(row.CursorPixels is >= 16 and <= 4096, "Unexpected cursor footprint: " + detail);
                 Assert.True(row.BeforeCursor.Flags == 1 && row.AfterCursor.Flags == 1 &&
                     row.BeforeCursor.Cursor == requestedCursor.ToInt64() && row.AfterCursor.Cursor == requestedCursor.ToInt64(), detail);
                 Assert.True(row.BeforeCursor.Window == hwnd.ToInt64() && row.AfterCursor.Window == hwnd.ToInt64() &&
@@ -168,9 +171,21 @@ public sealed partial class RecordingWorkerTests
     }
 
     private sealed record DesktopCursorObservation(long Qpc, uint Flags, long Cursor, int X, int Y, long Window);
+    private static RecordingBackgroundSample SampleRecordingBackground(ReadOnlySpan<byte> pixels)
+    {
+        // This point is inside the known 320×200 fixture and outside the cursor box.
+        const int x = 16, y = 16, fixtureWidth = 320;
+        int offset = (y * fixtureWidth + x) * 4;
+        return new(x, y, pixels[offset], pixels[offset + 1], pixels[offset + 2], pixels[offset + 3]);
+    }
+
+    private readonly record struct RecordingBackgroundSample(int X, int Y, byte Blue, byte Green, byte Red, byte Alpha);
     private sealed record DesktopFirstFrameObservation(int Session, int Frame, long BeforeCreateQpc, long AfterCreateQpc,
         long ReceivedQpc, long TimestampTicks, int CursorPixels, int OutsidePixels, string Hash,
-        DesktopCursorObservation BeforeCursor, DesktopCursorObservation AfterCursor, DesktopFrameDiagnostic? Native);
+        DesktopCursorObservation BeforeCursor, DesktopCursorObservation AfterCursor, DesktopFrameDiagnostic? Native)
+    {
+        public RecordingBackgroundSample BackgroundSample { get; init; }
+    }
 
     [Fact]
     public Task DesktopRegionAnimatedCursorSurvivesRecordedPngGifAndMp4() => RecordAnimatedCursorWithExports(region: true, covered: false);
@@ -222,6 +237,7 @@ public sealed partial class RecordingWorkerTests
             var recovered = RecordingJournal.Recover(root, controls.CurrentStatus.JobId!.Value);
             Assert.Equal(0, recovered.Frames[0].TimestampTicks);
             var pointerHashes = new HashSet<string>();
+            string? evidence = Environment.GetEnvironmentVariable("SNAPFUSION_CURSOR_EVIDENCE");
             foreach (var frame in recovered.Frames)
             {
                 using var stream = File.OpenRead(frame.Path);
@@ -230,8 +246,26 @@ public sealed partial class RecordingWorkerTests
                 byte[] pixels = new byte[320 * 200 * 4];
                 new FormatConvertedBitmap(decoded, PixelFormats.Bgra32, null, 0).CopyPixels(pixels, 320 * 4, 0);
                 captured.Add(pixels);
-                Assert.InRange(CountCursorPixels(pixels), 16, 4096);
-                pointerHashes.Add(DescribeDesktopPointer(pixels).Hash);
+                var description = DescribeDesktopPointer(pixels);
+                if (description.OutsidePixels != 0 || description.CursorPixels is < 16 or > 4096)
+                {
+                    if (!string.IsNullOrWhiteSpace(evidence))
+                    {
+                        Directory.CreateDirectory(evidence);
+                        string badFrame = Path.Combine(evidence, $"animation-{target.Kind}-frame-{frame.Index}-{Guid.NewGuid():N}.png");
+                        File.Copy(frame.Path, badFrame, overwrite: false);
+                        TestContext.Current.TestOutputHelper!.WriteLine("First failed animation PNG: " + badFrame);
+                    }
+
+                    var detail = JsonSerializer.Serialize(new
+                    {
+                        target.Kind, frame.Index, frame.TimestampTicks, description.OutsidePixels,
+                        description.CursorPixels, BackgroundSample = SampleRecordingBackground(pixels)
+                    });
+                    Assert.True(description.OutsidePixels == 0, "Unexpected non-cursor background in animation PNG: " + detail);
+                    Assert.True(description.CursorPixels is >= 16 and <= 4096, "Unexpected cursor footprint in animation PNG: " + detail);
+                }
+                pointerHashes.Add(description.Hash);
             }
             Assert.True(pointerHashes.Count > 1, "The real wait cursor was frozen across the recording.");
             await VerifyRecordedCursorExportsAsync(controls, root, directory.Path, recovered, captured, region, phase: region ? 99 : covered ? 98 : 97, includeCursor: true);

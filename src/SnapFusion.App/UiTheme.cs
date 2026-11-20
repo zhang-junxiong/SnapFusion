@@ -46,8 +46,7 @@ public static class UiTheme
             ["text"] = "M4,6 V4 H20 V6 M12,4 V20 M8,20 H16",
             ["crop"] = "M7,3 V17 H21 M3,7 H17 V21",
             ["close"] = "M5,5 L19,19 M19,5 L5,19",
-            ["undo"] = "M8,5 L3,10 L8,15 M3,10 H15 A5,5 0 0 1 15,20 H11",
-            ["redo"] = "M16,5 L21,10 L16,15 M21,10 H9 A5,5 0 0 0 9,20 H13"
+            ["undo"] = "M9,6 L4,11 L9,16 M4,11 H14 C17.5,11 20,13 20,17 V19"
         };
         var pen = new Pen(Brushes.Black, 1.65) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
         pen.Freeze();
@@ -57,6 +56,12 @@ public static class UiTheme
             geometry.FillRule = FillRule.Nonzero;
             geometry.Freeze(); IconCache[key] = geometry;
         }
+        // Derive redo from undo so the stroke and visual spacing stay identical.
+        var redo = IconCache["undo"].Clone();
+        redo.Transform = new ScaleTransform(-1, 1, 12, 12);
+        redo.Freeze();
+        IconCache["redo"] = redo;
+
         var mosaic = new GeometryGroup { FillRule = FillRule.Nonzero };
         for (int row = 0; row < 3; row++)
             for (int column = 0; column < 3; column++)
@@ -290,8 +295,6 @@ public static class UiTheme
         ["moon"] = ParseGeometry("M14,3 A9,9 0 1 0 21,15 A7,7 0 0 1 14,3 Z"),
         ["close"] = ParseGeometry("M6,6 L12,12 L18,6 L19.5,7.5 L13.5,13.5 L19.5,19.5 L18,21 L12,15 L6,21 L4.5,19.5 L10.5,13.5 L4.5,7.5 Z"),
         ["check"] = ParseGeometry("M4,12 L9,17 L20,6 L18,4 L9,13 L6,10 Z"),
-        ["undo"] = ParseGeometry("M10,5 L4,10 L10,15 V11 H14 A4,4 0 0 1 18,15 V19 H20 V15 A6,6 0 0 0 14,9 H10 Z"),
-        ["redo"] = ParseGeometry("M14,5 L20,10 L14,15 V11 H10 A4,4 0 0 0 6,15 V19 H4 V15 A6,6 0 0 1 10,9 H14 Z"),
         ["reset"] = ParseGeometry("M12,5 A7,7 0 1 1 5,12 H2 L6,8 L10,12 H7 A5,5 0 1 0 12,7 Z"),
         ["play"] = ParseGeometry("M7,4 L19,12 L7,20 Z"),
         ["pause"] = ParseGeometry("M6,4 H10 V20 H6 Z M14,4 H18 V20 H14 Z"),

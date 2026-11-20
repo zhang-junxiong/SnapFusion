@@ -82,7 +82,8 @@ public sealed partial class RecordingWorkerTests
                         if (!differs) continue;
                         changed++;
                         Assert.True(enabled && x >= 112 && x < 208 && y >= 52 && y < 148,
-                            $"Unexpected pixel at ({x},{y}), enabled={enabled}, BGRA={pixels[i]},{pixels[i+1]},{pixels[i+2]},{pixels[i+3]}");
+                            $"Unexpected pixel at ({x},{y}), target={target.Kind}, phase={phase}, frame={frame.Index}, enabled={enabled}, " +
+                            $"BGRA={pixels[i]},{pixels[i+1]},{pixels[i+2]},{pixels[i+3]}");
                     }
                     if (enabled && changed is < 16 or > 4096)
                     {

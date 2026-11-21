@@ -149,7 +149,7 @@ public sealed class QuickEditWindow : Window
     private readonly ComboBox fontFamilyBox;
     private readonly TextBox colorBox = new()
     {
-        Width = 104, Padding = new Thickness(4, 2, 4, 2), FontFamily = new FontFamily("Consolas"),
+        Width = 84, MinHeight = 28, Height = 28, Padding = new Thickness(6, 0, 6, 0), FontFamily = new FontFamily("Consolas"),
         Text = DefaultColor, MaxLength = 7, Margin = new Thickness(4, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed
     };
@@ -346,18 +346,18 @@ public sealed class QuickEditWindow : Window
         UpdateColorSwatches();
         customColorButton = ToolbarButton("自定义颜色", "palette", () =>
         {
-            customColorOpen = !customColorOpen;
-            UpdatePropertyStrip();
-            RefreshLayout();
+            SetCustomColorOpen(!customColorOpen);
             if (customColorOpen) { colorBox.Focus(); colorBox.SelectAll(); }
         });
         customColorButton.Width = 28;
-        customColorButton.Height = 26;
+        customColorButton.Height = 28;
+        customColorButton.Margin = new Thickness(6, 0, 1, 0);
+        customColorButton.ToolTip = "自定义颜色（十六进制）";
         thicknessBox = NumberCombo([1, 2, 3, 4, 6, 8, 12, 16, 24, 32], currentThickness, 62);
         AutomationProperties.SetName(thicknessBox, "线宽");
         fontSizeBox = NumberCombo([12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96], currentFontSize, 62);
         AutomationProperties.SetName(fontSizeBox, "字号");
-        fontFamilyBox = new ComboBox { IsEditable = true, Width = 150, Margin = new Thickness(2, 0, 2, 0) };
+        fontFamilyBox = PropertyCombo(150);
         foreach (var family in new[] { DefaultFontFamily, "Segoe UI", "Arial", "Consolas", "SimSun" }) fontFamilyBox.Items.Add(family);
         fontFamilyBox.Text = currentFontFamily;
         AutomationProperties.SetName(fontFamilyBox, "字体");
@@ -367,16 +367,21 @@ public sealed class QuickEditWindow : Window
         propertyStrip = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         propertyStrip.Children.Add(colorLabel);
         propertyStrip.Children.Add(palettePanel);
-        propertyStrip.Children.Add(customColorButton);
-        propertyStrip.Children.Add(colorBox);
         AutomationProperties.SetName(colorBox, "颜色值");
-        colorBox.ToolTip = "颜色：#RRGGBB，例如 #2563EB";
+        colorBox.ToolTip = "输入 #RRGGBB，Enter 应用，Esc 取消";
         propertyStrip.Children.Add(thicknessLabel);
         propertyStrip.Children.Add(thicknessBox);
         propertyStrip.Children.Add(fontSizeLabel);
         propertyStrip.Children.Add(fontSizeBox);
         propertyStrip.Children.Add(fontFamilyLabel);
         propertyStrip.Children.Add(fontFamilyBox);
+        var customColorControls = new StackPanel
+        {
+            Orientation = Orientation.Horizontal
+        };
+        customColorControls.Children.Add(customColorButton);
+        customColorControls.Children.Add(colorBox);
+        propertyStrip.Children.Add(customColorControls);
         propertyStrip.Children.Add(deleteButton);
         propertyStrip.Children.Add(rangeLabel);
 
@@ -563,14 +568,9 @@ public sealed class QuickEditWindow : Window
             if (ReferenceEquals(args.OriginalSource, this) && (dragging || pendingCrop is not null)) CancelGesture();
         };
         colorBox.LostKeyboardFocus += (_, _) => ApplyColor(colorBox.Text);
-        thicknessBox.SelectionChanged += (_, _) => ApplyThickness(thicknessBox.SelectedItem as string ?? thicknessBox.Text);
-        thicknessBox.LostKeyboardFocus += (_, _) => ApplyThickness(thicknessBox.Text);
-        thicknessBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyThickness(thicknessBox.Text); e.Handled = true; } };
-        fontSizeBox.SelectionChanged += (_, _) => ApplyFontSize(fontSizeBox.SelectedItem as string ?? fontSizeBox.Text);
-        fontSizeBox.LostKeyboardFocus += (_, _) => ApplyFontSize(fontSizeBox.Text);
-        fontSizeBox.KeyDown += (_, e) => { if (e.Key == Key.Enter) { ApplyFontSize(fontSizeBox.Text); e.Handled = true; } };
-        fontFamilyBox.SelectionChanged += (_, _) => ApplyFontFamily(fontFamilyBox.SelectedItem as string ?? fontFamilyBox.Text);
-        fontFamilyBox.LostKeyboardFocus += (_, _) => ApplyFontFamily(fontFamilyBox.Text);
+        WirePropertyCombo(thicknessBox, ApplyThickness);
+        WirePropertyCombo(fontSizeBox, ApplyFontSize);
+        WirePropertyCombo(fontFamilyBox, ApplyFontFamily);
         session.Document.Changed += OnDocumentChanged;
         // Initialize context visibility before the first HWND measure. Otherwise every font,
         // range and object control is measured once, then removed and measured again on Loaded.
@@ -1797,6 +1797,13 @@ public sealed class QuickEditWindow : Window
         }
     }
 
+    private void SetCustomColorOpen(bool open)
+    {
+        customColorOpen = open;
+        UpdatePropertyStrip();
+        RefreshLayout();
+    }
+
     private void ApplyThickness(string text)
     {
         if (syncingStyle || IsOutputPending || finished) return;
@@ -1919,6 +1926,7 @@ public sealed class QuickEditWindow : Window
         colorLabel.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
         customColorButton.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
         colorBox.Visibility = palette && customColorOpen ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetItemStatus(customColorButton, customColorOpen ? "已展开" : string.Empty);
         thicknessBox.Visibility = thickness ? Visibility.Visible : Visibility.Collapsed;
         thicknessLabel.Visibility = thickness ? Visibility.Visible : Visibility.Collapsed;
         thicknessLabel.Text = thicknessName;
@@ -2136,9 +2144,21 @@ public sealed class QuickEditWindow : Window
         }
         if (IsTextInput(Keyboard.FocusedElement as DependencyObject) || IsTextInput(e.OriginalSource as DependencyObject))
         {
+            bool editingHex = customColorOpen && (colorBox.IsKeyboardFocusWithin || ReferenceEquals(e.OriginalSource, colorBox));
             if (e.Key == Key.Enter)
             {
-                CommitPropertyInputs();
+                if (editingHex)
+                {
+                    bool valid = AnnotationDocument.IsValidColor(colorBox.Text);
+                    ApplyColor(colorBox.Text);
+                    if (valid)
+                    {
+                        SetCustomColorOpen(false);
+                        Keyboard.Focus(this);
+                    }
+                    else colorBox.SelectAll();
+                }
+                else CommitPropertyInputs();
                 e.Handled = true;
             }
             else if (e.Key == Key.Escape)
@@ -2148,12 +2168,7 @@ public sealed class QuickEditWindow : Window
                 SetThicknessControl(currentThickness);
                 fontSizeBox.Text = currentFontSize.ToString("G", CultureInfo.InvariantCulture);
                 fontFamilyBox.Text = currentFontFamily;
-                if (customColorOpen && colorBox.IsKeyboardFocusWithin)
-                {
-                    customColorOpen = false;
-                    UpdatePropertyStrip();
-                    RefreshLayout();
-                }
+                if (editingHex) SetCustomColorOpen(false);
                 Keyboard.Focus(this);
                 e.Handled = true;
             }
@@ -2365,10 +2380,28 @@ public sealed class QuickEditWindow : Window
 
     private static ComboBox NumberCombo(double[] values, double value, double width)
     {
-        var combo = new ComboBox { IsEditable = true, Width = width, Margin = new Thickness(2, 0, 2, 0) };
+        var combo = PropertyCombo(width);
         foreach (var number in values) combo.Items.Add(number.ToString(CultureInfo.InvariantCulture));
         combo.Text = value.ToString(CultureInfo.InvariantCulture);
         return combo;
+    }
+
+    private static ComboBox PropertyCombo(double width) => new()
+    {
+        IsEditable = true, IsTextSearchEnabled = false, Width = width, Height = 28, MinHeight = 28, Margin = new Thickness(2, 0, 2, 0),
+        ItemContainerStyle = UiTheme.Style("QuickPropertyChoice")
+    };
+
+    private static void WirePropertyCombo(ComboBox box, Action<string> apply)
+    {
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedItem is string preset) apply(preset);
+        };
+        box.LostKeyboardFocus += (_, _) =>
+        {
+            if (!box.IsKeyboardFocusWithin && !box.IsDropDownOpen) apply(box.Text);
+        };
     }
 
     private nint WindowHook(nint hwnd, int messageId, nint wParam, nint lParam, ref bool handled)

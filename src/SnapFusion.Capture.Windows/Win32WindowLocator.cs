@@ -32,57 +32,51 @@ public sealed class Win32WindowLocator : IWindowLocator
         if (topWindow is null) return [];
 
         var children = new List<WindowCandidate>();
-        bool ChildCallback(nint window, nint data)
+        var visited = new HashSet<nint> { topWindow.Handle };
+        var current = topWindow.Handle;
+        var clipped = topWindow.Bounds;
+        // Only one foreground child can be eligible at each level. Walk that
+        // path once instead of enumerating and rechecking every descendant.
+        for (var depth = 0; depth < 256; depth++)
         {
-            try
+            if (!TryGetForegroundChild(current, physicalPixel, out var child, out var clientBounds) ||
+                !visited.Add(child)) break;
+            clipped = clipped.Intersect(clientBounds);
+            if (!clipped.Contains(physicalPixel)) break;
+            var candidate = GetCandidate(child, true, includeInvisibleBorders);
+            // A child can be destroyed or reparented between the native calls.
+            if (NativeMethods.GetParent(child) != current) break;
+            if (candidate is not null)
             {
-                var candidate = GetCandidate(window, true, includeInvisibleBorders);
-                if (candidate is not null)
-                {
-                    var visibleBounds = ClipToAncestors(candidate, topWindow, physicalPixel);
-                    if (visibleBounds.Contains(physicalPixel))
-                        children.Add(candidate with { Bounds = visibleBounds });
-                }
-                return true;
+                var visible = candidate.Bounds.Intersect(clipped);
+                if (visible.Contains(physicalPixel)) children.Add(candidate with { Bounds = visible });
             }
-            catch (Exception error) { callbackError = error; return false; }
+            current = child;
         }
-        NativeMethods.EnumChildWindows(topWindow.Handle, ChildCallback, 0);
-        if (callbackError is not null) throw new InvalidOperationException("读取子窗口边界失败。", callbackError);
         // Small controls first, then containing window. Tab can cycle stable candidates.
         return children.OrderBy(x => (long)x.Bounds.Width * x.Bounds.Height)
             .Append(topWindow).DistinctBy(x => x.Bounds).ToArray();
     }
 
-    private static PixelRect ClipToAncestors(WindowCandidate candidate, WindowCandidate topWindow, PixelPoint physicalPixel)
+    private static bool TryGetForegroundChild(nint parent, PixelPoint point, out nint child, out PixelRect clientBounds)
     {
-        var visible = candidate.Bounds.Intersect(topWindow.Bounds);
-        var visited = new HashSet<nint> { candidate.Handle };
-        var current = candidate.Handle;
-        // Enumeration races with reparenting and destruction. Omit an unstable chain rather than hang or guess.
-        for (var depth = 0; depth < 256 && !visible.IsEmpty; depth++)
-        {
-            var parent = NativeMethods.GetParent(current);
-            if (parent == 0 || !visited.Add(parent) || !NativeMethods.IsWindowVisible(parent) ||
-                !NativeMethods.GetClientRect(parent, out var client)) return default;
-            // Only offer the foreground sibling branch at this point. Disabled controls remain visible.
-            var clientPoint = new NativeMethods.Point { X = physicalPixel.X, Y = physicalPixel.Y };
-            Marshal.SetLastPInvokeError(0);
-            if ((NativeMethods.MapWindowPoints(0, parent, ref clientPoint, 1) == 0 && Marshal.GetLastPInvokeError() != 0) ||
-                NativeMethods.ChildWindowFromPointEx(parent, clientPoint, 1) != current) return default;
-            var upperLeft = new NativeMethods.Point { X = client.Left, Y = client.Top };
-            var lowerRight = new NativeMethods.Point { X = client.Right, Y = client.Bottom };
-            if (!NativeMethods.ClientToScreen(parent, ref upperLeft) ||
-                !NativeMethods.ClientToScreen(parent, ref lowerRight) ||
-                NativeMethods.GetParent(current) != parent) return default;
-            // Normalize for mirrored/RTL client coordinates before intersecting physical bounds.
-            var parentClient = PixelRect.FromPoints(new PixelPoint(upperLeft.X, upperLeft.Y),
-                new PixelPoint(lowerRight.X, lowerRight.Y));
-            visible = visible.Intersect(parentClient);
-            if (parent == topWindow.Handle) return visible;
-            current = parent;
-        }
-        return default;
+        child = 0;
+        clientBounds = default;
+        if (!NativeMethods.IsWindowVisible(parent) || !NativeMethods.GetClientRect(parent, out var client)) return false;
+        var clientPoint = new NativeMethods.Point { X = point.X, Y = point.Y };
+        Marshal.SetLastPInvokeError(0);
+        if (NativeMethods.MapWindowPoints(0, parent, ref clientPoint, 1) == 0 && Marshal.GetLastPInvokeError() != 0)
+            return false;
+        // Skip invisible children only; disabled controls can still cover another sibling.
+        child = NativeMethods.ChildWindowFromPointEx(parent, clientPoint, 1);
+        if (child == 0 || child == parent) return false;
+        var upperLeft = new NativeMethods.Point { X = client.Left, Y = client.Top };
+        var lowerRight = new NativeMethods.Point { X = client.Right, Y = client.Bottom };
+        if (!NativeMethods.ClientToScreen(parent, ref upperLeft) || !NativeMethods.ClientToScreen(parent, ref lowerRight))
+            return false;
+        // Normalize mirrored/RTL coordinates before intersecting physical bounds.
+        clientBounds = PixelRect.FromPoints(new PixelPoint(upperLeft.X, upperLeft.Y), new PixelPoint(lowerRight.X, lowerRight.Y));
+        return true;
     }
 
     private static WindowCandidate? GetCandidate(nint window, bool child, bool includeInvisibleBorders)

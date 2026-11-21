@@ -21,6 +21,8 @@ namespace SnapFusion.App;
 /// <summary>A frozen physical-pixel canvas. Selection never recaptures the live desktop.</summary>
 public sealed class CaptureOverlayWindow : Window
 {
+    private const int CandidateRefreshMs = 80;
+    private const int IdleCandidateRefreshMs = 400;
     private static readonly RoutedCommand ConfirmCommand = new();
     private static readonly RoutedCommand CancelCommand = new();
     private static readonly Brush MaskBrush = FrozenBrush(Color.FromArgb(135, 0, 0, 0));
@@ -36,7 +38,8 @@ public sealed class CaptureOverlayWindow : Window
     private PixelRect captureBounds;
     private SelectionModel selection;
     private readonly DisplayGeometryService geometry = new();
-    private readonly Win32WindowLocator locator = new();
+    private readonly IWindowLocator locator;
+    private readonly Func<PixelPoint> readCursor;
     private IReadOnlyList<DisplayInfo> monitors;
     private readonly bool includeWindowBorders;
     private readonly WindowCaptureMargins windowMargins;
@@ -53,11 +56,11 @@ public sealed class CaptureOverlayWindow : Window
     private readonly Button confirmButton;
     private IReadOnlyList<WindowCandidate> candidates = [];
     private int candidateIndex;
+    private nint? tabbedCandidate;
     private PixelPoint cursor;
     private PixelPoint lastPhysicalCursor;
     private PixelPoint mouseDownPoint;
     private PixelPoint? lastQueriedPoint;
-    private PixelRect? mouseDownCandidate;
     private PixelRect sampleBounds;
     private BitmapSource? sampleBitmap;
     private byte[]? samplePixels;
@@ -66,7 +69,10 @@ public sealed class CaptureOverlayWindow : Window
     private HwndSource? source;
     private nint handle;
     private uint dpi = 96;
+    private PixelRect toolbarMonitor;
+    private uint toolbarDpi;
     private long lastQueryAt;
+    private int candidateRevision;
     private bool queryPending;
     private bool started;
     private bool interactionStarted;
@@ -117,9 +123,17 @@ public sealed class CaptureOverlayWindow : Window
         constructorCompletedQpc = Stopwatch.GetTimestamp();
     }
 
+    internal CaptureOverlayWindow(CaptureFrame frozenFrame, IWindowLocator locator, Func<PixelPoint> readCursor)
+        : this(frozenFrame.Bounds, locator: locator, readCursor: readCursor)
+    {
+        BindFrozenFrame(frozenFrame);
+        constructorCompletedQpc = Stopwatch.GetTimestamp();
+    }
+
     // This shell has geometry and controls, but no substitute or previous capture pixels.
     internal CaptureOverlayWindow(PixelRect bounds, bool includeWindowBorders = false, int magnifierScale = 8, bool pickColor = false, bool regionOnly = false,
-        int aspectWidth = 1, int aspectHeight = 1, WindowCaptureMargins windowMargins = default)
+        int aspectWidth = 1, int aspectHeight = 1, WindowCaptureMargins windowMargins = default,
+        IWindowLocator? locator = null, Func<PixelPoint>? readCursor = null)
     {
         if (bounds.IsEmpty) throw new ArgumentOutOfRangeException(nameof(bounds));
         if (magnifierScale is < 2 or > 24) throw new ArgumentOutOfRangeException(nameof(magnifierScale));
@@ -129,9 +143,11 @@ public sealed class CaptureOverlayWindow : Window
         this.magnifierScale = magnifierScale;
         this.pickColor = pickColor;
         this.regionOnly = regionOnly;
+        this.locator = locator ?? new Win32WindowLocator();
+        this.readCursor = readCursor ?? geometry.GetCursorPosition;
         selection = new SelectionModel(bounds, pickColor ? 1 : aspectWidth, pickColor ? 1 : aspectHeight);
         monitors = geometry.GetDisplays();
-        lastPhysicalCursor = geometry.GetCursorPosition();
+        lastPhysicalCursor = this.readCursor();
         cursor = ClampPixel(lastPhysicalCursor);
         if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
 
@@ -278,10 +294,14 @@ public sealed class CaptureOverlayWindow : Window
         // Complete allocations before publishing the only frame this window can display.
         var bitmap = ImageTransfer.ToDisplayBitmap(frame);
         var selected = new SelectionModel(frame.Bounds, selection.AspectWidth, selection.AspectHeight);
-        if (captureBounds != frame.Bounds) monitors = geometry.GetDisplays();
+        if (captureBounds != frame.Bounds)
+        {
+            monitors = geometry.GetDisplays();
+            toolbarDpi = 0;
+        }
         captureBounds = frame.Bounds;
         selection = selected;
-        lastPhysicalCursor = geometry.GetCursorPosition();
+        lastPhysicalCursor = readCursor();
         cursor = ClampPixel(lastPhysicalCursor);
         if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
         frozenFrame = frame;
@@ -471,7 +491,7 @@ public sealed class CaptureOverlayWindow : Window
             return;
         }
         mouseDownPoint = cursor;
-        mouseDownCandidate = HoverBounds;
+        candidateRevision++;
         selection.BeginDrag(cursor);
         dragMoved = false;
         selectionFromWindow = false;
@@ -534,7 +554,7 @@ public sealed class CaptureOverlayWindow : Window
         }
         else
         {
-            var windowBounds = mouseDownCandidate is not null ? HoverBoundsForSelection() : null;
+            var windowBounds = HoverBoundsForSelection();
             selection.Select(windowBounds ?? new PixelRect(cursor.X, cursor.Y, 1, 1));
             selectionFromWindow = windowBounds is not null;
         }
@@ -580,6 +600,7 @@ public sealed class CaptureOverlayWindow : Window
             if (!selection.IsDragging && candidates.Count > 0 && (selection.Selection is null || selectionFromWindow))
             {
                 candidateIndex = (candidateIndex + (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? candidates.Count - 1 : 1)) % candidates.Count;
+                tabbedCandidate = candidates[candidateIndex].Handle;
                 if (selectionFromWindow) selection.Select(WindowOutputBounds(candidates[candidateIndex]));
                 RefreshSelectionVisuals();
             }
@@ -646,6 +667,8 @@ public sealed class CaptureOverlayWindow : Window
         if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
         selectionFromWindow = false;
         if (IsMouseCaptured) ReleaseMouseCapture();
+        candidateRevision++;
+        tabbedCandidate = null;
         lastQueriedPoint = null;
         RefreshPointer();
         RefreshSelectionVisuals();
@@ -695,7 +718,7 @@ public sealed class CaptureOverlayWindow : Window
         if (!IsFrameBound || !started || !IsVisible || closed || regionHandoffPending) return;
         try
         {
-            var physical = geometry.GetCursorPosition();
+            var physical = readCursor();
             bool physicallyMoved = physical != lastPhysicalCursor;
             lastPhysicalCursor = physical;
             // Keyboard nudges remain selected until the physical cursor actually moves.
@@ -703,8 +726,9 @@ public sealed class CaptureOverlayWindow : Window
             if (pickColor && ((sampleBitmap is not null && !physicallyMoved) || toolbar.IsMouseOver)) return;
             var next = ClampPixel(physical);
             if (cursor != next || sampleBitmap is null) UpdatePointerPosition(next);
+            int refreshMs = lastQueriedPoint == cursor ? IdleCandidateRefreshMs : CandidateRefreshMs;
             if (!pickColor && !selection.IsDragging && selection.Selection is null && !toolbar.IsMouseOver && !queryPending &&
-                lastQueriedPoint != cursor && Environment.TickCount64 - lastQueryAt >= 80)
+                Environment.TickCount64 - lastQueryAt >= refreshMs)
                 _ = QueryCandidatesAsync(cursor);
         }
         catch (Win32Exception)
@@ -716,29 +740,42 @@ public sealed class CaptureOverlayWindow : Window
 
     private void UpdatePointerPosition(PixelPoint point)
     {
+        var previousHover = HoverBounds;
         cursor = point;
         if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
         if (selection.Selection is null && HoverBounds is null)
         {
-            candidates = [];
-            candidateIndex = 0;
-            lastQueriedPoint = null;
+            tabbedCandidate = null;
+            int containing = 0;
+            // Leaving a child control is not leaving the app. Keep an enclosing
+            // highlight until discovery resolves the newly hovered child.
+            while (containing < candidates.Count && !candidates[containing].Bounds.Contains(cursor)) containing++;
+            if (containing < candidates.Count) candidateIndex = containing;
+            else
+            {
+                candidates = [];
+                candidateIndex = 0;
+                lastQueriedPoint = null;
+            }
         }
         UpdateMagnifier();
         // The drag path presents the current pointer and selection together.
         // Its hidden help panel only needs placement when the drag ends.
         if (selection.IsDragging) return;
         PositionToolbar();
-        RefreshSelectionVisuals();
+        if (pickColor || previousHover != HoverBounds) RefreshSelectionVisuals();
+        else surface.InvalidateVisual();
     }
 
     private PixelRect? HoverBoundsForSelection()
     {
         var visual = HoverBounds;
-        if (visual is null || lastQueriedPoint == cursor) return visual;
+        if (lastQueriedPoint == cursor) return visual;
 
         // Keep the old highlight in the same window while a fresh scan is pending.
         // Resolve the current hit before selecting; the stacked windows may have changed.
+        candidateRevision++;
+        lastQueryAt = Environment.TickCount64;
         try { ApplyCandidates(locator.FindCandidates(cursor, includeWindowBorders), cursor); }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or ArgumentException)
         { ApplyCandidateFailure(cursor); }
@@ -748,40 +785,54 @@ public sealed class CaptureOverlayWindow : Window
 
     private void ApplyCandidates(IReadOnlyList<WindowCandidate> found, PixelPoint point)
     {
-        candidates = found.Select(candidate => candidate with { Bounds = candidate.Bounds.Intersect(frozenFrame.Bounds) })
-            .Where(candidate => !candidate.Bounds.IsEmpty).Take(64).ToArray();
-        candidateIndex = 0;
+        var visible = found.Select(candidate => candidate with { Bounds = candidate.Bounds.Intersect(frozenFrame.Bounds) })
+            .Where(candidate => candidate.Bounds.Contains(cursor)).Take(64).ToArray();
+        int selected = tabbedCandidate is nint handle ? Array.FindIndex(visible, candidate => candidate.Handle == handle) : -1;
+        if (selected < 0) tabbedCandidate = null;
+        selected = Math.Max(0, selected);
         lastQueriedPoint = point;
+        if (candidateError is null && selected == candidateIndex && visible.SequenceEqual(candidates)) return;
+        candidates = visible;
+        candidateIndex = selected;
         candidateError = null;
         RefreshSelectionVisuals();
     }
 
     private void ApplyCandidateFailure(PixelPoint point)
     {
+        bool changed = candidates.Count != 0 || candidateError is null;
         candidates = [];
         candidateIndex = 0;
+        tabbedCandidate = null;
         candidateError = "窗口识别暂不可用；仍可拖动选择。";
         lastQueriedPoint = point;
-        RefreshSelectionVisuals();
+        if (changed) RefreshSelectionVisuals();
     }
 
     private async Task QueryCandidatesAsync(PixelPoint point)
     {
         queryPending = true;
         lastQueryAt = Environment.TickCount64;
+        int revision = candidateRevision;
         try
         {
             var found = await Task.Run(() => locator.FindCandidates(point, includeWindowBorders));
-            if (closed || regionHandoffPending || cursor != point || selection.IsDragging || selection.Selection is not null) return;
+            if (!CanApplyCandidateResult(revision)) return;
+            // Ignore obsolete misses, while still using a hit that contains the
+            // newer cursor position. Fast pointer motion need not wait to stop.
+            if (cursor != point && !found.Any(candidate => candidate.Bounds.Contains(cursor))) return;
             ApplyCandidates(found, point);
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException or ArgumentException)
         {
-            if (closed || regionHandoffPending || cursor != point || selection.IsDragging || selection.Selection is not null) return;
+            if (!CanApplyCandidateResult(revision) || cursor != point) return;
             ApplyCandidateFailure(point);
         }
         finally { queryPending = false; }
     }
+
+    private bool CanApplyCandidateResult(int revision) => revision == candidateRevision && !closed && !closing && !regionHandoffPending &&
+        !selection.IsDragging && selection.Selection is null;
 
     private void UpdateMagnifier()
     {
@@ -843,7 +894,11 @@ public sealed class CaptureOverlayWindow : Window
 
     private void PositionToolbar()
     {
-        var monitor = ToDip(CurrentMonitorBounds);
+        var physicalMonitor = CurrentMonitorBounds;
+        if (toolbarMonitor == physicalMonitor && toolbarDpi == dpi) return;
+        toolbarMonitor = physicalMonitor;
+        toolbarDpi = dpi;
+        var monitor = ToDip(physicalMonitor);
         toolbar.Width = Math.Max(120, Math.Min(760, monitor.Width - 32));
         Canvas.SetLeft(toolbar, monitor.Left + Math.Max(0, (monitor.Width - toolbar.Width) / 2));
         Canvas.SetTop(toolbar, monitor.Top + 16);

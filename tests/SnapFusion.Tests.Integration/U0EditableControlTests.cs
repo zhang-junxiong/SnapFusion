@@ -22,6 +22,10 @@ public sealed class U0EditableControlTests
         Assert.Equal(Visibility.Visible, editor!.Visibility);
         Assert.Equal("24", editor.Text);
         Assert.Equal("24", combo.Text);
+        editor.ApplyTemplate();
+        Assert.IsType<ScrollViewer>(editor.Template.FindName("PART_ContentHost", editor));
+        Assert.Null(editor.Template.FindName("ring", editor));
+        Assert.Null(editor.FocusVisualStyle);
 
         editor.Text = "27";
         Assert.Equal("27", combo.Text);

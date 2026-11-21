@@ -90,9 +90,6 @@ internal static class NativeMethods
     internal static extern bool EnumWindows(WindowEnumProc callback, nint data);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool EnumChildWindows(nint parent, WindowEnumProc callback, nint data);
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

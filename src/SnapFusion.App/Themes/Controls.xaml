@@ -23,9 +23,18 @@
         </Setter>
       </Style>
 
+      <Style x:Key="QuickPropertyChoice" TargetType="ComboBoxItem" BasedOn="{StaticResource {x:Type ComboBoxItem}}">
+        <Setter Property="Padding" Value="8,4" />
+      </Style>
+
       <ControlTemplate x:Key="ComboToggleTemplate" TargetType="ToggleButton">
         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                 BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
+      </ControlTemplate>
+
+      <ControlTemplate x:Key="ComboEditableTextTemplate" TargetType="TextBox">
+        <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Background="Transparent"
+                      VerticalAlignment="Center" />
       </ControlTemplate>
 
       <Style x:Key="ComboBoxControlStyle" TargetType="ComboBox">
@@ -55,6 +64,7 @@
                 <!-- Editable contract: PART_EditableTextBox is the named part WPF requires for editable mode. -->
                 <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" Margin="9,0,26,0" Padding="0" MinHeight="0"
                          Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center"
+                           Template="{StaticResource ComboEditableTextTemplate}" FocusVisualStyle="{x:Null}"
                          Foreground="{TemplateBinding Foreground}" CaretBrush="{DynamicResource PrimaryBrush}"
                          SelectionBrush="{DynamicResource PrimaryBrush}"
                          Text="{Binding Text, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />

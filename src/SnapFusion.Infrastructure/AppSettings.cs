@@ -34,6 +34,8 @@ public sealed record AppSettings
     public bool SourceAppEnabled { get; init; }
     public bool AutoNumberFiles { get; init; }
     public string Theme { get; init; } = "Light";
+    public string? QuickAnnotationColor { get; init; }
+    public double? QuickAnnotationWidth { get; init; }
 
     public void Validate()
     {

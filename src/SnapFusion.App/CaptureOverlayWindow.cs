@@ -26,6 +26,11 @@ public sealed class CaptureOverlayWindow : Window
     private static readonly Brush MaskBrush = FrozenBrush(Color.FromArgb(135, 0, 0, 0));
     private static readonly Brush AccentBrush = FrozenBrush(Color.FromRgb(45, 212, 191));
     private static readonly Brush PanelBrush = FrozenBrush(Color.FromRgb(15, 23, 42));
+    private static readonly Pen OutlinePen = FrozenPen(Brushes.Black, 3);
+    private static readonly Pen SelectionPen = FrozenPen(AccentBrush, 1.5);
+    private static readonly Pen PanelPen = FrozenPen(Brushes.SlateGray, 1);
+    private static readonly Pen PixelPen = FrozenPen(Brushes.White, 1);
+    private static readonly Typeface FeedbackTypeface = new("Segoe UI, Microsoft YaHei UI");
     private CaptureFrame frozenFrame = null!;
     private BitmapSource frozenBitmap = null!;
     private PixelRect captureBounds;
@@ -88,6 +93,8 @@ public sealed class CaptureOverlayWindow : Window
     internal int? DisableTransitionsResult { get; private set; }
     internal bool IsFrameBound => frozenFrame is not null && frozenBitmap is not null;
     internal bool IsReadyForInitialPresentation => IsFrameBound && started && IsVisible && !closed && !closing;
+    internal bool CanPrepareQuickEditor => IsReadyForInitialPresentation && !regionHandoffPending &&
+        !selection.IsDragging && Mouse.LeftButton == MouseButtonState.Released;
     internal bool PreparedBeforeCapture { get; private set; }
     internal bool PreparedContentLayout { get; private set; }
     internal object StartupDiagnostics => new
@@ -500,13 +507,15 @@ public sealed class CaptureOverlayWindow : Window
     private void RefreshPointerAndDrag()
     {
         if (closed || regionHandoffPending) return;
+        var previousCursor = cursor;
         RefreshPointer();
-        if (!selection.IsDragging) return;
+        if (closed || !selection.IsDragging) return;
         if (cursor != mouseDownPoint) dragMoved = true;
         if (dragMoved)
         {
+            var previousSelection = selection.Selection;
             selection.UpdateDrag(cursor, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
-            RefreshSelectionVisuals();
+            if (cursor != previousCursor || selection.Selection != previousSelection) surface.InvalidateVisual();
         }
     }
 
@@ -716,6 +725,9 @@ public sealed class CaptureOverlayWindow : Window
             lastQueriedPoint = null;
         }
         UpdateMagnifier();
+        // The drag path presents the current pointer and selection together.
+        // Its hidden help panel only needs placement when the drag ends.
+        if (selection.IsDragging) return;
         PositionToolbar();
         RefreshSelectionVisuals();
     }
@@ -796,6 +808,8 @@ public sealed class CaptureOverlayWindow : Window
         var bounds = selection.Selection ?? HoverBounds;
         // During a captured drag the large help/actions panel must not cover the pixels
         // being selected. The magnifier retains dimensions and the release/cancel hint.
+        if (IsFrameBound && !selection.IsDragging && toolbar.Visibility == Visibility.Collapsed)
+            PositionToolbar();
         toolbar.Visibility = selection.IsDragging ? Visibility.Collapsed : Visibility.Visible;
         confirmButton.IsEnabled = !selection.IsDragging && selection.Selection is { IsEmpty: false };
         if (selection.IsDragging) { surface.InvalidateVisual(); return; }
@@ -858,8 +872,8 @@ public sealed class CaptureOverlayWindow : Window
             context.DrawRectangle(MaskBrush, null, new Rect(0, area.Bottom, entire.Width, Math.Max(0, entire.Height - area.Bottom)));
             context.DrawRectangle(MaskBrush, null, new Rect(0, area.Top, Math.Max(0, area.Left), area.Height));
             context.DrawRectangle(MaskBrush, null, new Rect(area.Right, area.Top, Math.Max(0, entire.Width - area.Right), area.Height));
-            context.DrawRectangle(null, new Pen(Brushes.Black, 3), area);
-            context.DrawRectangle(null, new Pen(AccentBrush, 1.5), area);
+            context.DrawRectangle(null, OutlinePen, area);
+            context.DrawRectangle(null, SelectionPen, area);
         }
         else context.DrawRectangle(MaskBrush, null, entire);
         if (sampleBitmap is null || (toolbar.IsVisible && toolbar.IsMouseOver)) return;
@@ -880,20 +894,20 @@ public sealed class CaptureOverlayWindow : Window
         var panel = PlaceMagnifier(monitor, excluded, new Size(panelWidth * panelScale, panelHeight * panelScale), new Point(left, top));
         LastMagnifierBounds = panel;
         context.PushTransform(new MatrixTransform(panelScale, 0, 0, panelScale, panel.Left, panel.Top));
-        context.DrawRoundedRectangle(PanelBrush, new Pen(Brushes.SlateGray, 1), new Rect(0, 0, panelWidth, panelHeight), 6, 6);
+        context.DrawRoundedRectangle(PanelBrush, PanelPen, new Rect(0, 0, panelWidth, panelHeight), 6, 6);
         var imageRect = new Rect(8, 8, imageWidth, imageHeight);
         context.DrawImage(sampleBitmap, imageRect);
         var pixelSize = magnifierScale * 96d / dpi;
         var pixelRect = new Rect(imageRect.X + (cursor.X - sampleBounds.X) * pixelSize,
             imageRect.Y + (cursor.Y - sampleBounds.Y) * pixelSize, pixelSize, pixelSize);
-        context.DrawRectangle(null, new Pen(Brushes.Black, 3), pixelRect);
-        context.DrawRectangle(null, new Pen(Brushes.White, 1), pixelRect);
+        context.DrawRectangle(null, OutlinePen, pixelRect);
+        context.DrawRectangle(null, PixelPen, pixelRect);
         var dimensions = highlighted is { } selected ? $"{selected.Width} × {selected.Height} px" : "尚未选择";
         var dragHint = selection.IsDragging
             ? (regionOnly ? "\n松手完成 · Esc 取消" : "\n松手微调 · Enter 确认 · Esc 取消")
             : string.Empty;
         var text = new FormattedText($"{sampleColor.Hex}  RGB {sampleColor.R}, {sampleColor.G}, {sampleColor.B}\n({cursor.X}, {cursor.Y}) · {magnifierScale}× 像素放大\n{dimensions}{dragHint}",
-            CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, new Typeface("Segoe UI, Microsoft YaHei UI"), 12, Brushes.White, dpi / 96d)
+            CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, FeedbackTypeface, 12, Brushes.White, dpi / 96d)
         { MaxTextWidth = panelWidth - 16 };
         context.DrawText(text, new Point(8, imageRect.Bottom + 8));
         context.Pop();
@@ -954,6 +968,13 @@ public sealed class CaptureOverlayWindow : Window
         var brush = new SolidColorBrush(color);
         brush.Freeze();
         return brush;
+    }
+
+    private static Pen FrozenPen(Brush brush, double width)
+    {
+        var pen = new Pen(brush, width);
+        pen.Freeze();
+        return pen;
     }
 
     private sealed class OverlaySurface(CaptureOverlayWindow owner) : FrameworkElement

@@ -1,22 +1,28 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using SnapFusion.App.Services;
 using SnapFusion.Core.Capture;
 using SnapFusion.Core.Geometry;
+using SnapFusion.Infrastructure;
 
 namespace SnapFusion.App;
 
 public sealed partial class WorkbenchWindow
 {
+    private string? lastQuickAnnotationColor;
+    private double? lastQuickAnnotationWidth;
+
     internal async Task<InlineEditOutcome> RunInlineEdit(CaptureFrame source, PixelRect region,
         CancellationToken cancellationToken = default, string? sourceApp = null, Func<bool>? confirm = null,
-        CaptureOverlayWindow? selectionHandoff = null, QuickEditWindow? preparedWindow = null)
+        CaptureOverlayWindow? selectionHandoff = null, QuickEditWindow? preparedWindow = null,
+        Action? restoreFocusAfterCopy = null)
     {
         CaptureSession session;
         try { session = new CaptureSession(source, region); }
         catch { preparedWindow?.CancelSession(); throw; }
         QuickEditWindow? quick = preparedWindow;
-        var services = CreateQuickEditServices(session, () => quick, sourceApp, confirm);
+        var services = CreateQuickEditServices(session, () => quick, sourceApp, confirm, restoreFocusAfterCopy: restoreFocusAfterCopy);
         try
         {
             if (quick is null) quick = new QuickEditWindow(session, services);
@@ -52,6 +58,23 @@ public sealed partial class WorkbenchWindow
         }
     }
 
+    private async Task SaveQuickAnnotationStyleAsync()
+    {
+        if (settingsStore.IsReadOnly || (lastQuickAnnotationColor is null && lastQuickAnnotationWidth is null)) return;
+        var updated = settings with
+        {
+            QuickAnnotationColor = lastQuickAnnotationColor ?? settings.QuickAnnotationColor,
+            QuickAnnotationWidth = lastQuickAnnotationWidth ?? settings.QuickAnnotationWidth
+        };
+        if (updated == settings) return;
+
+        try { await Task.Run(() => settingsStore.Save(updated)); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            diagnostics.Write(DiagnosticEventCode.ConfigurationFailed, error);
+        }
+    }
+
     private QuickEditWindow PrepareInlineEditor(CaptureFrame frame)
     {
         var seed = new CaptureSession(frame, new PixelRect(frame.Bounds.X, frame.Bounds.Y, 1, 1));
@@ -70,15 +93,21 @@ public sealed partial class WorkbenchWindow
         Func<BitmapSource, CancellationToken, Task>? copy = null,
         Func<BitmapSource, PixelPoint, CancellationToken, Task>? pin = null,
         Func<Window?, string?>? chooseFile = null,
-        Func<BitmapSource, string, CancellationToken, Task>? save = null)
+        Func<BitmapSource, string, CancellationToken, Task>? save = null,
+        Action? restoreFocusAfterCopy = null)
     {
         return new QuickEditServices
         {
+            RestoreFocusAfterCopy = restoreFocusAfterCopy,
             CopyAsync = (bitmap, token) => OutputAsync(bitmap, token, async operation =>
             {
                 await (copy ?? ImageTransfer.CopyAsync)(bitmap, operation);
                 return true;
             }),
+            InitialAnnotationColor = lastQuickAnnotationColor ?? settings.QuickAnnotationColor,
+            InitialAnnotationWidth = lastQuickAnnotationWidth ?? settings.QuickAnnotationWidth,
+            RememberAnnotationColor = color => lastQuickAnnotationColor = color,
+            RememberAnnotationWidth = width => lastQuickAnnotationWidth = width,
             PinAsync = (bitmap, origin, token) => OutputAsync(bitmap, token, async operation =>
             {
                 operation.ThrowIfCancellationRequested();

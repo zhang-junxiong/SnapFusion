@@ -6,6 +6,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -106,6 +107,7 @@ public sealed partial class WorkbenchWindow : Window
     private bool confirmingReplacement;
     private CaptureOverlayWindow? overlay;
     private QuickEditWindow? activeQuickEdit;
+    private CaptureCopyNotice? captureCopyNotice;
     private Task quickEditCleanup = Task.CompletedTask;
     private bool capturing;
     private bool exiting;
@@ -448,7 +450,7 @@ public sealed partial class WorkbenchWindow : Window
             exiting = true;
             UiTheme.Changed -= OnThemeChanged;
             checkpointTimer.Stop(); pinManagementPage?.Close(); historyPage?.Close(); advancedWindow?.Close(); scrollWindow?.Close(); comparisonWindow?.Close(); attachmentWindow?.Close(); extensionsWindow?.Close();
-            lifetime.Cancel(); overlay?.Close(); activeQuickEdit?.CancelSession(); exitInteractions?.Complete(); exitInteractions = null;
+            lifetime.Cancel(); overlay?.Close(); captureCopyNotice?.Close(); activeQuickEdit?.CancelSession(); exitInteractions?.Complete(); exitInteractions = null;
             pins.Dispose(); tray?.Dispose(); hotkeys.Dispose();
             pinHotkeys.Dispose(); pinTopmostHotkeys.Dispose(); recoverHotkeys.Dispose(); lifetime.Dispose();
             if (exitOnClose) Application.Current.Shutdown();
@@ -512,11 +514,22 @@ public sealed partial class WorkbenchWindow : Window
 
     internal async Task CaptureAsync(bool selectRegion, PixelRect? target = null, bool pickColor = false, Func<bool>? confirm = null, bool inlineOutput = false)
     {
-        if (capturing || exiting) return;
+        if (exiting) return;
+        if (capturing)
+        {
+            if (selectRegion && !pickColor && target is null && activeQuickEdit is { CanResumeEditing: true } quick)
+                quick.ResumeEditing();
+            return;
+        }
+        captureCopyNotice?.Close();
         capturing = true;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         captureCancellation = cancellation;
         var token = cancellation.Token;
+        var previousFocus = CaptureReturnFocus.Remember();
+        var previousSource = previousFocus.ProcessId == Environment.ProcessId ? HwndSource.FromHwnd(previousFocus.Handle) : null;
+        Window? previousWindow = previousSource is not null && previousSource.Dispatcher == Dispatcher &&
+            previousSource.RootVisual is Window { IsVisible: true } visible ? visible : null;
         bool wasVisible = IsVisible;
         bool advancedWasVisible = advancedWindow?.IsVisible == true;
         bool comparisonWasVisible = comparisonWindow?.IsVisible == true;
@@ -524,6 +537,19 @@ public sealed partial class WorkbenchWindow : Window
         bool extensionsWasVisible = extensionsWindow?.IsVisible == true;
         bool showResult = false;
         bool keepWorkbenchHidden = false;
+        InlineEditOutcome? copied = null;
+        void CompleteInlineCapture(InlineEditOutcome outcome)
+        {
+            status.Text = outcome.Message;
+            keepWorkbenchHidden = outcome.Kind == InlineEditOutcomeKind.Pinned;
+            showResult = outcome.Kind == InlineEditOutcomeKind.Advanced;
+            if (outcome.Kind == InlineEditOutcomeKind.Copied) copied = outcome;
+        }
+        void RestoreFocusAfterCopy()
+        {
+            if (!exiting && activeQuickEdit is { } quick)
+                previousFocus.TryRestore(new WindowInteropHelper(quick).Handle, previousWindow);
+        }
         Task recordingSuspended = Task.CompletedTask;
         CaptureOverlayWindow? preparedCapture = null;
         CapturePreparationStartedQpc = Stopwatch.GetTimestamp();
@@ -597,16 +623,15 @@ public sealed partial class WorkbenchWindow : Window
                 Task<InlineEditOutcome>? editing = null;
                 QuickEditWindow? prepared = null;
                 System.Windows.Threading.DispatcherOperation? preparation = null;
-                bool preparationQueued = false;
-                // Start after the first selection input, leaving initial presentation
-                // and immediate Escape cancellation free of unused editor work.
-                void SchedulePreparation()
+                // Warm the editor only after the overlay's first render and only
+                // if there is idle time before the user starts selecting. HWND
+                // creation is synchronous and would interrupt a drag in progress.
+                void SchedulePreparation(object? sender, EventArgs args)
                 {
-                    if (preparationQueued) return;
-                    preparationQueued = true;
-                    preparation = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() =>
+                    if (sender is CaptureOverlayWindow rendered) rendered.ContentRendered -= SchedulePreparation;
+                    preparation = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.SystemIdle, new Action(() =>
                     {
-                        if (token.IsCancellationRequested || exiting || editing is not null || prepared is not null || selecting?.IsVisible != true) return;
+                        if (token.IsCancellationRequested || exiting || selecting?.CanPrepareQuickEditor != true) return;
                         try
                         {
                             var candidate = PrepareInlineEditor(frame);
@@ -618,22 +643,22 @@ public sealed partial class WorkbenchWindow : Window
                         { prepared = null; } // Fall back to ordinary initialization on release.
                     }));
                 }
-                selecting.PreviewMouseLeftButtonDown += (_, _) => SchedulePreparation();
-                selecting.AddHandler(Keyboard.PreviewKeyDownEvent, new KeyEventHandler((_, args) =>
-                { if (args.Key is not Key.Escape and not Key.Enter) SchedulePreparation(); }), handledEventsToo: true);
+                selecting.ContentRendered += SchedulePreparation;
                 try
                 {
                     var region = await selecting.SelectRegionForQuickEditAsync(bounds =>
                     {
                         token.ThrowIfCancellationRequested();
                         var successor = prepared; prepared = null;
-                        editing = RunInlineEdit(frame, bounds, token, capturedApp, confirm, selecting, successor);
+                        editing = RunInlineEdit(frame, bounds, token, capturedApp, confirm, selecting, successor,
+                            RestoreFocusAfterCopy);
                     });
                     if (region is not { IsEmpty: false } || editing is null)
                     { status.Text = image is null ? "已取消截图。" : "已取消截图，上一张图片保留。"; return; }
                 }
                 finally
                 {
+                    selecting.ContentRendered -= SchedulePreparation;
                     preparation?.Abort();
                     if (prepared is not null) { prepared.CancelSession(); await prepared.CleanupTask; }
                     selecting.ReleasePreparedSurface();
@@ -641,10 +666,7 @@ public sealed partial class WorkbenchWindow : Window
                     if (ReferenceEquals(preparedCapture, selecting)) preparedCapture = null;
                     selecting = null;
                 }
-                var outcome = await editing;
-                status.Text = outcome.Message;
-                keepWorkbenchHidden = outcome.Kind == InlineEditOutcomeKind.Pinned;
-                showResult = outcome.Kind == InlineEditOutcomeKind.Advanced;
+                CompleteInlineCapture(await editing);
                 // The approved document is installed synchronously by ConfirmAdvancedAsync before
                 // the quick window closes; no queued callback can invalidate approval in between.
                 return;
@@ -664,10 +686,8 @@ public sealed partial class WorkbenchWindow : Window
             }
             if (inlineOutput)
             {
-                var outcome = await RunInlineEdit(frame, frame.Bounds, token, capturedApp, confirm);
-                status.Text = outcome.Message;
-                keepWorkbenchHidden = outcome.Kind == InlineEditOutcomeKind.Pinned;
-                showResult = outcome.Kind == InlineEditOutcomeKind.Advanced;
+                CompleteInlineCapture(await RunInlineEdit(frame, frame.Bounds, token, capturedApp, confirm,
+                    restoreFocusAfterCopy: RestoreFocusAfterCopy));
                 return;
             }
             var captured = ImageTransfer.ToBitmap(frame);
@@ -697,16 +717,41 @@ public sealed partial class WorkbenchWindow : Window
             capturing = false; captureCancellation = null;
             RestoreCaptureWindows(() =>
             {
-                scrollWindow?.ResumeAfterCoreCapture();
-                recordingWindow?.ResumeAfterCoreCapture();
-                
-                
-                if (advancedWasVisible) advancedWindow?.Show();
-                if (comparisonWasVisible) comparisonWindow?.Show();
-                if (attachmentWasVisible) attachmentWindow?.Show();
-                if (extensionsWasVisible) extensionsWindow?.Show();
-                if (!keepWorkbenchHidden && (wasVisible || showResult)) ShowWorkbench();
+                void RestoreWindow(Window window, Action restore)
+                {
+                    if (copied is null) restore();
+                    else CaptureReturnFocus.ShowWithoutActivation(window, restore);
+                }
+
+                if (scrollWindow is { } scroll) RestoreWindow(scroll, scroll.ResumeAfterCoreCapture);
+                if (recordingWindow is { } recording) RestoreWindow(recording, recording.ResumeAfterCoreCapture);
+                if (advancedWasVisible && advancedWindow is { } advanced) RestoreWindow(advanced, advanced.Show);
+                if (comparisonWasVisible && comparisonWindow is { } comparison) RestoreWindow(comparison, comparison.Show);
+                if (attachmentWasVisible && attachmentWindow is { } attachment) RestoreWindow(attachment, attachment.Show);
+                if (extensionsWasVisible && extensionsWindow is { } extensions) RestoreWindow(extensions, extensions.Show);
+                if (!keepWorkbenchHidden && (wasVisible || showResult)) RestoreWindow(this, copied is null ? ShowWorkbench : Show);
+                if (copied is not null && !exiting) ShowCaptureCopyNotice(copied.Origin);
             });
+        }
+    }
+
+    private void ShowCaptureCopyNotice(PixelPoint? origin)
+    {
+        try
+        {
+            captureCopyNotice?.Close();
+            var notice = new CaptureCopyNotice(geometry, origin);
+            captureCopyNotice = notice;
+            notice.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(captureCopyNotice, notice)) captureCopyNotice = null;
+            };
+            notice.Show();
+        }
+        catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+        {
+            // Clipboard commitment predates this optional visual confirmation.
+            captureCopyNotice?.Close();
         }
     }
 
@@ -1617,7 +1662,7 @@ public sealed partial class WorkbenchWindow : Window
         status.Text = "正在结束任务并完成本地存储清理，请稍候…";
         try
         {
-        lifetime.Cancel(); overlay?.Close(); captureRestore = null;
+        lifetime.Cancel(); overlay?.Close(); captureCopyNotice?.Close(); captureRestore = null;
         activeQuickEdit?.CancelSession();
         historyPage?.Close(); pinManagementPage?.Close(); advancedWindow?.Close();
         comparisonWindow?.Close();
@@ -1644,6 +1689,7 @@ public sealed partial class WorkbenchWindow : Window
         if (persistenceEnabled)
         {
             bool clean = snapshotSaved;
+            await SaveQuickAnnotationStyleAsync();
             try { await pinSessions.ConfigureAsync(false, clearExisting: false); }
             catch (Exception error) when (error is not OutOfMemoryException) { clean = false; diagnostics.Write(DiagnosticEventCode.PinSnapshotFailed, error); }
             try { await history.DrainAsync(); }

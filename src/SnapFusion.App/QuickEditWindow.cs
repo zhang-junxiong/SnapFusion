@@ -15,6 +15,7 @@ using System.Windows.Shapes;
 using System.Windows.Threading;
 using SnapFusion.App.Services;
 using SnapFusion.Capture.Windows;
+using SnapFusion.Core.Capture;
 using SnapFusion.Core.Geometry;
 using SnapFusion.Editor;
 
@@ -33,6 +34,11 @@ public sealed class QuickEditServices
     /// <summary>Returns null on success or an error message when the session must stay open.</summary>
     public required Func<BitmapSource, CancellationToken, Task<string?>> SaveAsync { get; init; }
     public Func<CancellationToken, Task<bool>>? ConfirmAdvancedAsync { get; init; }
+    public Action? RestoreFocusAfterCopy { get; init; }
+    public string? InitialAnnotationColor { get; init; }
+    public double? InitialAnnotationWidth { get; init; }
+    public Action<string>? RememberAnnotationColor { get; init; }
+    public Action<double>? RememberAnnotationWidth { get; init; }
 }
 
 /// <summary>Tools available in the inline quick editor.</summary>
@@ -50,7 +56,8 @@ internal readonly record struct QuickStartupStamp(long Qpc, long ThreadAllocated
 /// </summary>
 public sealed class QuickEditWindow : Window
 {
-    private const double ToolbarWidth = 896;
+    private const double ToolbarWidth = 620;
+    private const double ToolButtonSize = 32;
     private const double ToolbarGap = 8;
     private const double HandleSize = 9;
     private const double MinimumCrop = 4;
@@ -78,7 +85,10 @@ public sealed class QuickEditWindow : Window
     private readonly Image preview = new() { Stretch = Stretch.Fill };
     private readonly Rectangle inputBridge = new() { IsHitTestVisible = true };
     private PixelPoint? toolbarPosition;
-    private readonly Thumb toolbarGrip = new() { Width = 18, Height = 34, Cursor = Cursors.SizeAll, Margin = new Thickness(0, 1, 4, 1) };
+    private PixelRect? toolbarAnchorSelection;
+    private PixelPoint toolbarAnchor;
+    private double toolbarAnchorScale;
+    private readonly Thumb toolbarGrip = new() { Width = 16, Height = ToolButtonSize, Cursor = Cursors.SizeAll, Margin = new Thickness(0, 0, 4, 0) };
     private readonly Rectangle previewWait = new() { Fill = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed };
     private readonly TextBlock previewWaitLabel = new()
     {
@@ -129,14 +139,19 @@ public sealed class QuickEditWindow : Window
     private readonly Button redoButton;
     private readonly Button deleteButton;
     private readonly WrapPanel propertyStrip;
+    private readonly Border propertyBand;
+    private readonly TextBlock colorLabel = new() { Text = "颜色", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
     private readonly StackPanel palettePanel = new() { Orientation = Orientation.Horizontal };
+    private readonly Dictionary<string, (Button Button, Border Ring)> colorSwatches = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Button customColorButton;
     private readonly ComboBox thicknessBox;
     private readonly ComboBox fontSizeBox;
     private readonly ComboBox fontFamilyBox;
     private readonly TextBox colorBox = new()
     {
         Width = 104, Padding = new Thickness(4, 2, 4, 2), FontFamily = new FontFamily("Consolas"),
-        Text = DefaultColor, MaxLength = 7, Margin = new Thickness(4, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center
+        Text = DefaultColor, MaxLength = 7, Margin = new Thickness(4, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center,
+        Visibility = Visibility.Collapsed
     };
     private readonly TextBlock fontSizeLabel = new() { Text = "字号", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
     private readonly TextBlock fontFamilyLabel = new() { Text = "字体", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
@@ -144,6 +159,7 @@ public sealed class QuickEditWindow : Window
     private readonly TextBlock thicknessLabel = new() { Text = "线宽", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
     private readonly Dictionary<InlineTool, Button> toolButtons = [];
     private readonly Border toolbar;
+    private readonly double preferredToolbarWidth;
     private readonly List<Button> outputButtons = [];
     private readonly TaskCompletionSource<InlineEditOutcome> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private InlineEditOutcome? result;
@@ -167,7 +183,9 @@ public sealed class QuickEditWindow : Window
     private int pendingCropHandle = -1;
     private Point pendingCropStart;
     private bool suppressDeactivate;
+    private bool suspended;
     private bool syncingStyle;
+    private bool customColorOpen;
     private bool finished;
     private bool surfaceReleased;
     private bool started;
@@ -188,7 +206,8 @@ public sealed class QuickEditWindow : Window
     private double currentThickness = DefaultThickness;
     private double currentFontSize = DefaultFontSize;
     private string currentFontFamily = DefaultFontFamily;
-    private bool thicknessTouched;
+    private double annotationWidth = DefaultThickness;
+    private double mosaicWidth = MosaicThickness;
     private bool nativeBoundsInitialized;
     private bool shaping;
     private PixelRect[] shapedRectangles = [];
@@ -212,6 +231,10 @@ public sealed class QuickEditWindow : Window
         bodyEntered = QuickStartupStamp.Capture();
         session = captureSession ?? throw new ArgumentNullException(nameof(captureSession));
         services = editServices ?? throw new ArgumentNullException(nameof(editServices));
+        if (services.InitialAnnotationColor is { } initialColor && AnnotationDocument.IsValidColor(initialColor))
+            colorBox.Text = currentColor = initialColor.ToUpperInvariant();
+        if (services.InitialAnnotationWidth is { } width && double.IsFinite(width) && width is >= 1 and <= 64)
+            currentThickness = annotationWidth = width;
         sourceBitmap = ImageTransfer.ToBitmap(session.Region);
         rendering = new AnnotationRenderService(sourceBitmap);
         bitmapReady = QuickStartupStamp.Capture();
@@ -249,27 +272,32 @@ public sealed class QuickEditWindow : Window
             RefreshLayout();
         };
         tools.Children.Add(toolbarGrip);
-        Border Separator()
+        StackPanel AddGroup()
         {
-            var line = new Border { Width = 1, Height = 22, Margin = new Thickness(5, 7, 5, 7) };
+            var group = new StackPanel { Orientation = Orientation.Horizontal };
+            var line = new Border { Width = 1, Height = 16, Margin = new Thickness(6, 0, 6, 0) };
             line.SetResourceReference(Border.BackgroundProperty, "BorderBrush");
-            return line;
+            group.Children.Add(line);
+            tools.Children.Add(group);
+            return group;
         }
         foreach (var (kind, name, icon) in new (InlineTool, string, string)[]
         {
             (InlineTool.Select, "选择/移动", "cursor"), (InlineTool.Rectangle, "矩形", "rectangle"), (InlineTool.Ellipse, "椭圆", "ellipse"),
             (InlineTool.Arrow, "箭头", "arrow"), (InlineTool.Pen, "画笔", "pen"), (InlineTool.Text, "文字", "text"),
-            (InlineTool.Mosaic, "马赛克", "mosaic"), (InlineTool.Range, "调整范围", "crop")
+            (InlineTool.Mosaic, "马赛克", "mosaic")
         })
         {
-            string label = kind switch { InlineTool.Select => "选择", InlineTool.Range => "范围", _ => name };
-            var toolButton = ToolbarButton(name, icon, () => SelectTool(kind), compactLabel: label);
+            var toolButton = ToolbarButton(name, icon, () => SelectTool(kind));
             toolButtons[kind] = toolButton;
             tools.Children.Add(toolButton);
         }
-        undoButton = ToolbarButton("撤销", "undo", Undo, compactLabel: "撤销");
-        redoButton = ToolbarButton("重做", "redo", Redo, compactLabel: "重做");
-        var historyTools = new StackPanel { Orientation = Orientation.Horizontal };
+        var historyTools = AddGroup();
+        var rangeButton = ToolbarButton("调整范围", "crop", () => SelectTool(InlineTool.Range));
+        toolButtons.Add(InlineTool.Range, rangeButton);
+        historyTools.Children.Add(rangeButton);
+        undoButton = ToolbarButton("撤销", "undo", Undo);
+        redoButton = ToolbarButton("重做", "redo", Redo);
         historyTools.Children.Add(undoButton);
         historyTools.Children.Add(redoButton);
         deleteButton = ToolbarButton("删除对象", "close", () => DeleteSelected());
@@ -277,37 +305,54 @@ public sealed class QuickEditWindow : Window
         var copyButton = ToolbarButton("复制", "copy", () => _ = CopyAsync());
         var saveButton = ToolbarButton("保存…", "save", () => _ = SaveAsync());
         var advancedButton = ToolbarButton("高级编辑", "edit", () => _ = OpenAdvancedAsync());
-        var closeButton = ToolbarButton("关闭", "close", CancelSession, iconOnly: true);
+        var closeButton = ToolbarButton("关闭", "close", CancelSession);
+        closeButton.ToolTip = "放弃并关闭截图";
+        var deliveries = AddGroup();
+        deliveries.Children.Add(pinButton);
+        deliveries.Children.Add(copyButton);
+        deliveries.Children.Add(saveButton);
+        deliveries.Children.Add(advancedButton);
         outputButtons.AddRange([pinButton, copyButton, saveButton, advancedButton]);
-        tools.Children.Add(Separator());
-        tools.Children.Add(historyTools);
-        tools.Children.Add(Separator());
-        tools.Children.Add(pinButton);
-        tools.Children.Add(copyButton);
-        tools.Children.Add(saveButton);
-        tools.Children.Add(advancedButton);
-        tools.Children.Add(closeButton);
+        var utility = AddGroup();
         pinButton.ToolTip = "贴图（Ctrl+T）";
         copyButton.ToolTip = "复制（Enter / Ctrl+C）";
         saveButton.ToolTip = "保存（Ctrl+S）";
         undoButton.ToolTip = "撤销（Ctrl+Z）";
         redoButton.ToolTip = "重做（Ctrl+Y）";
-        advancedButton.ToolTip = "打开完整编辑器：裁剪、旋转与更多工具";
-        toolButtons[InlineTool.Range].ToolTip = "调整/重选范围：保留冻结画面和标注（R）";
-        if (UiTheme.Style("PrimaryButton") is { } primaryStyle) copyButton.Style = primaryStyle;
+        advancedButton.ToolTip = "高级编辑 · 裁剪、旋转与更多工具";
+        toolButtons[InlineTool.Range].ToolTip = "调整选区（R）：保留冻结画面和标注";
 
         foreach (var (name, color) in Palette)
         {
-            var swatch = new Button
+            var ring = new Border
             {
-                Width = 22, Height = 22, MinHeight = 22, Padding = new Thickness(0), Margin = new Thickness(2),
-                Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)), BorderThickness = new Thickness(1)
+                Width = 21, Height = 21, CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(1), Padding = new Thickness(2),
+                Child = new Border
+                {
+                    CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
+                    Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color))
+                }
             };
-            AutomationProperties.SetName(swatch, $"颜色 {name} {color}");
-            swatch.Click += (_, _) => ApplyColor(color);
+            ((Border)ring.Child).SetResourceReference(Border.BorderBrushProperty, "BorderStrongBrush");
+            var swatch = ToolbarButton($"颜色 {name} {color}", "palette", () => ApplyColor(color));
+            swatch.Content = ring;
+            swatch.Width = 24;
+            swatch.Height = 26;
+            swatch.ToolTip = $"{name}（{color}）";
+            colorSwatches[color] = (swatch, ring);
             palettePanel.Children.Add(swatch);
         }
+        UpdateColorSwatches();
+        customColorButton = ToolbarButton("自定义颜色", "palette", () =>
+        {
+            customColorOpen = !customColorOpen;
+            UpdatePropertyStrip();
+            RefreshLayout();
+            if (customColorOpen) { colorBox.Focus(); colorBox.SelectAll(); }
+        });
+        customColorButton.Width = 28;
+        customColorButton.Height = 26;
         thicknessBox = NumberCombo([1, 2, 3, 4, 6, 8, 12, 16, 24, 32], currentThickness, 62);
         AutomationProperties.SetName(thicknessBox, "线宽");
         fontSizeBox = NumberCombo([12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96], currentFontSize, 62);
@@ -319,8 +364,10 @@ public sealed class QuickEditWindow : Window
         EnsureEditableCombo(thicknessBox);
         EnsureEditableCombo(fontSizeBox);
         EnsureEditableCombo(fontFamilyBox);
-        propertyStrip = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
+        propertyStrip = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
+        propertyStrip.Children.Add(colorLabel);
         propertyStrip.Children.Add(palettePanel);
+        propertyStrip.Children.Add(customColorButton);
         propertyStrip.Children.Add(colorBox);
         AutomationProperties.SetName(colorBox, "颜色值");
         colorBox.ToolTip = "颜色：#RRGGBB，例如 #2563EB";
@@ -335,19 +382,47 @@ public sealed class QuickEditWindow : Window
 
         var toolPanel = new StackPanel();
         toolPanel.Children.Add(tools);
-        toolPanel.Children.Add(propertyStrip);
+        propertyBand = new Border
+        {
+            Child = propertyStrip, Margin = new Thickness(3, 4, 3, 0), Padding = new Thickness(1, 4, 1, 0),
+            BorderThickness = new Thickness(0, 1, 0, 0)
+        };
+        propertyBand.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
+        toolPanel.Children.Add(propertyBand);
         toolPanel.Children.Add(message);
         toolPanel.Children.Add(previewStatus);
         AutomationProperties.SetName(previewStatus, "预览生成状态");
         AutomationProperties.SetName(previewWaitLabel, "预览保护占位提示");
         UiTheme.SetThemeBrush(previewStatus, TextBlock.ForegroundProperty, "ForegroundBrush", Colors.White);
-        if (session.Source.Warnings.Count > 0)
+        var generalWarnings = session.Source.Warnings.Where(item => item.Code is
+            CaptureWarningCode.ColorFidelityLimited or CaptureWarningCode.ProtectedContentMayBeMissing).ToArray();
+        if (generalWarnings.Length > 0)
         {
-            var warning = new TextBlock
+            string description = string.Join(" ", generalWarnings.Select(item => item.Message));
+            var details = new TextBlock
             {
-                Text = string.Join(" ", session.Source.Warnings.Select(item => item.Message)),
+                Text = description, Visibility = Visibility.Collapsed,
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 4, 0, 0)
             };
+            UiTheme.SetThemeBrush(details, TextBlock.ForegroundProperty, "MutedForegroundBrush", Colors.Gray);
+            var captureInfo = ToolbarButton("截图说明", "info", () =>
+            {
+                details.Visibility = details.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+                RefreshLayout();
+            });
+            captureInfo.ToolTip = description;
+            AutomationProperties.SetHelpText(captureInfo, description);
+            utility.Children.Add(captureInfo);
+            toolPanel.Children.Add(details);
+        }
+        utility.Children.Add(closeButton);
+        preferredToolbarWidth = ToolbarWidth - (generalWarnings.Length > 0 ? 0 : ToolButtonSize + 2);
+        string warnings = string.Join(" ", session.Source.Warnings.Where(item => item.Code is not
+            (CaptureWarningCode.ColorFidelityLimited or CaptureWarningCode.ProtectedContentMayBeMissing)).Select(item => item.Message));
+        if (warnings.Length > 0)
+        {
+            var warning = new TextBlock { Text = warnings, TextWrapping = TextWrapping.Wrap,
+                FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
             UiTheme.SetThemeBrush(warning, TextBlock.ForegroundProperty, "WarningBrush", Color.FromRgb(180, 83, 9));
             AutomationProperties.SetName(warning, "截图限制提示");
             toolPanel.Children.Add(warning);
@@ -355,13 +430,13 @@ public sealed class QuickEditWindow : Window
         toolbar = new Border
         {
             Child = new ScrollViewer { Content = toolPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 6, 8, 6), Width = ToolbarWidth
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(7, 5, 7, 5), Width = preferredToolbarWidth
         };
         UiTheme.SetThemeBrush(toolbar, Border.BackgroundProperty, "SurfaceBrush", Color.FromRgb(38, 40, 47));
         UiTheme.SetThemeBrush(toolbar, Border.BorderBrushProperty, "BorderStrongBrush", Color.FromRgb(71, 85, 105));
         UiTheme.SetThemeBrush(message, TextBlock.ForegroundProperty, "ForegroundBrush", Colors.White);
-        foreach (var label in new[] { thicknessLabel, fontSizeLabel, fontFamilyLabel, rangeLabel })
-            UiTheme.SetThemeBrush(label, TextBlock.ForegroundProperty, "ForegroundBrush", Colors.White);
+        foreach (var label in new[] { colorLabel, thicknessLabel, fontSizeLabel, fontFamilyLabel, rangeLabel })
+            UiTheme.SetThemeBrush(label, TextBlock.ForegroundProperty, "MutedForegroundBrush", Colors.LightGray);
         message.SetBinding(ToolTipProperty, new Binding(nameof(TextBlock.Text)) { Source = message });
 
         for (int index = 0; index < cropHandles.Length; index++)
@@ -464,8 +539,16 @@ public sealed class QuickEditWindow : Window
             DpiChangedLayoutPasses++;
             RefreshLayout();
         }));
-        Activated += (_, _) => activated = QuickStartupStamp.Capture();
-        Deactivated += (_, _) => { if (started && !finished && !suppressDeactivate) CancelSession(); };
+        Activated += (_, _) =>
+        {
+            activated = QuickStartupStamp.Capture();
+            if (suspended)
+            {
+                suspended = false;
+                Topmost = true;
+            }
+        };
+        Deactivated += (_, _) => HandleDeactivation();
         Closing += (_, e) =>
         {
             if (!finished && IsOutputPending) { e.Cancel = true; CancelSession(); }
@@ -593,6 +676,30 @@ public sealed class QuickEditWindow : Window
 
     internal bool IsOutputPending => outputCancellation is not null;
 
+    internal bool CanResumeEditing => suspended && !finished;
+
+    internal void ResumeEditing()
+    {
+        if (!CanResumeEditing || !Activate()) return;
+        suspended = false;
+        Topmost = true;
+    }
+
+    internal void HandleDeactivation()
+    {
+        if (!started || finished || suppressDeactivate || suspended) return;
+        if (!IsOutputPending && !textEditing && !session.Document.HasEdits && !session.Document.CanRedo &&
+            session.OutputBounds == session.InitialSelection)
+        {
+            CancelSession();
+            return;
+        }
+
+        suspended = true;
+        Topmost = false;
+        CancelGesture();
+    }
+
     public void CancelSession()
     {
         if (finished) return;
@@ -612,6 +719,7 @@ public sealed class QuickEditWindow : Window
 
     internal PixelRect WindowBounds => windowBounds;
     internal PixelRect ToolbarBounds => toolbarBounds;
+    internal bool IsToolbarWidthConstrained => toolbar.Width + 0.5 < preferredToolbarWidth;
 
     // Protect the short adjacent image-to-toolbar corridor, not the entire desktop.
     // Deliberately moving the bar far away leaves normal app switching available.
@@ -639,37 +747,18 @@ public sealed class QuickEditWindow : Window
 
     internal AnnotationObject? Selected => selectedId is null ? null : session.Document.Items.FirstOrDefault(x => x.Id == selectedId);
 
-    private Button ToolbarButton(string text, string icon, Action action, bool iconOnly = false, string? compactLabel = null)
+    private Button ToolbarButton(string text, string icon, Action action)
     {
-        var button = new Button { Content = text, MinHeight = 34, Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(1), ToolTip = text,
-            Style = UiTheme.Style("GhostButton") };
-        if (iconOnly || compactLabel is not null)
+        var button = new Button
         {
-            var glyph = new Path { Data = UiTheme.GeometryFor(icon), Width = 20, Height = 20, Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            glyph.SetBinding(Shape.FillProperty, new Binding(nameof(Foreground)) { Source = button });
-            if (compactLabel is null)
-            {
-                button.Width = button.Height = 34;
-                button.Padding = new Thickness(6);
-                button.Content = glyph;
-            }
-            else
-            {
-                var content = new StackPanel();
-                content.Children.Add(glyph);
-                content.Children.Add(new TextBlock
-                {
-                    Text = compactLabel, FontSize = 10, Margin = new Thickness(0, 3, 0, 0),
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-                button.Width = 46;
-                button.Height = 50;
-                button.Padding = new Thickness(4);
-                button.Content = content;
-            }
-        }
-        else UiTheme.SetButtonIcon(button, icon);
+            Width = ToolButtonSize, Height = ToolButtonSize, Padding = new Thickness(0), Margin = new Thickness(1, 0, 1, 0),
+            ToolTip = text, Style = UiTheme.Style("QuickToolbarButton"), Background = Brushes.Transparent,
+            BorderBrush = Brushes.Transparent
+        };
+        var glyph = new Path { Data = UiTheme.GeometryFor(icon), Width = 17, Height = 17, Stretch = Stretch.Uniform };
+        glyph.SetBinding(Shape.FillProperty, new Binding(nameof(Foreground)) { Source = button });
+        UiTheme.SetThemeBrush(button, Control.ForegroundProperty, "ForegroundBrush", Colors.White);
+        button.Content = glyph;
         AutomationProperties.SetName(button, text);
         button.Click += (_, _) => action();
         ToolTipService.SetInitialShowDelay(button, 350);
@@ -683,6 +772,7 @@ public sealed class QuickEditWindow : Window
         if (textEditor is { } activeText) CommitText(activeText);
         InlineTool previousTool = tool;
         tool = kind;
+        if (previousTool != kind) customColorOpen = false;
         Cursor = kind == InlineTool.Select ? Cursors.Arrow : Cursors.Cross;
         stroke.Clear();
         movingOriginal = null;
@@ -690,21 +780,25 @@ public sealed class QuickEditWindow : Window
         pendingCrop = null;
         pendingCropHandle = -1;
         if (kind != InlineTool.Select) selectedId = null;
-        if (kind == InlineTool.Mosaic && !thicknessTouched)
+        if (kind != InlineTool.Select)
         {
-            currentThickness = MosaicThickness;
-            SetThicknessControl(MosaicThickness);
+            currentThickness = kind == InlineTool.Mosaic ? mosaicWidth : annotationWidth;
+            SetThicknessControl(currentThickness);
         }
         foreach (var (candidate, button) in toolButtons)
         {
             AutomationProperties.SetItemStatus(button, candidate == kind ? "已选择" : string.Empty);
-            if (!toolStylesInitialized || (previousTool != kind && (candidate == previousTool || candidate == kind)))
-                UiTheme.SetThemeBrush(button, Control.BackgroundProperty, candidate == kind ? "SelectionBrush" : "SurfaceBrush",
-                    candidate == kind ? Color.FromRgb(35, 74, 80) : Color.FromRgb(15, 23, 42));
-            // Dynamic resources already react to theme changes; unrelated tools do not
-            // need their expressions removed and recreated on every selection.
-            if (!toolStylesInitialized)
-                UiTheme.SetThemeBrush(button, Control.ForegroundProperty, "ForegroundBrush", Colors.White);
+            if (toolStylesInitialized && (previousTool == kind || (candidate != previousTool && candidate != kind))) continue;
+            if (candidate == kind)
+            {
+                UiTheme.SetThemeBrush(button, Control.BackgroundProperty, "SurfaceAltBrush", Color.FromRgb(53, 58, 69));
+                UiTheme.SetThemeBrush(button, Control.BorderBrushProperty, "BorderStrongBrush", Color.FromRgb(98, 109, 128));
+            }
+            else
+            {
+                button.Background = Brushes.Transparent;
+                button.BorderBrush = Brushes.Transparent;
+            }
         }
         toolStylesInitialized = true;
         StatusMessage = kind switch
@@ -747,43 +841,50 @@ public sealed class QuickEditWindow : Window
         placing = true;
         try
         {
-        PixelRect selection = session.Selection;
-        PixelRect proposed = pendingCrop is { } pending ? GlobalRange(pending) : selection;
-        var displays = geometry.GetDisplays();
-        var monitor = displays.OrderByDescending(display =>
-        {
-            var intersection = proposed.Intersect(display.Bounds);
-            return (long)intersection.Width * intersection.Height;
-        }).First();
-        int margin = Math.Min((int)Math.Round(8 * scale), Math.Min(monitor.WorkingArea.Width, monitor.WorkingArea.Height) / 4);
-        toolbar.Width = Math.Max(1, Math.Min(ToolbarWidth, (monitor.WorkingArea.Width - margin * 2) / scale));
-        rangeLabel.MaxWidth = Math.Max(1, toolbar.Width - 36);
-        toolbar.MaxHeight = Math.Max(1, (monitor.WorkingArea.Height - margin * 2) / scale);
-        toolbar.Measure(new Size(toolbar.Width, toolbar.MaxHeight));
-        toolbarBounds = CalculateToolbarBounds(proposed, monitor.WorkingArea,
-            (int)Math.Ceiling(toolbar.Width * scale), (int)Math.Ceiling(toolbar.DesiredSize.Height * scale),
-            (int)Math.Round(ToolbarGap * scale), margin);
-        if (toolbarPosition is { } position)
-        {
-            toolbarBounds = new PixelRect(
-                Math.Clamp(position.X, monitor.WorkingArea.X + margin, monitor.WorkingArea.Right - margin - toolbarBounds.Width),
-                Math.Clamp(position.Y, monitor.WorkingArea.Y + margin, monitor.WorkingArea.Bottom - margin - toolbarBounds.Height),
-                toolbarBounds.Width, toolbarBounds.Height);
-            toolbarPosition = toolbarBounds.Origin;
-        }
-        int left = Math.Min(Math.Min(selection.X, proposed.X), toolbarBounds.X);
-        int top = Math.Min(Math.Min(selection.Y, proposed.Y), toolbarBounds.Y);
-        int right = Math.Max(Math.Max(selection.Right, proposed.Right), toolbarBounds.Right);
-        int bottom = Math.Max(Math.Max(selection.Bottom, proposed.Bottom), toolbarBounds.Bottom);
-        windowBounds = new PixelRect(left, top, right - left, bottom - top);
-        if (!NativeBoundsMatch())
-        {
-            ProtectNativeResize();
-            if (!SetWindowPos(handle, new nint(-1), windowBounds.X, windowBounds.Y, windowBounds.Width, windowBounds.Height, 0x0010))
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "无法定位快捷编辑窗口。");
-            nativeBoundsInitialized = true;
-            NativePlacementCount++;
-        }
+            PixelRect selection = session.Selection;
+            PixelRect proposed = pendingCrop is { } pending ? GlobalRange(pending) : selection;
+            if (pendingCrop is null || toolbarBounds.IsEmpty)
+            {
+                var monitor = geometry.GetDisplays().MaxBy(display =>
+                {
+                    var intersection = proposed.Intersect(display.Bounds);
+                    return (long)intersection.Width * intersection.Height;
+                })!;
+                int margin = Math.Min((int)Math.Round(8 * scale), Math.Min(monitor.WorkingArea.Width, monitor.WorkingArea.Height) / 4);
+                toolbar.Width = Math.Max(1, Math.Min(preferredToolbarWidth, (monitor.WorkingArea.Width - margin * 2) / scale));
+                rangeLabel.MaxWidth = Math.Max(1, toolbar.Width - 36);
+                toolbar.MaxHeight = Math.Max(1, (monitor.WorkingArea.Height - margin * 2) / scale);
+                toolbar.Measure(new Size(toolbar.Width, toolbar.MaxHeight));
+                toolbarBounds = CalculateToolbarBounds(proposed, monitor.WorkingArea,
+                    (int)Math.Ceiling(toolbar.Width * scale), (int)Math.Ceiling(toolbar.DesiredSize.Height * scale),
+                    (int)Math.Round(ToolbarGap * scale), margin);
+                if (toolbarAnchorSelection != proposed || toolbarAnchorScale != scale)
+                {
+                    toolbarAnchor = toolbarBounds.Origin;
+                    toolbarAnchorSelection = proposed;
+                    toolbarAnchorScale = scale;
+                }
+                var position = toolbarPosition ?? toolbarAnchor;
+                toolbarBounds = new PixelRect(
+                    Math.Clamp(position.X, monitor.WorkingArea.X + margin, monitor.WorkingArea.Right - margin - toolbarBounds.Width),
+                    Math.Clamp(position.Y, monitor.WorkingArea.Y + margin, monitor.WorkingArea.Bottom - margin - toolbarBounds.Height),
+                    toolbarBounds.Width, toolbarBounds.Height);
+                if (toolbarPosition is not null) toolbarPosition = toolbarBounds.Origin;
+            }
+            int left = Math.Min(Math.Min(selection.X, proposed.X), toolbarBounds.X);
+            int top = Math.Min(Math.Min(selection.Y, proposed.Y), toolbarBounds.Y);
+            int right = Math.Max(Math.Max(selection.Right, proposed.Right), toolbarBounds.Right);
+            int bottom = Math.Max(Math.Max(selection.Bottom, proposed.Bottom), toolbarBounds.Bottom);
+            windowBounds = new PixelRect(left, top, right - left, bottom - top);
+            if (!NativeBoundsMatch())
+            {
+                ProtectNativeResize();
+                if (!SetWindowPos(handle, Topmost ? new nint(-1) : 0, windowBounds.X, windowBounds.Y, windowBounds.Width,
+                        windowBounds.Height, Topmost ? 0x0010u : 0x0014u))
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "无法定位快捷编辑窗口。");
+                nativeBoundsInitialized = true;
+                NativePlacementCount++;
+            }
         }
         finally { placing = false; }
     }
@@ -1079,7 +1180,8 @@ public sealed class QuickEditWindow : Window
             cropShade.Visibility = Visibility.Visible;
         }
         else cropShade.Visibility = Visibility.Collapsed;
-        bool handles = tool == InlineTool.Range;
+        bool handles = tool == InlineTool.Range || pendingCrop is not null ||
+            (width >= 4 * HandleSize && height >= 4 * HandleSize);
         double[] handleX = [left, left + width / 2, left + width, left + width, left + width, left + width / 2, left, left];
         double[] handleY = [top, top, top, top + height / 2, top + height, top + height, top + height, top + height / 2];
         for (int index = 0; index < cropHandles.Length; index++)
@@ -1134,15 +1236,15 @@ public sealed class QuickEditWindow : Window
     {
         if (IsWithinToolbar(e.OriginalSource as DependencyObject) || HasOpenPropertyPopup) return;
         if (IsOutputPending || finished) { e.Handled = true; return; }
-        if (ReferenceEquals(e.OriginalSource, inputBridge)) { e.Handled = true; return; }
         Point point = e.GetPosition(this);
         if (textEditing) return;
-        if (tool == InlineTool.Range)
+        if (tool == InlineTool.Range || HitCropHandle(point) >= 0)
         {
             BeginCropDrag(point);
             e.Handled = pendingCrop is not null;
             return;
         }
+        if (ReferenceEquals(e.OriginalSource, inputBridge)) { e.Handled = true; return; }
         if (!IsInsideImage(point) && !(tool == InlineTool.Select && HitResizeCorner(ToImage(point)) >= 0))
         {
             if (tool == InlineTool.Select) SelectObject(null);
@@ -1186,7 +1288,7 @@ public sealed class QuickEditWindow : Window
     {
         if (IsOutputPending || finished) return;
         Point point = e.GetPosition(this);
-        if (tool == InlineTool.Range && pendingCrop is not null)
+        if (pendingCrop is not null)
         {
             UpdateCropDrag(point);
             e.Handled = true;
@@ -1194,9 +1296,22 @@ public sealed class QuickEditWindow : Window
         }
         if (!dragging)
         {
-            if (tool == InlineTool.Select && !IsWithinToolbar(e.OriginalSource as DependencyObject))
-                Cursor = HitResizeCorner(ToImage(point)) is 0 or 2 ? Cursors.SizeNWSE
-                    : HitResizeCorner(ToImage(point)) >= 0 ? Cursors.SizeNESW : Cursors.Arrow;
+            int handleIndex = HitCropHandle(point);
+            Cursor = handleIndex switch
+            {
+                0 or 4 => Cursors.SizeNWSE,
+                2 or 6 => Cursors.SizeNESW,
+                1 or 5 => Cursors.SizeNS,
+                3 or 7 => Cursors.SizeWE,
+                _ when IsWithinToolbar(e.OriginalSource as DependencyObject) => Cursors.Arrow,
+                _ when tool == InlineTool.Select => HitResizeCorner(ToImage(point)) switch
+                {
+                    0 or 2 => Cursors.SizeNWSE,
+                    1 or 3 => Cursors.SizeNESW,
+                    _ => Cursors.Arrow
+                },
+                _ => Cursors.Cross
+            };
             return;
         }
         if (tool == InlineTool.Select && movingOriginal is not null)
@@ -1662,9 +1777,24 @@ public sealed class QuickEditWindow : Window
             colorBox.Text = currentColor;
             return;
         }
+        string previous = currentColor;
         currentColor = color.ToUpperInvariant();
         colorBox.Text = currentColor;
+        UpdateColorSwatches();
+        if (!string.Equals(previous, currentColor, StringComparison.OrdinalIgnoreCase))
+            services.RememberAnnotationColor?.Invoke(currentColor);
         ApplyToSelection(item => item with { Color = currentColor });
+    }
+
+    private void UpdateColorSwatches()
+    {
+        foreach (var (color, (swatch, ring)) in colorSwatches)
+        {
+            bool selected = color.Equals(currentColor, StringComparison.OrdinalIgnoreCase);
+            if (selected) UiTheme.SetThemeBrush(ring, Border.BorderBrushProperty, "ForegroundBrush", Colors.White);
+            else ring.BorderBrush = Brushes.Transparent;
+            AutomationProperties.SetItemStatus(swatch, selected ? "当前颜色" : string.Empty);
+        }
     }
 
     private void ApplyThickness(string text)
@@ -1677,7 +1807,13 @@ public sealed class QuickEditWindow : Window
             return;
         }
         currentThickness = width;
-        thicknessTouched = true;
+        if (tool == InlineTool.Mosaic || Selected?.Kind == AnnotationKind.Mosaic)
+            mosaicWidth = width;
+        else if (width != annotationWidth)
+        {
+            annotationWidth = width;
+            services.RememberAnnotationWidth?.Invoke(width);
+        }
         ApplyToSelection(item => item with { StrokeWidth = width });
     }
 
@@ -1728,6 +1864,7 @@ public sealed class QuickEditWindow : Window
     private void LoadSelectionStyle(AnnotationObject selected)
     {
         currentColor = selected.Color;
+        UpdateColorSwatches();
         currentThickness = selected.StrokeWidth;
         currentFontSize = selected.FontSize;
         currentFontFamily = selected.FontFamily;
@@ -1779,7 +1916,9 @@ public sealed class QuickEditWindow : Window
                 break;
         }
         palettePanel.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
-        colorBox.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
+        colorLabel.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
+        customColorButton.Visibility = palette ? Visibility.Visible : Visibility.Collapsed;
+        colorBox.Visibility = palette && customColorOpen ? Visibility.Visible : Visibility.Collapsed;
         thicknessBox.Visibility = thickness ? Visibility.Visible : Visibility.Collapsed;
         thicknessLabel.Visibility = thickness ? Visibility.Visible : Visibility.Collapsed;
         thicknessLabel.Text = thicknessName;
@@ -1788,11 +1927,30 @@ public sealed class QuickEditWindow : Window
         fontSizeLabel.Visibility = fontFamilyLabel.Visibility = font ? Visibility.Visible : Visibility.Collapsed;
         deleteButton.Visibility = delete ? Visibility.Visible : Visibility.Collapsed;
         rangeLabel.Visibility = tool == InlineTool.Range ? Visibility.Visible : Visibility.Collapsed;
+        UpdateRangeLabel();
+        propertyBand.Visibility = palette || thickness || font || delete || tool == InlineTool.Range ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateRangeLabel()
+    {
+        if (tool != InlineTool.Range) return;
         ImageCrop shownRange = pendingCrop ?? session.Crop;
-        rangeLabel.Text = $"范围 {shownRange.Width} × {shownRange.Height} 像素 · 方向键移动，Shift + 方向键调整大小 · 可在冻结屏幕内扩展";
-        if (pendingCrop is not null && !session.Selection.Contains(GlobalRange(shownRange)))
-            rangeLabel.Text += " · 新区域待松手确认，Esc 取消";
-        propertyStrip.Visibility = palette || thickness || font || delete || tool == InlineTool.Range ? Visibility.Visible : Visibility.Collapsed;
+        rangeLabel.Text = $"选区 {shownRange.Width} × {shownRange.Height} 像素 · 方向键移动 · Shift + 方向键缩放";
+    }
+
+    private int HitCropHandle(Point point)
+    {
+        if (tool == InlineTool.Select && HitResizeCorner(ToImage(point)) >= 0) return -1;
+        double radius = tool == InlineTool.Range ? HandleSize : HandleSize / 2;
+        for (int index = 0; index < cropHandles.Length; index++)
+        {
+            var handle = cropHandles[index];
+            if (handle.Visibility == Visibility.Visible &&
+                Math.Abs(point.X - Canvas.GetLeft(handle) - HandleSize / 2) <= radius &&
+                Math.Abs(point.Y - Canvas.GetTop(handle) - HandleSize / 2) <= radius)
+                return index;
+        }
+        return -1;
     }
 
     private void BeginCropDrag(Point point)
@@ -1804,34 +1962,24 @@ public sealed class QuickEditWindow : Window
         double top = PreviewOrigin.Y + crop.Y / scale;
         double width = crop.Width / scale;
         double height = crop.Height / scale;
-        double[] handleX = [left, left + width / 2, left + width, left + width, left + width, left + width / 2, left, left];
-        double[] handleY = [top, top, top, top + height / 2, top + height, top + height, top + height, top + height / 2];
-        for (int index = 0; index < cropHandles.Length; index++)
+        int hit = HitCropHandle(point);
+        if (hit < 0 && tool == InlineTool.Range &&
+            point.X >= left && point.X <= left + width && point.Y >= top && point.Y <= top + height)
         {
-            if (Math.Abs(point.X - handleX[index]) <= HandleSize && Math.Abs(point.Y - handleY[index]) <= HandleSize)
-            {
-                pendingCropHandle = index;
-                pendingCropStart = ToImageUnclamped(point);
-                pendingCrop = crop;
-                if (!CaptureMouse()) CancelGesture();
-                return;
-            }
+            hit = -2;
         }
-        if (point.X >= left && point.X <= left + width && point.Y >= top && point.Y <= top + height)
+        pendingCropHandle = hit;
+        if (hit != -1)
         {
-            pendingCropHandle = -2;
             pendingCropStart = ToImageUnclamped(point);
             pendingCrop = crop;
             if (!CaptureMouse()) CancelGesture();
-            return;
         }
-        pendingCropHandle = -1;
-        pendingCrop = null;
     }
 
     private void UpdateCropDrag(Point point)
     {
-        if (cropAtDragStart is not { } crop || pendingCrop is null || pendingCropHandle == -1) return;
+        if (cropAtDragStart is not { } crop || pendingCrop is not { } previous || pendingCropHandle == -1) return;
         Point image = ToImageUnclamped(point);
         Point start = pendingCropStart;
         int minX = session.Source.Bounds.X - session.Selection.X;
@@ -1839,7 +1987,11 @@ public sealed class QuickEditWindow : Window
         int maxX = session.Source.Bounds.Right - session.Selection.X;
         int maxY = session.Source.Bounds.Bottom - session.Selection.Y;
         int left = crop.X, top = crop.Y, right = crop.X + crop.Width, bottom = crop.Y + crop.Height;
-        if (pendingCropHandle == -2)
+        if (image == start)
+        {
+            pendingCrop = crop;
+        }
+        else if (pendingCropHandle == -2)
         {
             double dx = image.X - start.X;
             double dy = image.Y - start.Y;
@@ -1858,8 +2010,18 @@ public sealed class QuickEditWindow : Window
             if (handle is 6 or 7 or 0) left = (int)Math.Round(Math.Clamp(image.X, minX, right - minimumWidth));
             pendingCrop = new ImageCrop(left, top, right - left, bottom - top);
         }
-        UpdatePropertyStrip();
-        RefreshLayout();
+        if (pendingCrop == previous) return;
+        UpdateRangeLabel();
+        // Keep the main toolbar and its measure stable throughout the gesture.
+        // The HWND still extends immediately over newly exposed pixels.
+        PixelRect previousBounds = windowBounds;
+        Place();
+        if (windowBounds != previousBounds) LayoutContent();
+        else
+        {
+            UpdateCropVisuals();
+            UpdateWindowRegion();
+        }
     }
 
     private void CommitCrop()
@@ -1964,7 +2126,11 @@ public sealed class QuickEditWindow : Window
         }
         if (IsOutputPending)
         {
-            if (e.Key == Key.Escape) CancelSession();
+            if (e.Key == Key.Escape && !cancelAfterOutput)
+            {
+                ShowNotice("正在取消本次输出，截图和标注会保留。");
+                outputCancellation!.Cancel();
+            }
             e.Handled = true;
             return;
         }
@@ -1982,6 +2148,12 @@ public sealed class QuickEditWindow : Window
                 SetThicknessControl(currentThickness);
                 fontSizeBox.Text = currentFontSize.ToString("G", CultureInfo.InvariantCulture);
                 fontFamilyBox.Text = currentFontFamily;
+                if (customColorOpen && colorBox.IsKeyboardFocusWithin)
+                {
+                    customColorOpen = false;
+                    UpdatePropertyStrip();
+                    RefreshLayout();
+                }
                 Keyboard.Focus(this);
                 e.Handled = true;
             }
@@ -2089,7 +2261,7 @@ public sealed class QuickEditWindow : Window
             else
             {
                 PixelPoint origin = session.OutputOrigin;
-                ShowNotice("正在合成当前版本…可按 Esc 取消。");
+                ShowNotice("正在合成当前版本…按 Esc 取消本次输出。");
                 BitmapSource bitmap = await rendering.ExportAsync(session.Document, token);
                 token.ThrowIfCancellationRequested();
                 if (session.Revision != revision)
@@ -2104,9 +2276,9 @@ public sealed class QuickEditWindow : Window
                     string? error = await services.SaveAsync(bitmap, token);
                     if (error is not null)
                     {
-                        if (cancelAfterOutput || token.IsCancellationRequested)
-                            Finish(InlineEditOutcomeKind.Cancelled, "已取消截图，输出未完成。");
-                        else { ShowNotice(error); Activate(); }
+                        token.ThrowIfCancellationRequested();
+                        ShowNotice(error);
+                        Activate();
                         return;
                     }
                 }
@@ -2164,8 +2336,15 @@ public sealed class QuickEditWindow : Window
             : new InlineEditOutcome(kind, null, text, session.OutputOrigin);
         finished = true;
         result = outcome;
-        session.Close();
-        Close();
+        try
+        {
+            if (kind == InlineEditOutcomeKind.Copied && IsActive) services.RestoreFocusAfterCopy?.Invoke();
+        }
+        finally
+        {
+            session.Close();
+            Close();
+        }
     }
 
     /// <summary>Routes keyboard focus into the editable part so typed values are visible and committed.</summary>

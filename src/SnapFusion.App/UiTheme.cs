@@ -294,6 +294,7 @@ public static class UiTheme
         ["sun"] = ParseGeometry("F0 M12,7 A5,5 0 1 0 12,17 A5,5 0 1 0 12,7 Z M11,2 H13 V5 H11 Z M11,19 H13 V22 H11 Z M2,11 H5 V13 H2 Z M19,11 H22 V13 H19 Z"),
         ["moon"] = ParseGeometry("M14,3 A9,9 0 1 0 21,15 A7,7 0 0 1 14,3 Z"),
         ["close"] = ParseGeometry("M6,6 L12,12 L18,6 L19.5,7.5 L13.5,13.5 L19.5,19.5 L18,21 L12,15 L6,21 L4.5,19.5 L10.5,13.5 L4.5,7.5 Z"),
+        ["info"] = ParseGeometry("F0 M12,2 A10,10 0 1 1 12,22 A10,10 0 1 1 12,2 Z M12,4 A8,8 0 1 0 12,20 A8,8 0 1 0 12,4 Z M11,10 H13 V17 H11 Z M11,7 H13 V9 H11 Z"),
         ["check"] = ParseGeometry("M4,12 L9,17 L20,6 L18,4 L9,13 L6,10 Z"),
         ["reset"] = ParseGeometry("M12,5 A7,7 0 1 1 5,12 H2 L6,8 L10,12 H7 A5,5 0 1 0 12,7 Z"),
         ["play"] = ParseGeometry("M7,4 L19,12 L7,20 Z"),

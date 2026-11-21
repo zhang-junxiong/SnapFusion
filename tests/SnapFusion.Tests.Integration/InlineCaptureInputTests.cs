@@ -99,6 +99,13 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            var outputButtons = new[] { "贴图", "复制", "保存…" }.Select(name =>
+                Descendants<Button>(window).Single(item => AutomationProperties.GetName(item) == name)).ToArray();
+            Assert.All(outputButtons, button =>
+            {
+                Assert.Equal(outputButtons[0].ActualWidth, button.ActualWidth);
+                Assert.Equal(outputButtons[0].ActualHeight, button.ActualHeight);
+            });
             foreach (string name in new[] { "选择/移动", "矩形", "椭圆", "箭头", "画笔", "文字", "马赛克", "调整范围" })
             {
                 var button = Descendants<Button>(window).Single(item => AutomationProperties.GetName(item) == name);
@@ -163,6 +170,8 @@ public sealed partial class InlineCaptureEditingTests
             await NativeClick(window, "选择/移动");
             window.SelectAt(new Point(30, 30));
             var color = Descendants<TextBox>(window).Single(box => AutomationProperties.GetName(box) == "颜色值");
+            Assert.False(color.IsVisible);
+            await NativeClick(window, "自定义颜色");
             await NativeClickElement(window, color); color.Text = "#123abc";
             NativeKey(window, 0x0D);
             Assert.Equal("#123ABC", Assert.Single(session.Document.Items).Color);
@@ -233,6 +242,36 @@ public sealed partial class InlineCaptureEditingTests
             Assert.Equal(80, session.Crop.Width);
             await NativeClick(window, "撤销");
             Assert.Equal(new ImageCrop(10, 10, 80, 50), session.Crop);
+        }
+        finally { window.CancelSession(); await window.CleanupTask; }
+    });
+
+    [Fact]
+    public Task NativeEdgeDragAdjustsTheSelectionWithoutSwitchingTheAnnotationTool() => OnSta(async () =>
+    {
+        var session = InputSession(height: 90);
+        var window = new QuickEditWindow(session, NoOutputServices());
+        try
+        {
+            _ = window.RunAsync();
+            await Ready(window);
+            await NativeDrag(window, ImagePoint(window, 15, 15), ImagePoint(window, 60, 45));
+            var annotation = Assert.Single(session.Document.Items);
+            var bounds = session.OutputBounds;
+            var toolbar = window.ToolbarBounds;
+
+            await NativeMouse(window, 0x0201, ImagePoint(window, 149, 45), 1);
+            await NativeMouse(window, 0x0200, ImagePoint(window, 169, 45), 1);
+            Assert.Equal(toolbar, window.ToolbarBounds);
+            await NativeMouse(window, 0x0202, ImagePoint(window, 170, 45), 0);
+
+            Assert.Equal(bounds.Origin, session.OutputBounds.Origin);
+            Assert.Equal(bounds.Height, session.OutputBounds.Height);
+            Assert.InRange(session.OutputBounds.Width, bounds.Width + 19, bounds.Width + 21);
+            Assert.Equal(annotation.Id, Assert.Single(session.Document.Items).Id);
+            Assert.Equal(annotation.Bounds, session.Document.Items[0].Bounds);
+            await NativeDrag(window, ImagePoint(window, 45, 20), ImagePoint(window, 90, 55));
+            Assert.Equal(2, session.Document.Items.Count);
         }
         finally { window.CancelSession(); await window.CleanupTask; }
     });
@@ -345,6 +384,87 @@ public sealed partial class InlineCaptureEditingTests
         finally { cleanup.TrySetResult(); window.CancelSession(); await window.CleanupTask; }
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task DeactivationDiscardsAnUntouchedCaptureButKeepsAnEditedCapture(bool hasAnnotation) => OnSta(async () =>
+    {
+        var session = new CaptureSession(BuildFrame(), new PixelRect(20, 30, 120, 80));
+        var window = new QuickEditWindow(session, NoOutputServices());
+        try
+        {
+            var outcome = window.RunAsync();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (hasAnnotation)
+                window.CommitRectangle(ImagePoint(window, 12, 14), ImagePoint(window, 67, 54));
+
+            window.HandleDeactivation();
+            if (!hasAnnotation)
+            {
+                Assert.Equal(InlineEditOutcomeKind.Cancelled,
+                    (await outcome.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Kind);
+                Assert.False(window.IsVisible);
+                return;
+            }
+
+            Assert.True(window.IsVisible);
+            Assert.False(outcome.IsCompleted);
+            Assert.False(window.Topmost);
+            Assert.True(window.CanResumeEditing);
+            var original = Assert.Single(session.Document.Items);
+            Assert.True(session.Document.CanUndo);
+
+            window.CommitRectangle(ImagePoint(window, 50, 40), ImagePoint(window, 100, 72));
+            Assert.Equal(2, session.Document.Items.Count);
+            window.Undo();
+            Assert.Equal(original, Assert.Single(session.Document.Items));
+        }
+        finally { window.CancelSession(); await window.CleanupTask; }
+    });
+
+    [Fact]
+    public Task EscapeCancelsOnlyThePendingOutputAndLeavesTheEditedCaptureRetryable() => OnSta(async () =>
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int attempts = 0;
+        var session = new CaptureSession(BuildFrame(), new PixelRect(20, 30, 120, 80));
+        var window = new QuickEditWindow(session, new QuickEditServices
+        {
+            CopyAsync = async (_, token) =>
+            {
+                if (++attempts != 1) return;
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            },
+            PinAsync = (_, _, _) => Task.CompletedTask,
+            SaveAsync = (_, _) => Task.FromResult<string?>(null)
+        });
+        try
+        {
+            var outcome = window.RunAsync();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            window.CommitRectangle(ImagePoint(window, 12, 14), ImagePoint(window, 67, 54));
+            var original = Assert.Single(session.Document.Items);
+            Click(window, "复制");
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+            window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(window)!, 0, Key.Escape)
+            { RoutedEvent = UIElement.PreviewKeyDownEvent });
+            await window.CleanupTask.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.True(window.IsVisible);
+            Assert.False(outcome.IsCompleted);
+            Assert.False(window.IsOutputPending);
+            Assert.Equal(original, Assert.Single(session.Document.Items));
+            Assert.True(session.Document.CanUndo);
+
+            Click(window, "复制");
+            Assert.Equal(InlineEditOutcomeKind.Copied,
+                (await outcome.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken)).Kind);
+            Assert.Equal(2, attempts);
+        }
+        finally { window.CancelSession(); await window.CleanupTask; }
+    });
+
     [Fact]
     public Task ChangedRevisionSurvivesAnOlderOutputAndAdvancedRejectionKeepsUndo() => OnSta(async () =>
     {
@@ -407,21 +527,47 @@ public sealed partial class InlineCaptureEditingTests
         finally { release.TrySetResult(); window.CancelSession(); await window.CleanupTask; }
     });
 
-    [Fact]
-    public Task CaptureWarningsRemainVisibleAfterDrawing() => OnSta(async () =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task RoutineCaptureLimitationsStayInDetailsAndOnlyABlackFrameShowsAWarning(bool allBlack) => OnSta(async () =>
     {
-        var session = InputSession();
-        var frame = session.Source;
-        var warned = new CaptureFrame(frame.Origin, frame.Width, frame.Height, frame.Stride, frame.Bgra32,
-            [new(CaptureWarningCode.ProtectedContentMayBeMissing, "受保护内容可能无法捕获。")]);
-        var window = new QuickEditWindow(new CaptureSession(warned, session.Selection), NoOutputServices());
+        const string color = "HDR 内容可能有色差。";
+        const string protection = "受保护内容可能无法捕获。";
+        const string blackFrame = "截图全部为黑色，请核对。";
+        var warnings = new List<CaptureWarning>
+        {
+            new(CaptureWarningCode.ColorFidelityLimited, color),
+            new(CaptureWarningCode.ProtectedContentMayBeMissing, protection)
+        };
+        if (allBlack) warnings.Add(new(CaptureWarningCode.AllBlackFrame, blackFrame));
+        var frame = BuildFrame();
+        var warned = new CaptureFrame(frame.Origin, frame.Width, frame.Height, frame.Stride, frame.Bgra32, warnings);
+        var window = new QuickEditWindow(new CaptureSession(warned, new PixelRect(20, 30, 120, 80)), NoOutputServices());
         try
         {
-            _ = window.RunAsync(); await Ready(window);
-            await NativeDrag(window, ImagePoint(window, 10, 12), ImagePoint(window, 60, 50));
-            var warning = Descendants<TextBlock>(window).Single(block => AutomationProperties.GetName(block) == "截图限制提示");
-            Assert.True(warning.IsVisible);
-            Assert.Equal("受保护内容可能无法捕获。", warning.Text);
+            _ = window.RunAsync();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            window.CommitRectangle(ImagePoint(window, 10, 12), ImagePoint(window, 60, 50));
+            window.UpdateLayout();
+
+            var details = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "截图说明");
+            Assert.True(details.IsVisible);
+            string tooltip = Assert.IsType<string>(details.ToolTip);
+            Assert.Contains(color, tooltip);
+            Assert.Contains(protection, tooltip);
+            var description = Descendants<TextBlock>(window).Single(block => block.Text.Contains(color));
+            Assert.False(description.IsVisible);
+            details.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.True(description.IsVisible);
+            details.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Assert.False(description.IsVisible);
+            var visibleWarnings = Descendants<TextBlock>(window).Where(block => block.IsVisible &&
+                AutomationProperties.GetName(block) == "截图限制提示");
+            if (allBlack)
+                Assert.Equal(blackFrame, Assert.Single(visibleWarnings).Text);
+            else
+                Assert.Empty(visibleWarnings);
         }
         finally { window.CancelSession(); await window.CleanupTask; }
     });
@@ -429,7 +575,7 @@ public sealed partial class InlineCaptureEditingTests
     [Theory]
     [InlineData("矩形")]
     [InlineData("马赛克")]
-    public Task ChangingToolsKeepsTheReadyPreviewAndLabeledHistoryControls(string annotationTool) => OnSta(async () =>
+    public Task ChangingToolsKeepsTheReadyPreviewAndDiscoverableHistoryControls(string annotationTool) => OnSta(async () =>
     {
         var window = new QuickEditWindow(InputSession(), NoOutputServices());
         try
@@ -438,8 +584,8 @@ public sealed partial class InlineCaptureEditingTests
             await Ready(window);
             var undo = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "撤销");
             var redo = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "重做");
-            Assert.Equal("撤销", Descendants<TextBlock>(undo).Single().Text);
-            Assert.Equal("重做", Descendants<TextBlock>(redo).Single().Text);
+            Assert.Equal("撤销（Ctrl+Z）", undo.ToolTip);
+            Assert.Equal("重做（Ctrl+Y）", redo.ToolTip);
             Assert.False(undo.IsEnabled);
             Assert.False(redo.IsEnabled);
 

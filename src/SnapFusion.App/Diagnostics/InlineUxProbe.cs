@@ -128,6 +128,19 @@ public static class InlineUxProbe
                     capture = pending;
                     await ClickAsync(quick, QuickButton(quick, "矩形"), timeout.Token);
                     await ShotAsync(quick, "selection-ready", theme);
+                    var customColor = QuickButton(quick, "自定义颜色");
+                    var color = Descendants<TextBox>(quick).Single(item => AutomationProperties.GetName(item) == "颜色值");
+                    Check(theme + "-custom-color-collapsed-by-default", !color.IsVisible);
+                    await ClickAsync(quick, customColor, timeout.Token);
+                    quick.UpdateLayout();
+                    var host = (ScrollViewer)color.Template.FindName("PART_ContentHost", color);
+                    Point origin = host.TranslatePoint(new Point(), color);
+                    Rect firstDigit = color.GetRectFromCharacterIndex(0, false);
+                    Rect lastDigit = color.GetRectFromCharacterIndex(color.Text.Length - 1, true);
+                    Check(theme + "-opened-custom-color-shows-complete-hex-value", color.IsVisible && color.Text.Length == 7 &&
+                        !firstDigit.IsEmpty && !lastDigit.IsEmpty && firstDigit.Left >= origin.X &&
+                        lastDigit.Right <= origin.X + host.ViewportWidth && host.HorizontalOffset == 0);
+                    await ClickAsync(quick, customColor, timeout.Token);
                     stage = theme + ":rectangle";
                     await DragImageAsync(quick, new(120, 100), new(500, 300), timeout.Token);
                     await quick.PreviewReady.WaitAsync(TimeSpan.FromSeconds(5), timeout.Token);
@@ -279,7 +292,7 @@ public static class InlineUxProbe
             environment = new { os = Environment.OSVersion.VersionString, processor = Environment.GetEnvironmentVariable("PROCESSOR_IDENTIFIER"),
                 logicalProcessors = Environment.ProcessorCount, framework = RuntimeInformation.FrameworkDescription },
             source = "Generated owned pixels supplied to the normal Workbench CaptureAsync provider boundary; native overlay drag and real QuickEditWindow output services.",
-            pixelOracle = "One native screen BitBlt with CAPTUREBLT/NOMIRRORBITMAP into a top-down 32bpp DIB per attempt, synchronized by GdiFlush; exact RGB at the original five physical points plus an exposed magenta scene point proving retirement of the frozen overlay. The predecessor HWND must already be destroyed. Readback QPC includes setup and cleanup inside the original timed interval. Prior five-point/GetPixel measurements remain evidence with their original scope.",
+            pixelOracle = "One native screen BitBlt with CAPTUREBLT/NOMIRRORBITMAP into a top-down 32bpp DIB per attempt, synchronized by GdiFlush. Exact RGB at five physical points (including three frozen-image points inset past the selection handles) and an exposed magenta scene point proves that the frozen overlay retired. The predecessor HWND must already be destroyed. Readback QPC includes setup and cleanup inside the original timed interval.",
             measurement = "Start: QPC immediately before owned overlay WM_LBUTTONUP. End: real enabled tool Button.Click after Quick preview completion, native HWND/WPF hit testing AND exact native screen pixels for the frozen ROI, toolbar background and tool glyph. The owned background is changed to magenta after selection freezes and presented before release, so an undrawn Quick cannot pass by exposing the original scene. Includes selection completion, session creation, show, layout and first-frame presentation. One cold, five warm-up, thirty measured samples; nearest-rank P50/P95. This stronger first-frame oracle is additional to prior retained measurements; endpoints and threshold are unchanged.",
             scope = "Real Application theme resources, owned-HWND messages and physical pointer movement limited to the owned scene. GDI screenshots contain only owned windows/generated pixels. No system clipboard, external app input, actual Chinese IME or mixed-monitor claim. Artificial mosaic hold is excluded from timing. Pointer is restored only if the user has not moved it."
         }, new JsonSerializerOptions { WriteIndented = true }));
@@ -305,22 +318,12 @@ public static class InlineUxProbe
             await PresentAsync();
             if (window is QuickEditWindow quick)
             {
-                if (quick.ToolbarBounds.Width / quick.Scale >= 896)
+                if (!quick.IsToolbarWidthConstrained)
                 {
                     var firstButton = QuickButton(quick, "选择/移动"); var lastButton = QuickButton(quick, "关闭");
                     var first = firstButton.TranslatePoint(new Point(0, firstButton.ActualHeight / 2), quick);
                     var last = lastButton.TranslatePoint(new Point(0, lastButton.ActualHeight / 2), quick);
                     Check(theme + ":" + state + "-commands-stay-on-one-row", Math.Abs(first.Y - last.Y) < 1);
-                }
-                TextBox color = Descendants<TextBox>(quick).Single(item => AutomationProperties.GetName(item) == "颜色值");
-                if (color.IsVisible)
-                {
-                    var host = (ScrollViewer)color.Template.FindName("PART_ContentHost", color);
-                    Point origin = host.TranslatePoint(new Point(), color);
-                    Rect first = color.GetRectFromCharacterIndex(0, false);
-                    Rect last = color.GetRectFromCharacterIndex(color.Text.Length - 1, true);
-                    Check(theme + ":" + state + "-complete-hex-value-visible", color.Text.Length == 7 && !first.IsEmpty && !last.IsEmpty &&
-                        first.Left >= origin.X && last.Right <= origin.X + host.ViewportWidth && host.HorizontalOffset == 0);
                 }
             }
             var stability = Stopwatch.StartNew();
@@ -522,8 +525,11 @@ public static class InlineUxProbe
             window.UpdateLayout();
             var roi = window.Session.Selection;
             var expected = new List<(string Role, PixelPoint Point, uint Color, nint Owner)>();
-            foreach (var point in new[] { new PixelPoint(roi.X + 4, roi.Y + 4),
-                new PixelPoint(roi.X + roi.Width / 2, roi.Y + roi.Height / 2), new PixelPoint(roi.Right - 5, roi.Bottom - 5) })
+            // Sample frozen pixels inside the new resize handles, including on scaled displays.
+            int inset = Math.Min((int)Math.Ceiling(7 * window.Scale) + 2, Math.Min(roi.Width, roi.Height) / 4);
+            foreach (var point in new[] { new PixelPoint(roi.X + inset, roi.Y + inset),
+                new PixelPoint(roi.X + roi.Width / 2, roi.Y + roi.Height / 2),
+                new PixelPoint(roi.Right - 1 - inset, roi.Bottom - 1 - inset) })
             {
                 PixelColor pixel = frozen.GetPixel(point);
                 uint color = (uint)(pixel.R | pixel.G << 8 | pixel.B << 16);

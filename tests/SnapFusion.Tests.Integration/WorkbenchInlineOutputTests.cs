@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -8,11 +9,60 @@ using SnapFusion.App.Services;
 using SnapFusion.Core.Capture;
 using SnapFusion.Core.Geometry;
 using SnapFusion.Editor;
+using SnapFusion.Infrastructure;
 
 namespace SnapFusion.Tests.Integration;
 
 public sealed partial class WorkbenchPersistenceTests
 {
+    [Fact]
+    public Task QuickAnnotationStyleSurvivesNewCapturesAndNormalExit() => OnSta(async () =>
+    {
+        WriteIsolatedSettings();
+        var workbench = new WorkbenchWindow(false, directory) { ShowActivated = false };
+        try
+        {
+            await ShowReadyAsync(workbench);
+            await EditAsync(editor =>
+            {
+                Descendants<Button>(editor).Single(button => AutomationProperties.GetName(button).Contains("#2563EB"))
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var width = Descendants<ComboBox>(editor).Single(box => AutomationProperties.GetName(box) == "线宽");
+                width.SelectedItem = "12";
+                Assert.Equal("#2563EB", editor.CurrentColor);
+                Assert.Equal(12d, editor.CurrentThickness);
+            });
+            await EditAsync(editor =>
+            {
+                Assert.Equal("#2563EB", editor.CurrentColor);
+                Assert.Equal(12d, editor.CurrentThickness);
+            });
+        }
+        finally { await workbench.CloseSessionAsync(); }
+
+        var saved = new AppSettingsStore(Path.Combine(directory, "config.json")).Load().Settings;
+        Assert.Equal("#2563EB", saved.QuickAnnotationColor);
+        Assert.Equal(12d, saved.QuickAnnotationWidth);
+
+        async Task EditAsync(Action<QuickEditWindow> edit)
+        {
+            var session = InlineOutputSession();
+            var editor = new QuickEditWindow(session, workbench.CreateQuickEditServices(session, () => workbench));
+            var completion = editor.RunAsync();
+            try
+            {
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                edit(editor);
+            }
+            finally
+            {
+                editor.CancelSession();
+                await completion;
+                await editor.CleanupTask;
+            }
+        }
+    });
+
     [Theory]
     [InlineData("copy")]
     [InlineData("pin")]

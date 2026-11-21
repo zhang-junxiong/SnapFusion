@@ -142,6 +142,7 @@ public sealed class OverlayDragFeedbackTests
                 Assert.True(G02TestSupport.SetKeyboardState(draggingKeys));
                 NativeMouse(overlay, start, 0x0201, true);
                 Assert.True(Field<SelectionModel>(overlay, "selection").IsDragging);
+                Assert.False(overlay.CanPrepareQuickEditor);
                 await pointer.MoveAsync(handle, end, token);
                 NativeMouse(overlay, end, 0x0200, true);
                 // Moves now coalesce to a display frame. Await observable selection state,
@@ -178,6 +179,7 @@ public sealed class OverlayDragFeedbackTests
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); overlay.UpdateLayout();
                 Assert.False(Field<SelectionModel>(overlay, "selection").IsDragging);
                 Assert.False(overlay.IsMouseCaptured);
+                Assert.True(overlay.CanPrepareQuickEditor);
                 Assert.True(toolbar.IsVisible);
                 Assert.True(Field<Button>(overlay, "confirmButton").IsVisible);
                 Assert.True(Field<Button>(overlay, "confirmButton").IsEnabled);

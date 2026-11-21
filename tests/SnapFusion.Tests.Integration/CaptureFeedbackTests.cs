@@ -1,7 +1,11 @@
 using System.Diagnostics;
 using System.Reflection;
+using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media.Imaging;
 using SnapFusion.App;
+using SnapFusion.App.Services;
+using SnapFusion.Capture.Windows;
 using SnapFusion.Core.Capture;
 using SnapFusion.Core.Geometry;
 using SnapFusion.Core.Windows;
@@ -11,6 +15,47 @@ namespace SnapFusion.Tests.Integration;
 [Collection("desktop-fixtures")]
 public sealed class CaptureFeedbackTests(ITestOutputHelper output)
 {
+    [Fact]
+    public Task CopyOnlyRestoresForegroundFromTheEditorAndConfirmationDoesNotActivate() =>
+        G02TestSupport.RunOnStaDispatcherAsync((_, _) =>
+        {
+            static Window Fixture() => new() { Width = 260, Height = 180, ShowInTaskbar = false };
+            var destination = Fixture();
+            var editor = Fixture();
+            var other = Fixture();
+            var notice = new CaptureCopyNotice(new DisplayGeometryService(), null);
+            try
+            {
+                destination.Show();
+                destination.Activate();
+                nint destinationHandle = new WindowInteropHelper(destination).Handle;
+                Assert.SkipWhen(G02TestSupport.GetForegroundWindow() != destinationHandle,
+                    "This Windows session denied foreground ownership to the fixture.");
+                var previous = CaptureReturnFocus.Remember();
+                destination.Hide();
+
+                editor.Show();
+                editor.Activate();
+                nint editorHandle = new WindowInteropHelper(editor).Handle;
+                Assert.Equal(editorHandle, G02TestSupport.GetForegroundWindow());
+                previous.TryRestore(editorHandle, destination);
+                Assert.True(destination.IsVisible);
+                Assert.Equal(destinationHandle, G02TestSupport.GetForegroundWindow());
+
+                notice.Show();
+                Assert.Equal(destinationHandle, G02TestSupport.GetForegroundWindow());
+
+                other.Show();
+                other.Activate();
+                nint otherHandle = new WindowInteropHelper(other).Handle;
+                Assert.Equal(otherHandle, G02TestSupport.GetForegroundWindow());
+                previous.TryRestore(editorHandle, destination);
+                Assert.Equal(otherHandle, G02TestSupport.GetForegroundWindow());
+            }
+            finally { notice.Close(); other.Close(); editor.Close(); destination.Close(); }
+            return Task.CompletedTask;
+        }, TestContext.Current.CancellationToken, null);
+
     [Fact]
     public Task WindowHighlightStaysVisibleWhileThePointerRemainsInsideTheCandidate() =>
         G02TestSupport.RunOnStaDispatcherAsync((_, _) =>

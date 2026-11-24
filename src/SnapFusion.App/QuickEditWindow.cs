@@ -149,7 +149,12 @@ public sealed class QuickEditWindow : Window
     private readonly ComboBox fontFamilyBox;
     private readonly TextBox colorBox = new()
     {
-        Width = 84, MinHeight = 28, Height = 28, Padding = new Thickness(6, 0, 6, 0), FontFamily = new FontFamily("Consolas"),
+        // The template applies Padding twice (PART_ContentHost Margin and the
+        // ScrollViewer's own Padding), so the old 6 px left only ~50 px of text area
+        // for a 46 px #RRGGBB and the caret ran past the scroll viewport. 4 px keeps
+        // the full value inside the text area while the field stays 84 px wide so
+        // opening it never reflows the property strip.
+        Width = 84, MinHeight = 28, Height = 28, Padding = new Thickness(4, 0, 4, 0), FontFamily = new FontFamily("Consolas"),
         Text = DefaultColor, MaxLength = 7, Margin = new Thickness(4, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed
     };

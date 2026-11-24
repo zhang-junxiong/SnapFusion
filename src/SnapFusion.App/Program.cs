@@ -16,6 +16,8 @@ public static class Program
         // Owned WPF UI must remain visible when the desktop's hardware composition path fails.
         // This is process-local; the isolated WGC/D3D capture worker still uses its native device.
         System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        // Must run before any window or worker exists so the idle host is never throttled.
+        Services.ProcessTuning.Apply();
         var app = new App();
         app.InitializeComponent();
         return app.Run();

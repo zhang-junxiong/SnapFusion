@@ -1,4 +1,4 @@
-param([string]$Version, [switch]$PublicRelease)
+param([string]$Version, [switch]$PublicRelease, [switch]$Installer)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -52,4 +52,8 @@ try {
     }
     Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $zipPath
     Get-FileHash -LiteralPath $zipPath -Algorithm SHA256
+    if ($Installer) {
+        # The ZIP stays the in-app updater asset; the setup.exe is the download for people.
+        & (Join-Path $PSScriptRoot 'Build-Installer.ps1') -Version $Version -PackageRoot $packageRoot -OutputDirectory (Join-Path $projectRoot 'artifacts/packages')
+    }
 } finally { Pop-Location }

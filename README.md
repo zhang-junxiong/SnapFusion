@@ -102,6 +102,8 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 
 便携包输出到 `artifacts/packages/`。完整解压后运行 `SnapFusion.exe`，保留 `worker`、`recorder`、模型和许可证；自包含包不要求用户另装 .NET。`Publish.ps1` 只生成本地产物；公开下载必须使用 `-PublicRelease` 排除内部文档和 PDB，再按[发布流程](docs/UPDATE_RELEASES.md)验证并上传。源码提交不会自动生成更新。
 
+加 `-Installer` 会同时用 Inno Setup 6 生成 `SnapFusion-<版本>-win-x64-setup.exe`（`scripts/Build-Installer.ps1`，脚本见 `installer/SnapFusion.iss`）：按用户安装、无需管理员权限，带开始菜单快捷方式和卸载程序。安装包只是给用户的双击入口，应用内更新仍然依赖同名的便携 ZIP，所以发布时两个资产都要上传。
+
 ### 最近验证记录
 
 **2026-11-20 本轮反馈修改：**图标与短标签、贴图静默完成/细边框、逐帧选区反馈、独立录制页及手动 GitHub 更新已实现。构建 0/0，单元 325 通过；第二轮完整集成 1132 通过 / **4 失败** / **26 跳过**，4 项录制颜色失败在旧基线也复现，仍未关闭。导航两主题三尺寸 276 检查通过。最终 `ux.5` 修正后的相关集成 324 通过 / 0 失败 / 1 跳过，实际 ZIP 26 组 / 891 检查、包 GUI 30 图 / 121 检查及匿名下载校验通过。公开预览包与剩余限制见[本轮报告](docs/reports/UX-Followup-2026-11-20.md)。

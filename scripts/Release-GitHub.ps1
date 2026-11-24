@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$ZipPath,
     [Parameter(Mandatory)][string]$ValidationReport,
     [Parameter(Mandatory)][string]$Version,
-    [Parameter(Mandatory)][string]$NotesPath,
+    [Parameter(Mandatory)]    [string]$NotesPath,
+    [string]$InstallerPath,
     [string]$GhPath = 'gh',
     [switch]$Prerelease
 )
@@ -34,7 +35,20 @@ if ($LASTEXITCODE -ne 0 -or $visibility -ne 'false') { throw 'Expected public do
 $checksum = "$zip.sha256"
 if (Test-Path -LiteralPath $checksum) { throw 'Checksum file exists; preserve previous release inputs.' }
 [IO.File]::WriteAllText($checksum, "$($sha256.ToLowerInvariant())  $([IO.Path]::GetFileName($zip))`n")
+# Optional setup.exe: the human-facing download. The ZIP stays attached because the
+# in-app updater resolves its asset by the exact name SnapFusion-<version>-win-x64.zip.
+$installer = $null
+$installerChecksum = $null
+if ($InstallerPath) {
+    $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
+    if ([IO.Path]::GetFileName($installer) -ne "SnapFusion-$Version-win-x64-setup.exe") { throw 'Installer filename does not match version.' }
+    $installerChecksum = "$installer.sha256"
+    if (-not (Test-Path -LiteralPath $installerChecksum)) {
+        [IO.File]::WriteAllText($installerChecksum, "$((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($installer))`n")
+    }
+}
 $arguments = @('release', 'create', "v$Version", '--repo', $repository, '--draft', '--title', "SnapFusion $Version", '--notes-file', $notes, $zip, $checksum)
+if ($installer) { $arguments += $installer, $installerChecksum }
 if ($Prerelease) { $arguments += '--prerelease' }
 & $GhPath @arguments
 if ($LASTEXITCODE -ne 0) { throw 'Draft release creation/upload failed; no overwrite attempted.' }

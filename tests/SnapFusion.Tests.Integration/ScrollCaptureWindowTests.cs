@@ -426,11 +426,76 @@ public sealed class ScrollCaptureWindowTests
         finally { await Close(window); }
     });
 
+    [Fact]
+    public Task HorizontalFrozenColumnsUndoAndRecaptureProduceExactWideImage() => OnSta(async () =>
+    {
+        static CaptureFrame Viewport(int start, int width = 100)
+        {
+            const int height = 57, left = 7, right = 5;
+            var bytes = new byte[width * height * 4];
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+            {
+                int column = x < left ? x - left : x >= width - right ? 500 + x - (width - right) : start + x - left;
+                uint color = unchecked((uint)(column * 1103515245L + y * 2654435761L));
+                int i = (y * width + x) * 4;
+                bytes[i] = (byte)color; bytes[i + 1] = (byte)(color >> 8); bytes[i + 2] = (byte)(color >> 16); bytes[i + 3] = 255;
+            }
+            return new(new(0, 0), width, height, width * 4, bytes);
+        }
+
+        int offset = 40; BitmapSource? output = null;
+        var window = new ScrollCaptureWindow(Viewport(0), image => output = image, new(
+            async (frame, detect, top, bottom, token) => new RealSession(await ScrollWorkerSession.StartAsync(frame, detect, top, bottom, token)),
+            _ => Task.FromResult(Viewport(offset)), _ => throw new InvalidOperationException("No scroll should be sent.")));
+        try
+        {
+            window.Show(); await Idle();
+            Descendants<CheckBox>(window).Single(c => Equals(c.Content, "横向长截图（向右滚动，支持冻结列）")).IsChecked = true;
+            Descendants<CheckBox>(window).Single(c => Equals(c.Content, "保守检测固定左列和右列")).IsChecked = false;
+            Named<TextBox>(window, "固定左侧像素列数").Text = "7";
+            Named<TextBox>(window, "固定右侧像素列数").Text = "5";
+            await Click(window, "应用设置并开始"); await Click(window, "手动添加当前画面");
+            await Click(window, "撤回最后一段"); offset = 24;
+            await Click(window, "手动添加当前画面"); await Click(window, "完成回编辑器");
+            Assert.NotNull(output); Assert.Equal((124, 57), (output.PixelWidth, output.PixelHeight));
+            var expected = Viewport(0, 124);
+            var actual = new byte[expected.Bgra32.Length];
+            output.CopyPixels(actual, expected.Stride, 0);
+            Assert.Equal(expected.Bgra32, actual);
+        }
+        finally { await Close(window); }
+    });
+
+    [Fact]
+    public Task FollowingUserScrollNeverSendsWheelAndSkipsStableDuplicates() => OnSta(async () =>
+    {
+        int captures = 0, steps = 0;
+        var enoughSamples = Signal(); var fake = new ControlledSession(Frame());
+        var window = new ScrollCaptureWindow(Frame(), _ => { }, Operations(fake, _ =>
+        {
+            captures++;
+            if (captures >= 8) enoughSamples.TrySetResult();
+            return Task.FromResult(captures <= 2 ? Frame() : Frame(40));
+        }, _ => { steps++; return Task.FromResult(new ScrollStepResult(true)); }));
+        try
+        {
+            window.Show(); await Click(window, "应用设置并开始"); Raise(window, "跟随我的滚动");
+            await Task.WhenAny(enoughSamples.Task, window.PendingOperation, Task.Delay(TimeSpan.FromSeconds(12), TestContext.Current.CancellationToken));
+            Assert.True(enoughSamples.Task.IsCompleted, $"captures={captures}; appends={fake.AppendCalls}; {Status(window)}");
+            Raise(window, "暂停"); await Await(window.PendingOperation);
+            Assert.Equal(0, steps); Assert.Equal(1, fake.AppendCalls);
+            Assert.True(Button(window, "完成回编辑器").IsEnabled);
+        }
+        finally { await Close(window); }
+    });
+
     private sealed class RealSession(ScrollWorkerSession inner) : IScrollWindowSession
     {
         public ScrollProgress Progress => inner.Progress;
         public Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken) => inner.AppendAsync(frame, cancellationToken);
         public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken) => inner.FinishAsync(cancellationToken);
+        public Task<ScrollProgress> UndoLastAppendAsync(CancellationToken token) => inner.UndoLastAppendAsync(token);
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 

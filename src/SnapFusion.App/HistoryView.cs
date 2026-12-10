@@ -33,6 +33,8 @@ internal sealed class HistoryView : UserControl
     private readonly CheckBox includeRemoved = new() { Content = "显示已移除项目", Margin = new Thickness(0, 8, 16, 8) };
     private readonly CheckBox favoritesOnly = new() { Content = "仅收藏", Margin = new Thickness(0, 8, 16, 8) };
     private readonly TextBox search = new() { Width = 260, Height = 34, Padding = new Thickness(8, 3, 8, 3), MaxLength = 128, Margin = new Thickness(0, 4, 8, 4), VerticalAlignment = VerticalAlignment.Center, ToolTip = "搜索标签或来源程序名" };
+    private readonly TextBlock searchHint = UiLayout.Caption("搜索标签或来源程序");
+    private readonly Button retryOcr;
     private readonly TextBox tags = new() { AcceptsReturn = true, Height = 56, MaxLength = 1100, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Grid results = new();
     private readonly StackPanel emptyState = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 400 };
@@ -72,7 +74,7 @@ internal sealed class HistoryView : UserControl
         if (toolbar is not null) header.Children.Add(toolbar);
         var searchBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
         var searchField = new Grid(); searchField.Children.Add(search);
-        var searchHint = UiLayout.Caption("搜索标签或来源程序"); searchHint.IsHitTestVisible = false;
+        searchHint.IsHitTestVisible = false;
         searchHint.Margin = new Thickness(12, 0, 20, 0); searchHint.VerticalAlignment = VerticalAlignment.Center;
         searchField.Children.Add(searchHint); searchBar.Children.Add(searchField);
         search.TextChanged += (_, _) => searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -94,10 +96,13 @@ internal sealed class HistoryView : UserControl
         previous = AddButton(navigation, "上一页", async () => { offset = Math.Max(0, offset - 50); await RefreshAsync(); });
         next = AddButton(navigation, "下一页", async () => { offset += 50; await RefreshAsync(); });
         AddButton(navigation, "刷新", RefreshAsync);
+        retryOcr = AddButton(navigation, "补建文字索引", async () => { service.RequestOcrBackfill(); await RefreshAsync(); });
+        retryOcr.Visibility = service.TextSearchEnabled ? Visibility.Visible : Visibility.Collapsed;
         AddButton(navigation, "重建索引", async () =>
         {
             if (MessageBox.Show(Window.GetWindow(this), "将根据内部图片和清单重建历史索引。仅检查 SnapFusion 管理的历史目录，不读取其他图片目录。", "重建历史索引", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             await service.ReadAsync(repository => repository.Repair(lifetime.Token), lifetime.Token);
+            service.RequestOcrBackfill();
             offset = 0; await RefreshAsync(); status.Text = "索引检查和重建已完成。无法验证的条目不会列为有效历史。";
         });
         navigation.Children.Add(includeRemoved);
@@ -282,6 +287,12 @@ internal sealed class HistoryView : UserControl
 
     private async Task RefreshAsync()
     {
+        bool textSearch = service.TextSearchEnabled;
+        searchHint.Text = textSearch ? "搜索标签、来源程序或图中文字" : "搜索标签或来源程序";
+        string searchLabel = textSearch ? searchHint.Text : "搜索标签或来源程序名";
+        search.ToolTip = searchLabel;
+        AutomationProperties.SetName(search, searchLabel);
+        retryOcr.Visibility = textSearch ? Visibility.Visible : Visibility.Collapsed;
         bool removed = includeRemoved.IsChecked == true;
         bool favorite = favoritesOnly.IsChecked == true;
         string query = search.Text;
@@ -297,14 +308,14 @@ internal sealed class HistoryView : UserControl
         var page = await service.ReadAsync(repository =>
         {
             int actualOffset = requestedOffset;
-            var items = repository.List(51, actualOffset, removed, query, favorite);
+            var items = repository.List(51, actualOffset, removed, query, favorite, textSearch && service.TextSearchEnabled);
             // Deleting/unfavoriting the last row can empty the current page. Keep a
             // reachable populated page instead of hiding pagination with the empty state.
             while (items.Count == 0 && actualOffset > 0)
             {
                 pageToken.ThrowIfCancellationRequested();
                 actualOffset = Math.Max(0, actualOffset - 50);
-                items = repository.List(51, actualOffset, removed, query, favorite);
+                items = repository.List(51, actualOffset, removed, query, favorite, textSearch && service.TextSearchEnabled);
             }
             return (Offset: actualOffset, HasMore: items.Count > 50, Rows: items.Take(50).ToArray());
         }, pageToken);
@@ -339,7 +350,7 @@ internal sealed class HistoryView : UserControl
         emptyState.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         emptyTitle.Text = string.IsNullOrWhiteSpace(search.Text) && favoritesOnly.IsChecked != true && includeRemoved.IsChecked != true
             ? "还没有历史图片" : "没有匹配的历史图片";
-        status.Text = rows.Length == 0 ? "本地历史 · 0 条" : $"第 {offset / 50 + 1} 页 · {rows.Length} 条。收藏项目不会被容量清理自动删除。";
+        status.Text = (rows.Length == 0 ? "本地历史 · 0 条" : $"第 {offset / 50 + 1} 页 · {rows.Length} 条。收藏项目不会被容量清理自动删除。") + service.OcrStatus;
         if (list.Items.Count > 0)
             list.SelectedItem = list.Items.Cast<ListBoxItem>().FirstOrDefault(item => item.Tag is Guid id && id == selectedId) ?? list.Items[0];
     }

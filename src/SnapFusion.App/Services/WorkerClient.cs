@@ -8,7 +8,7 @@ using SnapFusion.Worker.Protocol;
 namespace SnapFusion.App.Services;
 
 /// <summary>One bounded child per request; no content is written to disk, arguments or logs.</summary>
-internal sealed class WorkerClient : IDisposable
+internal sealed partial class WorkerClient : IDisposable
 {
     private readonly string executable;
     private readonly TimeSpan timeout;
@@ -28,15 +28,22 @@ internal sealed class WorkerClient : IDisposable
         lifetimeToken = lifetime.Token;
     }
 
-    public async Task<WorkerPacket<WorkerResponse>> RunAsync(WorkerRequest request, ReadOnlyMemory<byte> pixels, CancellationToken token = default)
+    public async Task<WorkerPacket<WorkerResponse>> RunAsync(WorkerRequest request, ReadOnlyMemory<byte> pixels, CancellationToken token = default, bool background = false)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if(request.Operation==WorkerOperation.Compare)WorkerWire.ValidateComparison(request,pixels.Length);
         else if (request.Operation is WorkerOperation.Ocr or WorkerOperation.DecodeQr)
             WorkerWire.ValidateImage(request.Width, request.Height, pixels.Length);
         else if (request.Operation != WorkerOperation.GenerateQr || pixels.Length != 0) throw new InvalidDataException("INVALID_OPERATION");
-        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token, lifetimeToken);
-        if (!await Gate.WaitAsync(0, waiting.Token).ConfigureAwait(false))
+        using var yield = background ? new CancellationTokenSource() : null;
+        using var waiting = yield is null ? CancellationTokenSource.CreateLinkedTokenSource(token, lifetimeToken)
+            : CancellationTokenSource.CreateLinkedTokenSource(token, lifetimeToken, yield.Token);
+        if (yield is not null)
+        {
+            waiting.Token.ThrowIfCancellationRequested();
+            if (!TryEnterBackground(yield)) throw new WorkerYieldException();
+        }
+        else if (!await TryEnterForegroundAsync(waiting.Token).ConfigureAwait(false))
             throw new InvalidOperationException("另一项离线任务正在进行，请完成或取消后重试。");
         try
         {
@@ -83,7 +90,13 @@ internal sealed class WorkerClient : IDisposable
                 if (drain is not null) { try { await drain.ConfigureAwait(false); } catch (Exception) { } }
             }
         }
-        finally { Gate.Release(); }
+        catch (OperationCanceledException) when (yield?.IsCancellationRequested == true &&
+            !token.IsCancellationRequested && !lifetimeToken.IsCancellationRequested) { throw new WorkerYieldException(); }
+        finally
+        {
+            if (yield is null) Gate.Release();
+            else ReleaseBackground();
+        }
     }
 
     private static void Kill(Process process)

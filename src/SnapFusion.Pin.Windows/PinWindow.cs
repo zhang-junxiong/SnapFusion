@@ -13,7 +13,7 @@ using SnapFusion.Core.Geometry;
 
 namespace SnapFusion.Pin.Windows;
 
-public sealed class PinWindow : Window
+public sealed partial class PinWindow : Window
 {
     private BitmapSource? original;
     private readonly int sourceWidth;
@@ -58,9 +58,10 @@ public sealed class PinWindow : Window
     }
 
     internal PinWindow(BitmapSource bitmap, PixelPoint? origin, Action<BitmapSource>? copy, Action<BitmapSource>? save,
-        Action<Guid, long> reserveSurface)
+        Action<Guid, long> reserveSurface, Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText = null)
     {
         this.reserveSurface = reserveSurface;
+        this.selectText = selectText;
         original = transformed = bitmap;
         sourceWidth = bitmap.PixelWidth; sourceHeight = bitmap.PixelHeight;
         Title = "SnapFusion · 贴图";
@@ -94,10 +95,11 @@ public sealed class PinWindow : Window
             ApplyStyles(false);
         };
         wheelTimer.Tick += ApplyWheelZoom;
-        IsVisibleChanged += (_, _) => { if (!IsVisible) CancelWheelZoom(); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) { CancelWheelZoom(); EndTextSelection(); } };
         IsEnabledChanged += (_, _) =>
         {
             if (IsEnabled) return;
+            EndTextSelection();
             CancelWheelZoom(); dragStart = null;
             if (IsMouseCaptured) ReleaseMouseCapture();
             CloseMenuHost();
@@ -115,6 +117,7 @@ public sealed class PinWindow : Window
         };
         Closed += (_, _) =>
         {
+            EndTextSelection();
             closed = true; dragStart = null; CancelWheelZoom(); wheelTimer.Tick -= ApplyWheelZoom;
             if (IsMouseCaptured) ReleaseMouseCapture();
             source?.RemoveHook(Hook); source = null; handle = 0; image.Source = null;
@@ -126,7 +129,7 @@ public sealed class PinWindow : Window
         MouseLeftButtonDown += (_, e) =>
         {
             if (ContextMenu is { IsOpen: true } openMenu) { openMenu.IsOpen = false; e.Handled = true; return; }
-            if (IsPassThrough || IsLocked) return;
+            if (TextSelectionActive || IsPassThrough || IsLocked) return;
             TryUpdateGeometry(() =>
             {
                 CancelWheelZoom(); dragStart = geometry.GetCursorPosition(); dragBounds = PhysicalBounds;
@@ -146,6 +149,7 @@ public sealed class PinWindow : Window
         };
         MouseLeftButtonUp += (_, e) =>
         {
+            if (TextSelectionActive) return;
             dragStart = null; if (IsMouseCaptured) ReleaseMouseCapture();
             TryUpdateGeometry(EnsureReachable); e.Handled = true;
         };
@@ -274,7 +278,7 @@ public sealed class PinWindow : Window
     public void SetPassThrough(bool value)
     {
         Dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(closed, this);
-        if (value) CancelWheelZoom();
+        if (value) { EndTextSelection(); CancelWheelZoom(); }
         ApplyStyles(value); IsPassThrough = value;
         if (value && IsMouseCaptured) ReleaseMouseCapture();
     }
@@ -294,6 +298,7 @@ public sealed class PinWindow : Window
     private void TransformImage()
     {
         Dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(closed, this);
+        EndTextSelection();
         var transform = new TransformGroup();
         if (mirrored) transform.Children.Add(new ScaleTransform(-1, 1));
         if (rotation != 0) transform.Children.Add(new RotateTransform(rotation));
@@ -315,7 +320,8 @@ public sealed class PinWindow : Window
     private void ApplyStyles(bool passThrough)
     {
         if (handle == 0) return;
-        long styles = Native.GetWindowLongPtr(handle, -20).ToInt64() | 0x08000080; // NOACTIVATE | TOOLWINDOW
+        long styles = Native.GetWindowLongPtr(handle, -20).ToInt64() | 0x80; // TOOLWINDOW
+        styles = TextSelectionActive ? styles & ~0x08000000L : styles | 0x08000000L; // NOACTIVATE outside explicit text selection
         styles = passThrough ? styles | 0x20 : styles & ~0x20L;
         Marshal.SetLastPInvokeError(0);
         nint previous = Native.SetWindowLongPtr(handle, -20, new nint(styles));
@@ -334,7 +340,7 @@ public sealed class PinWindow : Window
             limits.MaximumTrackSize = new Native.Point { X = 32767, Y = 32767 };
             Marshal.StructureToPtr(limits, lParam, false);
         }
-        if (message == 0x0021) { handled = true; return 3; } // WM_MOUSEACTIVATE / MA_NOACTIVATE
+        if (message == 0x0021 && !TextSelectionActive) { handled = true; return 3; } // WM_MOUSEACTIVATE / MA_NOACTIVATE
         if (message == 0x0084 && IsPassThrough) { handled = true; return -1; }
         if (message == 0x02E0 || message == 0x007E) QueueGeometryRefresh(message == 0x02E0);
         return 0;
@@ -490,7 +496,18 @@ public sealed class PinWindow : Window
         }
         if (copy is not null) Add("复制图片", () => copy(GetImage()));
         if (save is not null) Add("保存图片…", () => save(GetImage()));
-        if (copy is not null || save is not null) menu.Items.Add(new Separator());
+        if (selectText is not null)
+        {
+            var read = new MenuItem();
+            menu.Opened += (_, _) => read.Header = TextSelectionActive ? "退出选字" : "选取文字（本地 OCR）";
+            read.Click += (_, _) =>
+            {
+                if (TextSelectionActive) EndTextSelection();
+                else Dispatcher.BeginInvoke(new Action(() => _ = BeginTextSelectionAsync()));
+            };
+            menu.Items.Add(read);
+        }
+        if (copy is not null || save is not null || selectText is not null) menu.Items.Add(new Separator());
         var locked = new MenuItem { Header = "锁定位置和尺寸", IsCheckable = true };
         locked.Click += (_, _) => { if (!closed) SetLocked(locked.IsChecked); };
         menu.Items.Add(locked);

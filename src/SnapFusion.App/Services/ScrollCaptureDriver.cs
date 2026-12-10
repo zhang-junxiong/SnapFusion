@@ -45,7 +45,7 @@ internal sealed class ScrollCaptureDriver
     // Success means the target processed the message, not proof of visible movement.
     // The stitcher must detect unchanged frames and distinguish them from usable overlap.
     public async Task<ScrollStepResult> AutoStepAsync(ScrollTarget target, int wheelDelta = -360,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool horizontal = false)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (wheelDelta is < -1200 or > 1200 || wheelDelta == 0 || wheelDelta % 120 != 0)
@@ -63,7 +63,7 @@ internal sealed class ScrollCaptureDriver
                 cancellationToken.ThrowIfCancellationRequested();
                 Marshal.SetLastPInvokeError(0);
                 nuint wheel = (nuint)((uint)(ushort)(short)wheelDelta << 16);
-                nint sent = SendMessageTimeoutW(target.InputHwnd, 0x020A, wheel, position, 0x0001 | 0x0002 | 0x0020, 150, out _);
+                nint sent = SendMessageTimeoutW(target.InputHwnd, horizontal ? 0x020Eu : 0x020Au, wheel, position, 0x0001 | 0x0002 | 0x0020, 150, out _);
                 int error = Marshal.GetLastPInvokeError();
                 cancellationToken.ThrowIfCancellationRequested();
                 if (sent == 0) throw new ScrollCaptureException(error switch

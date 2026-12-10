@@ -17,15 +17,15 @@ namespace SnapFusion.App.Diagnostics;
 /// A window station, not a desktop alone, owns an independent clipboard.
 /// https://learn.microsoft.com/windows/win32/winstation/window-stations
 /// </summary>
-public static class ClipboardProbe
+public static partial class ClipboardProbe
 {
-    public static int Run(string reportPath)
+    public static int Run(string reportPath, bool series = false)
     {
         var report = new ProbeReport();
         string stage = "startup-preconditions";
         try
         {
-            Require(Environment.GetCommandLineArgs().Contains("--clipboard-poc"), "dedicated-process-required");
+            Require(Environment.GetCommandLineArgs().Contains(series ? "--clipboard-warm" : "--clipboard-poc"), "dedicated-process-required");
             Require(Thread.CurrentThread.GetApartmentState() == ApartmentState.STA, "sta-required");
 
             stage = "create-private-window-station";
@@ -45,17 +45,16 @@ public static class ClipboardProbe
             string desktopName = "SnapFusionClipboard_" + Guid.NewGuid().ToString("N");
             nint desktop = Native.CreateDesktop(desktopName, 0, 0, 0, 0x10000000, 0);
             if (desktop == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
-            Check(Native.SetThreadDesktop(desktop));
-            Require(GetObjectName(Native.GetThreadDesktop(Native.GetCurrentThreadId())) == desktopName, "desktop-not-isolated");
-            report.Isolated = true;
-            report.NonInteractive = true;
-            report.DesktopIsolated = true;
-
-            // Do not restore WinSta0: WPF/OLE can hold windows and delayed clipboard
-            // callbacks. The isolated station/desktop intentionally live until process exit.
-            // Windows releases all process-owned handles on exit, including failure paths.
-            stage = "clipboard-roundtrip";
-            VerifyRoundTrip(report);
+            OnPrivateDesktop(desktop, desktopName, () =>
+            {
+                report.Isolated = true;
+                report.NonInteractive = true;
+                report.DesktopIsolated = true;
+                // WPF/OLE clipboard callbacks stay on this private station until process exit.
+                stage = "clipboard-roundtrip";
+                if (series) VerifySeries(isolatedStationName, desktopName, report);
+                else VerifyRoundTrip(report);
+            });
             report.Passed = true;
         }
         catch (Exception error)
@@ -73,6 +72,26 @@ public static class ClipboardProbe
             PropertyNamingPolicy = JsonNamingPolicy.CamelCase
         }));
         return report.Passed ? 0 : 1;
+    }
+
+    private static void OnPrivateDesktop(nint desktop, string name, Action work)
+    {
+        // The apphost's main STA can already own a system window at startup (ERROR_BUSY).
+        // Bind a fresh thread before creating WPF visuals or touching OLE.
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = new Thread(() =>
+        {
+            try
+            {
+                Check(Native.SetThreadDesktop(desktop));
+                Require(GetObjectName(Native.GetThreadDesktop(Native.GetCurrentThreadId())) == name, "desktop-not-isolated");
+                work(); done.SetResult();
+            }
+            catch (Exception error) { done.SetException(error); }
+        }) { IsBackground = true };
+        worker.SetApartmentState(ApartmentState.STA);
+        worker.Start();
+        done.Task.GetAwaiter().GetResult();
     }
 
     private static nint CreatePrivateStation()
@@ -178,6 +197,7 @@ public static class ClipboardProbe
         public string? FailureStage { get; set; }
         public string? FailureType { get; set; }
         public int? NativeError { get; set; }
+        public List<ClipboardTimingResult>? Measurements { get; set; }
     }
 
     private static class Native

@@ -39,6 +39,9 @@ internal sealed class RecordingWindow : Window
     internal Task PendingOperation { get; private set; } = Task.CompletedTask;
     internal Task CleanupTask { get; private set; } = Task.CompletedTask;
     internal RecordingStatus CurrentStatus => current;
+    private bool polling;
+    internal bool BlocksUpdate => (busy && !polling) || current.State is
+        RecordingState.Recording or RecordingState.Paused or RecordingState.Encoding or RecordingState.EncodingPaused;
     internal long CorePauseRequestedQpc { get; private set; }
     internal long CoreControlsHiddenQpc { get; private set; }
     internal long CorePauseCompletedQpc { get; private set; }
@@ -151,7 +154,13 @@ internal sealed class RecordingWindow : Window
         if ((suspended || minimizedForStart && WindowState != WindowState.Minimized) && client is not null)
         { await client.PauseForCoreCaptureAsync(); current = client.Status; Render(); }
     }
-    private Task PollAsync() => client is null ? Task.CompletedTask : CommandAsync(new(RecordingOperation.Status));
+    private async Task PollAsync()
+    {
+        if (client is null) return;
+        polling = true;
+        try { await CommandAsync(new(RecordingOperation.Status)); }
+        finally { polling = false; }
+    }
     private async Task RefreshAsync()
     {
         await CommandAsync(new(RecordingOperation.List));

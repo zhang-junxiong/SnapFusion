@@ -78,6 +78,33 @@ public sealed class GitHubUpdateClient : IDisposable
         return result;
     }
 
+    public static async Task<string?> FindCachedPackageAsync(UpdatePackage package, string directory, CancellationToken token)
+    {
+        Validate(package);
+        var root = new DirectoryInfo(directory);
+        if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint)) return null;
+        var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
+        try
+        {
+            foreach (var folder in root.EnumerateDirectories("*", options))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Guid.TryParseExact(folder.Name, "N", out _)) continue;
+                var file = new FileInfo(Path.Combine(folder.FullName, package.AssetName));
+                try
+                {
+                    if (!file.Exists || file.Length != package.Size || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                    await using var stream = file.OpenRead();
+                    string hash = Convert.ToHexString(await SHA256.HashDataAsync(stream, token).ConfigureAwait(false));
+                    if (hash.Equals(package.Sha256, StringComparison.OrdinalIgnoreCase)) return file.FullName;
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception error) when (error is DirectoryNotFoundException or UnauthorizedAccessException) { }
+        return null;
+    }
+
     public async Task<string> DownloadAsync(UpdatePackage package, string directory, IProgress<double>? progress, CancellationToken token)
     {
         Validate(package);

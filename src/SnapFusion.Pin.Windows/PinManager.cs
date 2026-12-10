@@ -12,6 +12,7 @@ public sealed class PinManager : IDisposable
     private readonly List<PinWindow> windows = [];
     private readonly Action<BitmapSource>? copy;
     private readonly Action<BitmapSource>? save;
+    private readonly Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText;
     private readonly int maxCount;
     private readonly long maxPixels;
     private readonly long maxSurfacePixels;
@@ -26,12 +27,13 @@ public sealed class PinManager : IDisposable
     public IReadOnlyList<PinSnapshot> Snapshots => windows.Select(x => x.GetSnapshot()).ToArray();
 
     public PinManager(Action<BitmapSource>? copy = null, Action<BitmapSource>? save = null,
-        int maxCount = 50, long maxPixels = 64_000_000, long maxSurfacePixels = DefaultMaximumTotalSurfacePixels)
+        int maxCount = 50, long maxPixels = 64_000_000, long maxSurfacePixels = DefaultMaximumTotalSurfacePixels,
+        Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPixels);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSurfacePixels);
-        this.copy = copy; this.save = save; this.maxCount = maxCount; this.maxPixels = maxPixels;
+        this.copy = copy; this.save = save; this.selectText = selectText; this.maxCount = maxCount; this.maxPixels = maxPixels;
         this.maxSurfacePixels = Math.Min(maxSurfacePixels, DefaultMaximumTotalSurfacePixels);
     }
 
@@ -44,7 +46,7 @@ public sealed class PinManager : IDisposable
             throw new InvalidOperationException("贴图已达到数量或像素内存上限，请先关闭部分贴图。");
         BitmapSource frozen = image.IsFrozen ? image : image.Clone();
         if (!frozen.IsFrozen) frozen.Freeze();
-        var window = new PinWindow(frozen, origin, copy, save, ReserveSurface);
+        var window = new PinWindow(frozen, origin, copy, save, ReserveSurface, selectText);
         windows.Add(window); pixels += cost;
         window.Closed += (_, _) =>
         {

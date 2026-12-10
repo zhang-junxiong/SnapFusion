@@ -24,6 +24,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Recording worker publish failed.' }
     Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'LICENSE.txt') -Destination (Join-Path $packageRoot 'DOTNET-LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'ThirdPartyNotices.txt') -Destination (Join-Path $packageRoot 'DOTNET-ThirdPartyNotices.txt')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'scripts/Measure-UpdatePerformance.ps1') -Destination (Join-Path $packageRoot 'Measure-UpdatePerformance.ps1')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'scripts/Measure-DesktopCapture.ps1') -Destination (Join-Path $packageRoot 'Measure-DesktopCapture.ps1')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/DESKTOP_CAPTURE_TIMING.md') -Destination (Join-Path $packageRoot 'DESKTOP_CAPTURE_TIMING.md')
     if ($PublicRelease) {
         Copy-Item -LiteralPath (Join-Path $projectRoot 'docs/PUBLIC_USER_GUIDE.md') -Destination (Join-Path $packageRoot 'USER_GUIDE.md')
         # Public downloads contain the runnable application and license notices, not internal reports or debug symbols.

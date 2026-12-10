@@ -1,0 +1,180 @@
+using SnapFusion.App.Services;
+using SnapFusion.Core.Geometry;
+using SnapFusion.Core.Windows;
+
+namespace SnapFusion.App;
+
+public sealed partial class CaptureOverlayWindow
+{
+    private enum WindowRequest { Click, Confirm, Fine }
+    private PixelPoint? requestPoint, finePoint;
+    private WindowRequest windowRequest;
+    private WindowCandidate? preferredAtClick;
+    private PixelRect? tabbedBounds;
+    private WindowCandidate? fineRoot;
+    private WindowCandidate[] fineCandidates = [], nativeSnapshot = [];
+    private CancellationTokenSource? fineLookup;
+    private string? fineStatus;
+    internal Func<WindowCandidate, PixelPoint, CancellationToken, Task<IReadOnlyList<PixelRect>>> FineLookup { get; set; }
+        = FineElementPicker.FindAsync;
+
+    private void InvalidateWindowRequest()
+    {
+        requestPoint = null;
+        if (fineLookup is not null) fineStatus = null;
+        fineLookup?.Cancel();
+        fineLookup = null;
+    }
+
+    private void DropFineCandidates()
+    {
+        if (finePoint is not null && candidates.Count != 0)
+        {
+            candidates = nativeSnapshot;
+            candidateIndex = Math.Max(0, Array.FindIndex(nativeSnapshot, item => !item.IsChild));
+            tabbedBounds = null;
+            tabbedCandidate = null;
+        }
+        finePoint = null;
+        fineRoot = null;
+        fineCandidates = [];
+        fineStatus = null;
+    }
+
+    private void RequestWindowSelection(bool confirm)
+    {
+        if (confirm) RefreshPointer();
+        if (temporaryDetection == WindowDetection.Manual ||
+            (lastQueriedPoint == cursor && CurrentDetection == WindowDetection.Manual)) return;
+        if (!closed && !closing) RequestAtPointer(confirm ? WindowRequest.Confirm : WindowRequest.Click);
+    }
+
+    private void RequestFinePick()
+    {
+        RefreshPointer();
+        if (closed || closing || fineLookup is not null || requestPoint is not null) return;
+        if (temporaryDetection is WindowDetection.Window or WindowDetection.Manual ||
+            (lastQueriedPoint == cursor && CurrentDetection != WindowDetection.Controls))
+        {
+            fineStatus = "当前模式不检测控件，可按 F3 切换。";
+            RefreshSelectionVisuals();
+            return;
+        }
+        fineStatus = "正在识别指针下的控件…";
+        RefreshSelectionVisuals();
+        RequestAtPointer(WindowRequest.Fine);
+    }
+
+    private void RequestAtPointer(WindowRequest request)
+    {
+        requestPoint = cursor;
+        windowRequest = request;
+        preferredAtClick = tabbedCandidate is not null && candidates.Count > candidateIndex
+            ? candidates[candidateIndex] : null;
+        // Use only a hit resolved at this point. The enclosing hover highlight can
+        // remain painted while crossing siblings, but must not commit a stale hit.
+        if (lastQueriedPoint == cursor) FinishWindowRequest();
+        else if (!queryPending) _ = QueryCandidatesAsync(cursor);
+    }
+
+    private void FinishWindowRequest()
+    {
+        if (requestPoint is not { } point || point != cursor || closed || closing || regionHandoffPending || selection.IsDragging) return;
+        requestPoint = null;
+        if (CurrentDetection == WindowDetection.Manual) return;
+        if (windowRequest == WindowRequest.Fine)
+        {
+            if (CurrentDetection == WindowDetection.Controls) _ = QueryFineAsync(point);
+            else { fineStatus = "当前程序仅检测窗口。"; RefreshSelectionVisuals(); }
+            return;
+        }
+        CommitWindowBounds(HoverBounds, point);
+    }
+
+    private void CompleteNativeSelection(IReadOnlyList<WindowCandidate> found, PixelPoint point)
+    {
+        requestPoint = null;
+        var atPoint = found.Select(c => c with { Bounds = c.Bounds.Intersect(frozenFrame.Bounds) })
+            .Where(c => c.Bounds.Contains(point)).ToArray();
+        var target = atPoint.FirstOrDefault(c => c == preferredAtClick) ??
+            atPoint.FirstOrDefault(c => !c.IsChild) ?? atPoint.FirstOrDefault();
+        CommitWindowBounds(target is null ? null : WindowOutputBounds(target), point);
+    }
+
+    private void CommitWindowBounds(PixelRect? bounds, PixelPoint point)
+    {
+        if ((copyOnRelease || windowRequest == WindowRequest.Confirm) && bounds is null) return;
+        selection.Select(bounds ?? new PixelRect(point.X, point.Y, 1, 1));
+        selectionFromWindow = bounds is not null;
+        if (regionOnly || windowRequest == WindowRequest.Confirm) Confirm();
+        else RefreshSelectionVisuals();
+    }
+
+    private WindowCandidate[] IncludeFineCandidates(WindowCandidate[] native, PixelPoint point)
+    {
+        native = LimitWindowCandidates(native);
+        nativeSnapshot = native;
+        if (finePoint is null) return native;
+        if (finePoint != point || !native.Any(item => item == fineRoot))
+        {
+            fineCandidates = [];
+            finePoint = null; fineRoot = null; fineStatus = null;
+            return native;
+        }
+        return LimitWindowCandidates(fineCandidates.Concat(native).DistinctBy(item => (item.Bounds, item.IsChild)).ToArray());
+    }
+
+    private static WindowCandidate[] LimitWindowCandidates(WindowCandidate[] found)
+    {
+        if (found.Length <= 64) return found;
+        var top = Array.FindIndex(found, item => !item.IsChild);
+        return top < 64 ? found[..64] : [.. found[..63], found[top]];
+    }
+
+    private async Task QueryFineAsync(PixelPoint point)
+    {
+        var root = nativeSnapshot.FirstOrDefault(item => !item.IsChild);
+        if (root is null) { fineStatus = "没有可识别的窗口，可直接拖选。"; RefreshSelectionVisuals(); return; }
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        int revision = candidateRevision;
+        fineLookup = wait;
+        try
+        {
+            var found = await FineLookup(root, point, wait.Token).WaitAsync(wait.Token);
+            if (wait.IsCancellationRequested || !ReferenceEquals(fineLookup, wait)) return;
+            // A slow accessibility provider may outlive the native window at this
+            // point. Recheck the actual foreground branch off the input thread.
+            var current = await Task.Run(() => locator.FindCandidates(point, includeWindowBorders), wait.Token).WaitAsync(wait.Token);
+            if (point != cursor || !ReferenceEquals(fineLookup, wait) || !CanApplyCandidateResult(revision) ||
+                !nativeSnapshot.Any(item => item == root) || !current.Any(item => !item.IsChild && item.Handle == root.Handle &&
+                    item.Bounds.Intersect(frozenFrame.Bounds) == root.Bounds))
+            {
+                if (ReferenceEquals(fineLookup, wait)) fineStatus = null;
+                return;
+            }
+            var controls = found.Select(raw => raw.Intersect(root.Bounds))
+                .Where(rect => rect.Contains(point) && rect != root.Bounds)
+                .Distinct().OrderBy(rect => (long)rect.Width * rect.Height).Take(12)
+                .Select(rect => new WindowCandidate(root.Handle, rect, true)).ToArray();
+            if (controls.Length != 0)
+            {
+                fineRoot = root; finePoint = point; fineCandidates = controls;
+                tabbedCandidate = root.Handle; tabbedBounds = controls[0].Bounds;
+                ApplyCandidates(nativeSnapshot, point);
+                fineStatus = "已定位控件 · Tab 切换层级";
+            }
+            else fineStatus = "未找到更小的控件，可按 Tab 或直接拖选。";
+        }
+        catch (OperationCanceledException) { if (ReferenceEquals(fineLookup, wait)) fineStatus = "识别超时，可直接拖选。"; }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or System.IO.IOException or UnauthorizedAccessException)
+        { if (ReferenceEquals(fineLookup, wait)) fineStatus = "控件未提供边界，可直接拖选。"; }
+        finally
+        {
+            if (ReferenceEquals(fineLookup, wait))
+            {
+                fineLookup = null;
+                if (CanApplyCandidateResult(revision)) RefreshSelectionVisuals();
+            }
+        }
+    }
+}

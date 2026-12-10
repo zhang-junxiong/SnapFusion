@@ -149,7 +149,7 @@ internal sealed class EditorSurface(EditorView owner, AnnotationRenderer rendere
             { gestureOriginal = selected; gesture = Gesture.Resize; }
             else
             {
-                selected = owner.Document.Items.Reverse().FirstOrDefault(x => HitBounds(x.Bounds).Contains(start));
+                selected = owner.Document.HitTest(start, 4 / owner.Zoom);
                 Select(selected?.Id);
                 if (selected is null) return;
                 if (e.ClickCount >= 2 && selected.Kind == AnnotationKind.Text)
@@ -179,7 +179,7 @@ internal sealed class EditorSurface(EditorView owner, AnnotationRenderer rendere
         }
         else if (owner.Tool == AnnotationKind.Number)
         {
-            var next = owner.Document.Items.Where(x => x.Kind == AnnotationKind.Number).Select(x => x.Number).DefaultIfEmpty(0).Max() + 1;
+            var next = owner.Document.NextNumber();
             var item = owner.NewAnnotation(AnnotationKind.Number, AtPoint(start, 42, 42)) with { Number = next };
             CommitImmediate(item);
             e.Handled = true;
@@ -212,7 +212,7 @@ internal sealed class EditorSurface(EditorView owner, AnnotationRenderer rendere
         }
         else if (gesture == Gesture.Draw)
         {
-            if (owner.Tool is AnnotationKind.Pen or AnnotationKind.Smudge && (current - stroke[^1]).Length >= .5)
+            if (owner.Tool is AnnotationKind.Pen or AnnotationKind.Highlighter or AnnotationKind.Smudge && (current - stroke[^1]).Length >= .5)
             {
                 if (stroke.Count < AnnotationDocument.MaximumPointsPerObject) stroke.Add(current);
                 else owner.ShowMessage("单笔达到 8192 点上限；松开鼠标后可继续画下一笔。");
@@ -347,15 +347,15 @@ internal sealed class EditorSurface(EditorView owner, AnnotationRenderer rendere
     private AnnotationObject? BuildDrawing()
     {
         if (owner.Tool is not { } kind) return null;
-        IReadOnlyList<Point> points = kind is AnnotationKind.Pen or AnnotationKind.Smudge ? stroke : [start, current];
-        if (points.Count < 2 || (kind is not (AnnotationKind.Pen or AnnotationKind.Smudge) && (current - start).Length < 1)) return null;
+        IReadOnlyList<Point> points = kind is AnnotationKind.Pen or AnnotationKind.Highlighter or AnnotationKind.Smudge ? stroke : [start, current];
+        if (points.Count < 2 || (kind is not (AnnotationKind.Pen or AnnotationKind.Highlighter or AnnotationKind.Smudge) && (current - start).Length < 1)) return null;
         var left = Math.Min(points.Min(x => x.X), owner.Document.ImageWidth - 1);
         var top = Math.Min(points.Min(x => x.Y), owner.Document.ImageHeight - 1);
         var width = Math.Max(1, points.Max(x => x.X) - left);
         var height = Math.Max(1, points.Max(x => x.Y) - top);
         var bounds = new AnnotationRect(left, top, Math.Min(width, owner.Document.ImageWidth - left), Math.Min(height, owner.Document.ImageHeight - top));
         var annotation = owner.NewAnnotation(kind, bounds);
-        if (kind is AnnotationKind.Pen or AnnotationKind.Smudge or AnnotationKind.Line or AnnotationKind.Arrow)
+        if (kind is AnnotationKind.Pen or AnnotationKind.Highlighter or AnnotationKind.Smudge or AnnotationKind.Line or AnnotationKind.Arrow)
             annotation = annotation with { Points = points.Select(x => new AnnotationPoint(Math.Clamp((x.X - left) / bounds.Width, 0, 1), Math.Clamp((x.Y - top) / bounds.Height, 0, 1))).ToArray() };
         return annotation;
     }
@@ -373,12 +373,6 @@ internal sealed class EditorSurface(EditorView owner, AnnotationRenderer rendere
         var left = Math.Clamp(point.X, area.X, area.X + area.Width - width);
         var top = Math.Clamp(point.Y, area.Y, area.Y + area.Height - height);
         return new AnnotationRect(left, top, width, height);
-    }
-    private Rect HitBounds(AnnotationRect bounds)
-    {
-        var rect = AnnotationRenderer.ToRect(bounds);
-        rect.Inflate(4 / owner.Zoom, 4 / owner.Zoom);
-        return rect;
     }
     private Rect ResizeHandle(AnnotationRect bounds)
     {

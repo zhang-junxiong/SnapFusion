@@ -33,6 +33,7 @@ public sealed partial class InlineCaptureEditingTests
         var outcomeTask = window.RunAsync();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
 
+        Click(window, "矩形");
         double left = (region.X - window.WindowBounds.X) / window.Scale;
         double top = (region.Y - window.WindowBounds.Y) / window.Scale;
         window.CommitRectangle(new Point(left + 6 / window.Scale, top + 6 / window.Scale), new Point(left + 46 / window.Scale, top + 36 / window.Scale));
@@ -82,6 +83,7 @@ public sealed partial class InlineCaptureEditingTests
         var outcomeTask = window.RunAsync();
         await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
 
+        Click(window, "矩形");
         double left = (region.X - window.WindowBounds.X) / window.Scale;
         double top = (region.Y - window.WindowBounds.Y) / window.Scale;
         window.CommitRectangle(new Point(left + 4 / window.Scale, top + 4 / window.Scale), new Point(left + 30 / window.Scale, top + 24 / window.Scale));

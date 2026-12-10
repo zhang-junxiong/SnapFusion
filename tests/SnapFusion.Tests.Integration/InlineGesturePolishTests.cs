@@ -62,6 +62,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeDrag(window, ImagePoint(window, 35, 25), ImagePoint(window, 95, 55));
             var original = Assert.Single(window.Session.Document.Items);
             await NativeClick(window, "选择/移动");
@@ -96,6 +97,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeClick(window, "颜色 蓝 #2563EB");
             await NativeDrag(window, ImagePoint(window, 15, 15), ImagePoint(window, 65, 55));
             var original = Assert.Single(window.Session.Document.Items);

@@ -14,7 +14,7 @@ using SnapFusion.Worker.Protocol;
 
 namespace SnapFusion.App;
 
-internal sealed class ComparisonWindow : Window
+internal sealed partial class ComparisonWindow : Window
 {
     private sealed record Input(int Width,int Height,byte[] Pixels,string? SourcePath=null);
     private readonly WorkerClient worker=new();
@@ -49,7 +49,7 @@ internal sealed class ComparisonWindow : Window
     internal ComparisonMetrics? CurrentMetrics=>metrics;
     internal WindowWorkArea WorkAreaSizing { get; }
 
-    public ComparisonWindow(BitmapSource? initial=null)
+    public ComparisonWindow(BitmapSource? initial=null, ScreenshotAiWorkspace? ai=null)
     {
         hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush");
         preview.ToolTip = "棋盘表示透明或缺失区域。预览会缩小，导出差异图保留原分辨率。";
@@ -65,6 +65,7 @@ internal sealed class ComparisonWindow : Window
         Button(inputs,"打开 A…",()=>OpenAsync(true));Button(inputs,"打开 B…",()=>OpenAsync(false));
         Button(inputs,"交换 A / B",async()=>{await CancelRenderAsync();(a,b)=(b,a);offsetX.Text=offsetY.Text="0";UpdateSources();});
         Button(inputs,"重新计算",()=>Task.CompletedTask);
+        AddAiCompare(inputs,ai);
         save=Button(inputs,"保存差异 PNG…",SaveAsync,refresh:false);cancel=Button(inputs,"取消计算",()=>Task.CompletedTask,false);
         header.Children.Add(sources);
         var options=new StackPanel();controls.Children.Add(options);
@@ -254,7 +255,7 @@ internal sealed class ComparisonWindow : Window
         catch(DirectoryNotFoundException){return null;}
     }
     private async Task CancelRenderAsync(){rendering?.Cancel();await PendingOperation;}
-    internal void SuspendForCoreCapture(){Hide();rendering?.Cancel();}
+    internal void SuspendForCoreCapture(){SuspendComparisonAi();Hide();rendering?.Cancel();}
     private async Task CleanupAsync(){await Dispatcher.Yield();await PendingCommand;await PendingOperation;if(a is not null)CryptographicOperations.ZeroMemory(a.Pixels);if(b is not null)CryptographicOperations.ZeroMemory(b.Pixels);a=b=null;preview.Source=null;lifetime.Dispose();}
     private void UpdateControls()
     {
@@ -262,6 +263,7 @@ internal sealed class ComparisonWindow : Window
         UpdateDivider();
         bool enabled=!closed&&!busyCommand;
         foreach(var button in commands)button.IsEnabled=enabled;
+        if(aiCompare is not null) aiCompare.IsEnabled=enabled&&a is not null&&b is not null;
         save.IsEnabled=enabled&&!updating&&renderedOptions is not null;
         cancel.Content=exporting is null?"取消计算":"取消导出";
         cancel.IsEnabled=!closed&&(exporting is not null||enabled&&updating);

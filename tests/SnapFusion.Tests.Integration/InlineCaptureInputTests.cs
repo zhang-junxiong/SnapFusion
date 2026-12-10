@@ -71,7 +71,7 @@ public sealed partial class InlineCaptureEditingTests
             var root = Assert.IsAssignableFrom<DependencyObject>(window.Content);
             previewPresent = Descendants<Image>(root).Single().Source is not null;
             var fields = Descendants<ComboBox>(root).ToArray();
-            contextReady = fields.Single(item => AutomationProperties.GetName(item) == "线宽").Visibility == Visibility.Visible &&
+            contextReady = fields.Single(item => AutomationProperties.GetName(item) == "线宽").Visibility == Visibility.Collapsed &&
                 fields.Single(item => AutomationProperties.GetName(item) == "字号").Visibility == Visibility.Collapsed &&
                 fields.Single(item => AutomationProperties.GetName(item) == "字体").Visibility == Visibility.Collapsed;
         };
@@ -166,6 +166,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeDrag(window, ImagePoint(window, 10, 12), ImagePoint(window, 70, 55));
             await NativeClick(window, "选择/移动");
             window.SelectAt(new Point(30, 30));
@@ -230,6 +231,104 @@ public sealed partial class InlineCaptureEditingTests
         finally { window.CancelSession(); await window.CleanupTask; }
     });
 
+    private static CaptureFrame BuildCoordinateFrame()
+    {
+        var source = BuildFrame();
+        for (int y = 0; y < source.Height; y++)
+        for (int x = 0; x < source.Width; x++)
+        {
+            int index = y * source.Stride + x * 4;
+            source.Bgra32[index] = (byte)x;
+            source.Bgra32[index + 1] = (byte)y;
+        }
+        return source;
+    }
+
+    private static void AssertFrozenRangeExport(QuickEditWindow window, PixelRect shifted)
+    {
+        var exported = window.Compose();
+        Assert.Equal(shifted.Width, exported.PixelWidth);
+        Assert.Equal(shifted.Height, exported.PixelHeight);
+        var pixels = new byte[shifted.Width * shifted.Height * 4];
+        exported.CopyPixels(pixels, shifted.Width * 4, 0);
+        Assert.Equal(window.Session.Source.Crop(shifted).Bgra32, pixels);
+    }
+
+    [Fact]
+    public Task DefaultMoveRoutesBlankAndObjectDragsAndExportsTheFrozenRange() => OnSta(async () =>
+    {
+        var initial = new PixelRect(20, 30, 100, 60);
+        var session = new CaptureSession(BuildCoordinateFrame(), initial);
+        var window = new QuickEditWindow(session, NoOutputServices());
+        try
+        {
+            _ = window.RunAsync();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var move = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "选择/移动");
+            Assert.Equal("已选择", AutomationProperties.GetItemStatus(move));
+            window.BeginMove(ImagePoint(window, 50, 30));
+            window.ContinueMove(ImagePoint(window, 40, 22));
+            window.EndMove();
+            var shifted = new PixelRect(10, 22, initial.Width, initial.Height);
+            Assert.Equal(shifted, session.OutputBounds);
+            Assert.Empty(session.Document.Items);
+            AssertFrozenRangeExport(window, shifted);
+
+            Click(window, "撤销");
+            Assert.Equal(initial, session.OutputBounds);
+            Assert.False(session.Document.CanUndo);
+            Click(window, "矩形");
+            window.CommitRectangle(ImagePoint(window, 24, 22), ImagePoint(window, 61, 47));
+            var drawn = Assert.Single(session.Document.Items);
+            Click(window, "选择/移动");
+            window.BeginMove(ImagePoint(window, 41, 35));
+            window.ContinueMove(ImagePoint(window, 48, 40));
+            window.EndMove();
+            var moved = Assert.Single(session.Document.Items);
+            Assert.Equal(drawn.Id, moved.Id);
+            Assert.Equal(drawn.Bounds with { X = drawn.Bounds.X + 7, Y = drawn.Bounds.Y + 5 }, moved.Bounds);
+            Assert.Equal(initial, session.OutputBounds);
+        }
+        finally { window.CancelSession(); await window.CleanupTask; }
+    });
+
+    [Fact]
+    public Task DefaultMoveDragsBlankOutputAndGivesAnnotationsPriority() => OnSta(async () =>
+    {
+        var session = InputSession(width: 100, height: 60, BuildCoordinateFrame());
+        var window = new QuickEditWindow(session, NoOutputServices());
+        try
+        {
+            _ = window.RunAsync(); await Ready(window);
+            var move = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "选择/移动");
+            Assert.Equal("已选择", AutomationProperties.GetItemStatus(move));
+            var initial = session.OutputBounds;
+            await NativeDrag(window, ImagePoint(window, 50, 30), ImagePoint(window, 40, 22));
+            var shifted = session.OutputBounds;
+            Assert.InRange(shifted.X, initial.X - 11, initial.X - 9);
+            Assert.InRange(shifted.Y, initial.Y - 9, initial.Y - 7);
+            Assert.Equal(initial.Width, shifted.Width);
+            Assert.Equal(initial.Height, shifted.Height);
+            Assert.Empty(session.Document.Items);
+            AssertFrozenRangeExport(window, shifted);
+            await NativeClick(window, "撤销");
+            Assert.Equal(initial, session.OutputBounds);
+            Assert.False(session.Document.CanUndo);
+
+            await NativeClick(window, "矩形");
+            await NativeDrag(window, ImagePoint(window, 15, 15), ImagePoint(window, 45, 37));
+            var drawn = Assert.Single(session.Document.Items);
+            await NativeClick(window, "选择/移动");
+            await NativeDrag(window, ImagePoint(window, 29, 26), ImagePoint(window, 38, 32));
+            var moved = Assert.Single(session.Document.Items);
+            Assert.Equal(drawn.Id, moved.Id);
+            Assert.InRange(moved.Bounds.X - drawn.Bounds.X, 8, 10);
+            Assert.InRange(moved.Bounds.Y - drawn.Bounds.Y, 5, 7);
+            Assert.Equal(initial, session.OutputBounds);
+        }
+        finally { window.CancelSession(); await window.CleanupTask; }
+    });
+
     [Fact]
     public Task NativeRangeTranslationUsesTheOriginalCropForEveryMove() => OnSta(async () =>
     {
@@ -263,6 +362,7 @@ public sealed partial class InlineCaptureEditingTests
         {
             _ = window.RunAsync();
             await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeDrag(window, ImagePoint(window, 15, 15), ImagePoint(window, 60, 45));
             var annotation = Assert.Single(session.Document.Items);
             var bounds = session.OutputBounds;
@@ -312,6 +412,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeMouse(window, 0x0201, ImagePoint(window, 10, 12), 1);
             await NativeMouse(window, 0x0200, ImagePoint(window, 60, 50), 1);
             NativeKey(window, 0x1B);
@@ -379,6 +480,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             var outcome = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeClick(window, "复制"); await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             NativeKey(window, 0x0D);
             await NativeDrag(window, ImagePoint(window, 10, 12), ImagePoint(window, 60, 50));
@@ -404,7 +506,10 @@ public sealed partial class InlineCaptureEditingTests
             var outcome = window.RunAsync();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (hasAnnotation)
+            {
+                Click(window, "矩形");
                 window.CommitRectangle(ImagePoint(window, 12, 14), ImagePoint(window, 67, 54));
+            }
 
             window.HandleDeactivation();
             if (!hasAnnotation)
@@ -451,6 +556,7 @@ public sealed partial class InlineCaptureEditingTests
         {
             var outcome = window.RunAsync();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Click(window, "矩形");
             window.CommitRectangle(ImagePoint(window, 12, 14), ImagePoint(window, 67, 54));
             var original = Assert.Single(session.Document.Items);
             Click(window, "复制");
@@ -556,6 +662,7 @@ public sealed partial class InlineCaptureEditingTests
         {
             _ = window.RunAsync();
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            Click(window, "矩形");
             window.CommitRectangle(ImagePoint(window, 10, 12), ImagePoint(window, 60, 50));
             window.UpdateLayout();
 
@@ -675,10 +782,10 @@ public sealed partial class InlineCaptureEditingTests
         }
     });
 
-    private static CaptureSession InputSession(int width = 150, int height = 80)
+    private static CaptureSession InputSession(int width = 150, int height = 80, CaptureFrame? source = null)
     {
         var pointer = new DisplayGeometryService().GetCursorPosition();
-        var source = BuildFrame();
+        source ??= BuildFrame();
         var origin = new PixelPoint(pointer.X - width / 2 - 20, pointer.Y - height / 2 - 30);
         var frame = new CaptureFrame(origin, source.Width, source.Height, source.Stride, source.Bgra32);
         return new CaptureSession(frame, new PixelRect(origin.X + 20, origin.Y + 30, width, height));

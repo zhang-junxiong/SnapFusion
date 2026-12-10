@@ -6,7 +6,7 @@ using SnapFusion.Infrastructure;
 namespace SnapFusion.App.Services;
 
 /// <summary>A bounded, serial background writer. Policy changes invalidate queued work and await the current commit.</summary>
-internal sealed class HistoryService : IAsyncDisposable
+internal sealed partial class HistoryService : IAsyncDisposable
 {
     private const long MaximumQueuedPixels = 40_000_000;
     private readonly object gate = new();
@@ -30,7 +30,16 @@ internal sealed class HistoryService : IAsyncDisposable
     public HistoryService(string directory, SafeDiagnosticsLog log, Action<string> notice)
     { this.directory = directory; this.log = log; this.notice = notice; }
 
-    public async Task ConfigureAsync(bool allowWrites, long maximumBytes)
+    private readonly SemaphoreSlim configuration = new(1, 1);
+
+    public async Task ConfigureAsync(bool allowWrites, long maximumBytes, bool indexText = false)
+    {
+        await configuration.WaitAsync().ConfigureAwait(false);
+        try { await ConfigureCoreAsync(allowWrites, maximumBytes, indexText).ConfigureAwait(false); }
+        finally { configuration.Release(); }
+    }
+
+    private async Task ConfigureCoreAsync(bool allowWrites, long maximumBytes, bool indexText)
     {
         Task previous;
         CancellationTokenSource previousPolicy;
@@ -38,9 +47,11 @@ internal sealed class HistoryService : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             enabled = false;
+            textSearchEnabled = false;
+            ocrQueue.Clear(); scheduledOcr.Clear(); scanOcrBacklog = false;
             previousPolicy = policy; previousPolicy.Cancel();
             foreach (var entry in pending.Values) queuedPixels -= entry.Pixels;
-            pending.Clear(); order.Clear(); currentVersions.Clear(); previous = worker;
+            pending.Clear(); order.Clear(); currentVersions.Clear(); previous = Task.WhenAll(worker, ocrWorker);
         }
         // No screen data may be committed by an older policy after this method completes.
         await previous.ConfigureAwait(false);
@@ -48,7 +59,14 @@ internal sealed class HistoryService : IAsyncDisposable
         try
         {
             if (capacityBytes != maximumBytes) { repository?.Dispose(); repository = null; capacityBytes = maximumBytes; }
-            lock (gate) { policy = new CancellationTokenSource(); enabled = allowWrites; }
+            lock (gate)
+            {
+                policy = new CancellationTokenSource();
+                enabled = allowWrites;
+                textSearchEnabled = allowWrites && indexText;
+                indexingIssue = false;
+                if (textSearchEnabled) RequestOcrBackfill();
+            }
             previousPolicy.Dispose();
         }
         finally { storage.Release(); }
@@ -113,7 +131,15 @@ internal sealed class HistoryService : IAsyncDisposable
                     next.Token.ThrowIfCancellationRequested();
                     lock (gate) if (currentVersions.GetValueOrDefault(next.Id) != next.Version) continue;
                     repository ??= new HistoryRepository(directory, capacityBytes);
-                    repository.Save(png, new HistoryMetadata(Id: next.Id, SourceKind: next.SourceKind, SourceApp: next.SourceApp), next.Token, editable);
+                    var saved = repository.Save(png, new HistoryMetadata(Id: next.Id, SourceKind: next.SourceKind, SourceApp: next.SourceApp), next.Token, editable);
+                    lock (gate)
+                    {
+                        if (textSearchEnabled && !next.Token.IsCancellationRequested)
+                        {
+                            EnqueueOcr((saved.Id, saved.Sha256));
+                            StartOcrWorker();
+                        }
+                    }
                 }
                 finally { storage.Release(); }
             }

@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 
 namespace SnapFusion.History;
 
-internal static class PngValidation
+public static class PngValidation
 {
     internal const int MaximumEncodedBytes = 128 * 1024 * 1024;
     private static readonly uint[] CrcTable = CreateCrcTable();
@@ -64,7 +64,7 @@ internal static class PngValidation
         return (width, height);
     }
 
-    private static uint Crc32(ReadOnlySpan<byte> bytes)
+    public static uint Crc32(ReadOnlySpan<byte> bytes)
     {
         uint crc = uint.MaxValue;
         foreach (byte item in bytes)

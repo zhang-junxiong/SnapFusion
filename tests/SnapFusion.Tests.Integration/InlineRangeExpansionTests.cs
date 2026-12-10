@@ -6,7 +6,6 @@ using System.Windows.Threading;
 using SnapFusion.App;
 using SnapFusion.Core.Geometry;
 using SnapFusion.Editor;
-using Path = System.Windows.Shapes.Path;
 
 namespace SnapFusion.Tests.Integration;
 
@@ -23,6 +22,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeDrag(window, ImagePoint(window, 10, 12), ImagePoint(window, 40, 36));
             var item = Assert.Single(document.Items);
             await NativeClick(window, "调整范围");
@@ -35,14 +35,13 @@ public sealed partial class InlineCaptureEditingTests
             Assert.Equal(revision, session.Revision);
             Assert.True(window.IsMouseCaptured);
             Assert.True(window.WindowBounds.Contains(target));
-            var opaque = Descendants<Path>(window).Single(path => ReferenceEquals(path.Fill, Brushes.DarkSlateGray));
-            Assert.Equal(Visibility.Visible, opaque.Visibility);
-            Assert.Equal(255, ((SolidColorBrush)opaque.Fill).Color.A);
-            Assert.True(opaque.Data.FillContains(Client(new(target.X + 2, target.Y + 2))));
+            var extension = Descendants<FrozenRangePreview>(window).Single();
+            Assert.Equal(Visibility.Visible, extension.Visibility);
+            Assert.Equal((initial.Width + 12) / window.Scale, extension.Width);
             NativeKey(window, 0x1B);
             Assert.Equal(initial, session.OutputBounds);
             Assert.Equal(revision, session.Revision);
-            Assert.Equal(Visibility.Collapsed, opaque.Visibility);
+            Assert.Equal(Visibility.Collapsed, extension.Visibility);
             Assert.Equal(originalWindowBounds, window.WindowBounds);
 
             await BeginOuterDrag();
@@ -56,7 +55,7 @@ public sealed partial class InlineCaptureEditingTests
             Assert.Equal(initial.X + item.Bounds.X, session.Selection.X + document.Items[0].Bounds.X);
             Assert.Equal(initial.Y + item.Bounds.Y, session.Selection.Y + document.Items[0].Bounds.Y);
             Assert.Equal(source.Crop(session.Selection).Bgra32, session.Region.Bgra32);
-            Assert.Equal(Visibility.Collapsed, opaque.Visibility);
+            Assert.Equal(Visibility.Collapsed, extension.Visibility);
             BitmapSource output = window.Compose();
             Assert.Equal(expanded.Width, output.PixelWidth); Assert.Equal(expanded.Height, output.PixelHeight);
             byte[] corner = new byte[4]; output.CopyPixels(new Int32Rect(0, 0, 1, 1), corner, 4, 0);

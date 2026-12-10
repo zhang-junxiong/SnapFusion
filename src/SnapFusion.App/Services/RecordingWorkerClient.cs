@@ -75,7 +75,7 @@ internal sealed class RecordingWorkerClient : IAsyncDisposable
         {
             if (Volatile.Read(ref gateHeld) == 0 && request.Operation is RecordingOperation.Start or RecordingOperation.Encode)
             {
-                if (!await WorkerClient.Gate.WaitAsync(0, timeout.Token).ConfigureAwait(false))
+                if (!await WorkerClient.TryEnterForegroundAsync(timeout.Token).ConfigureAwait(false))
                     throw new InvalidOperationException("另一项离线任务正在进行，请完成或取消后重试。");
                 Interlocked.Exchange(ref gateHeld, 1);
             }

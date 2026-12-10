@@ -8,7 +8,13 @@ namespace SnapFusion.Capture.Windows;
 /// <summary>Reads public window geometry only; no title/content inspection or cross-process injection.</summary>
 public sealed class Win32WindowLocator : IWindowLocator
 {
-    public IReadOnlyList<WindowCandidate> FindCandidates(PixelPoint physicalPixel, bool includeInvisibleBorders = false)
+    public IReadOnlyList<WindowCandidate> FindCandidates(PixelPoint physicalPixel, bool includeInvisibleBorders = false) =>
+        FindCandidates(physicalPixel, includeInvisibleBorders, null, null);
+
+    // Report windows above the selected root so the overlay can prioritize crossing an
+    // overlapping window without another native enumeration on the input thread.
+    public IReadOnlyList<WindowCandidate> FindCandidates(PixelPoint physicalPixel, bool includeInvisibleBorders,
+        Func<nint, bool>? includeChildren, List<PixelRect>? aboveRoot)
     {
         using var dpiContext = new DpiAwarenessScope();
         WindowCandidate? topWindow = null;
@@ -18,7 +24,12 @@ public sealed class Win32WindowLocator : IWindowLocator
             try
             {
                 var candidate = GetCandidate(window, false, includeInvisibleBorders);
-                if (candidate is null || !candidate.Bounds.Contains(physicalPixel)) return true;
+                if (candidate is null) return true;
+                if (!candidate.Bounds.Contains(physicalPixel))
+                {
+                    aboveRoot?.Add(candidate.Bounds);
+                    return true;
+                }
                 topWindow = candidate;
                 return false; // Enumerated in Z order: do not offer windows hidden behind this one.
             }
@@ -30,6 +41,7 @@ public sealed class Win32WindowLocator : IWindowLocator
         if (!enumerated && topWindow is null)
             throw new Win32Exception(Marshal.GetLastWin32Error(), "无法枚举桌面窗口。");
         if (topWindow is null) return [];
+        if (includeChildren is not null && !includeChildren(topWindow.Handle)) return [topWindow];
 
         var children = new List<WindowCandidate>();
         var visited = new HashSet<nint> { topWindow.Handle };
@@ -54,7 +66,7 @@ public sealed class Win32WindowLocator : IWindowLocator
             current = child;
         }
         // Small controls first, then containing window. Tab can cycle stable candidates.
-        return children.OrderBy(x => (long)x.Bounds.Width * x.Bounds.Height)
+        return children.Where(x => x.Bounds != topWindow.Bounds).OrderBy(x => (long)x.Bounds.Width * x.Bounds.Height)
             .Append(topWindow).DistinctBy(x => x.Bounds).ToArray();
     }
 

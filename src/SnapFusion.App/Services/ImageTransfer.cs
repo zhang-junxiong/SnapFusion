@@ -135,7 +135,8 @@ public static class ImageTransfer
     {
         cancellationToken.ThrowIfCancellationRequested();
         var snapshot = FrozenCopy(image);
-        byte[] encoded = await Task.Run(() => EncodePng(snapshot), cancellationToken);
+        byte[] encoded = await Task.Run(() => ClipboardPngEncoder.CanUse(snapshot)
+            ? ClipboardPngEncoder.Encode(snapshot, cancellationToken) : EncodePng(snapshot), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
         var data = new DataObject();
         data.SetImage(snapshot);

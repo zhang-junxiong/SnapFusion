@@ -58,7 +58,7 @@ public sealed partial class InlineCaptureEditingTests
     });
 
     [Fact]
-    public Task OrdinaryQuickRangeExpansionShowsOpaquePendingAndThenOnlyFrozenPixels() => OnSta(async () =>
+    public Task OrdinaryQuickRangeExpansionShowsOnlyFrozenPixelsBeforeAndAfterRelease() => OnSta(async () =>
     {
         var scene = NewNativeSurfaceBackdrop();
         var session = InputSession(100, 60);
@@ -85,7 +85,7 @@ public sealed partial class InlineCaptureEditingTests
             ReportState("after controlled expansion");
             var newlyExposed = new PixelPoint(original.X + 15, original.Y - 10);
             nint own = new WindowInteropHelper(window).Handle;
-            try { await WaitForOwnedScreenPixel(newlyExposed, 0x004F4F2F, own); } // DarkSlateGray, not the magenta desktop.
+            try { await WaitForOwnedScreenPixel(newlyExposed, 0x00AC6824, own); } // Frozen source before release, never the live magenta desktop.
             catch { ReportState("pending pixel failure"); throw; }
             await NativeMouse(window, 0x0202, Local(target), 0);
             await window.PreviewReady;
@@ -105,10 +105,10 @@ public sealed partial class InlineCaptureEditingTests
         void ReportState(string stage)
         {
             G02TestSupport.GetCursorPos(out var cursor);
-            var shade = Descendants<System.Windows.Shapes.Path>(window).SingleOrDefault(path => ReferenceEquals(path.Fill, Brushes.DarkSlateGray));
+            var extension = Descendants<FrozenRangePreview>(window).SingleOrDefault();
             var toolbar = Descendants<Border>(window).FirstOrDefault(border => border.CornerRadius.TopLeft == 10);
             string actualToolbar = toolbar is { IsVisible: true } ? $"{toolbar.PointToScreen(new())}/{toolbar.ActualWidth},{toolbar.ActualHeight}" : "not visible";
-            TestContext.Current.TestOutputHelper?.WriteLine($"NativeSurface {stage}; cursor={cursor.X},{cursor.Y}; window={window.WindowBounds}; toolbar={window.ToolbarBounds}; actualToolbar={actualToolbar}; shade={shade?.Visibility}/{shade?.Data?.Bounds}; captured={window.IsMouseCaptured}");
+            TestContext.Current.TestOutputHelper?.WriteLine($"NativeSurface {stage}; cursor={cursor.X},{cursor.Y}; window={window.WindowBounds}; toolbar={window.ToolbarBounds}; actualToolbar={actualToolbar}; extension={extension?.Visibility}/{extension?.RenderSize}; captured={window.IsMouseCaptured}");
         }
     });
 

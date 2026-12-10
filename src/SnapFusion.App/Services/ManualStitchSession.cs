@@ -90,6 +90,13 @@ internal sealed class ManualStitchSession : IScrollWindowSession
         catch { CryptographicOperations.ZeroMemory(owned); throw; }
     }, cancellationToken);
 
+    public Task<ScrollProgress> UndoLastAppendAsync(CancellationToken token) => ChangeAsync((current, cancellation) =>
+    {
+        if (current.Frames.Length < 2) return current;
+        return BuildState(current.Frames[..^1], current.Offsets[..^1], [], [],
+            current.RawBytes - current.Frames[^1].LongLength, 0, "已撤回最后一帧，可重新采集接缝。", cancellation);
+    }, token);
+
     public Task<ScrollProgress> SetSeamAsync(int seam, int offset, CancellationToken cancellationToken = default) => ChangeAsync((current, token) =>
     {
         if (seam < 0 || seam >= current.Offsets.Length) throw new ArgumentOutOfRangeException(nameof(seam));
@@ -152,6 +159,7 @@ internal sealed class ManualStitchSession : IScrollWindowSession
                 throw;
             }
             Volatile.Write(ref state, next);
+            for (int i = next.Frames.Length; i < current.Frames.Length; i++) CryptographicOperations.ZeroMemory(current.Frames[i]);
             return next.Progress;
         }, cancellationToken);
 
@@ -193,7 +201,7 @@ internal sealed class ManualStitchSession : IScrollWindowSession
         BitmapSource preview = Preview(frames, offsets, height, token);
         bool canContinue = frames.Length < MaximumFrames && bytes + (long)width * frameHeight * 4 <= maximumRawFrameBytes;
         if (!canContinue) message += " 已达到原始帧内存或帧数上限，可继续调整接缝并完成已有部分。";
-        var progress = new ScrollProgress(true, canContinue, width, height, frames.Length, addedRows, 0, 0, message, preview);
+        var progress = new ScrollProgress(true, canContinue, width, height, frames.Length, addedRows, 0, 0, message, preview, frames.Length > 1);
         return new(frames, offsets, undo, redo, bytes, progress);
     }
 

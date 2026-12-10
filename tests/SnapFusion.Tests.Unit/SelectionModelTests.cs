@@ -7,6 +7,43 @@ namespace SnapFusion.Tests.Unit;
 public sealed class SelectionModelTests
 {
     [Fact]
+    public void SpacePanKeepsReverseDragOrientationAndReanchorsAtDesktopEdge()
+    {
+        var model = new SelectionModel(new PixelRect(-100, -80, 200, 160));
+        model.BeginDrag(new(60, 40));
+        model.UpdateDrag(new(10, 10));
+        model.SetDragPan(true, new(10, 10));
+        model.UpdateDrag(new(95, 75)); // The anchored corner reaches the right and bottom edges first.
+        Assert.Equal(new PixelRect(50, 50, 50, 30), model.Selection);
+        model.SetDragPan(false, new(95, 75));
+        model.UpdateDrag(new(95, 75));
+        Assert.Equal(new PixelRect(50, 50, 50, 30), model.Selection);
+        model.UpdateDrag(new(90, 71));
+        model.EndDrag();
+        Assert.Equal(new PixelRect(45, 46, 55, 34), model.Selection);
+    }
+
+    [Fact]
+    public void SpacePanFreezesAspectConstrainedSizeAndNewDragDropsOldOffsets()
+    {
+        var model = new SelectionModel(new PixelRect(-100, -80, 200, 160), 2, 1);
+        model.BeginDrag(new(-70, -60));
+        model.UpdateDrag(new(-30, -58), true);
+        model.SetDragPan(true, new(-30, -58));
+        model.UpdateDrag(new(-10, -43), true);
+        Assert.Equal(new PixelRect(-50, -45, 40, 20), model.Selection);
+        model.SetDragPan(false, new(-10, -43));
+        model.UpdateDrag(new(-10, -43), true);
+        Assert.Equal(new PixelRect(-50, -45, 40, 20), model.Selection);
+        model.UpdateDrag(new(0, -43), true);
+        Assert.Equal(new PixelRect(-50, -45, 50, 25), model.Selection);
+        model.EndDrag();
+        model.BeginDrag(new(5, 6));
+        model.UpdateDrag(new(15, 19));
+        Assert.Equal(new PixelRect(5, 6, 10, 13), model.Selection);
+    }
+
+    [Fact]
     public void ReverseDragAcrossNegativeDesktopCoordinatesIsNormalized()
     {
         var model = new SelectionModel(new PixelRect(-1920, -200, 4480, 1640));
@@ -15,6 +52,20 @@ public sealed class SelectionModelTests
         model.EndDrag();
         Assert.Equal(new PixelRect(-300, -70, 340, 100), model.Selection);
         Assert.False(model.IsDragging);
+    }
+
+    [Fact]
+    public void SpacePanReleaseDoesNotRoundAnAspectLockedTipTwice()
+    {
+        var model = new SelectionModel(new PixelRect(0, 0, 100, 100), 16, 9);
+        model.BeginDrag(new(10, 10));
+        model.UpdateDrag(new(11, 10), true);
+        model.SetDragPan(true, new(11, 10));
+        model.UpdateDrag(new(21, 20), true);
+        model.SetDragPan(false, new(21, 20));
+        model.UpdateDrag(new(21, 20), true);
+        model.EndDrag();
+        Assert.Equal(new PixelRect(20, 20, 1, 1), model.Selection);
     }
 
     [Fact]

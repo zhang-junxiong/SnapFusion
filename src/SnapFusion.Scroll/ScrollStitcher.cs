@@ -20,6 +20,8 @@ public sealed class ScrollStitcher
     private readonly ScrollFrame initial;
     private readonly bool automaticEdges;
     private State state;
+    private State? beforeLastAppend;
+    public bool CanUndo { get { lock (gate) return beforeLastAppend is not null; } }
     private int appending;
 
     public ScrollStitcher(ScrollFrame initialFrame, ScrollOptions? options = null)
@@ -127,8 +129,29 @@ public sealed class ScrollStitcher
             // Keep the initial header once, add only previously unseen body rows, then the latest footer once.
             Buffer.BlockCopy(next.Bgra32, (next.Height - footer - added) * stride, composed, keepBytes, (added + footer) * stride);
             cancellationToken.ThrowIfCancellationRequested();
-            lock (gate) state = new(next, composed, (int)height, before.AcceptedFrames + 1, header, footer, EdgesEstablished: true);
+            lock (gate)
+            {
+                beforeLastAppend = before;
+                state = new(next, composed, (int)height, before.AcceptedFrames + 1, header, footer, EdgesEstablished: true);
+            }
             return Result(ScrollAppendStatus.Appended, added, new(0, 0));
+        }
+        finally { Volatile.Write(ref appending, 0); }
+    }
+
+    /// <summary>Retains one bounded checkpoint; rejected frames never replace the last successful seam.</summary>
+    public ScrollAppendResult UndoLastAppend()
+    {
+        if (Interlocked.CompareExchange(ref appending, 1, 0) != 0) return Result(ScrollAppendStatus.Busy);
+        try
+        {
+            lock (gate)
+            {
+                if (beforeLastAppend is null) return Result(ScrollAppendStatus.NoMovement);
+                state = beforeLastAppend;
+                beforeLastAppend = null;
+                return Result(ScrollAppendStatus.Reverted);
+            }
         }
         finally { Volatile.Write(ref appending, 0); }
     }

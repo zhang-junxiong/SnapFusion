@@ -18,7 +18,7 @@ public enum ScrollAppendStatus
 {
     Appended, NoMovement, AmbiguousOverlap, InsufficientTexture, NoOverlap,
     ReverseScroll, HorizontalShift, DynamicContent, FixedEdgesUncertain,
-    FixedEdgesChanged, FrameSizeChanged, LimitExceeded, Busy
+    FixedEdgesChanged, FrameSizeChanged, LimitExceeded, Busy, Reverted
 }
 
 /// <summary>

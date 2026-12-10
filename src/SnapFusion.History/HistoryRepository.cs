@@ -147,7 +147,10 @@ public sealed class HistoryRepository : IHistoryRepository
     }
 
     public IReadOnlyList<HistoryEntry> List(int limit = 200, int offset = 0, bool includeRemoved = false,
-        string? query = null, bool favoritesOnly = false)
+        string? query = null, bool favoritesOnly = false) => List(limit, offset, includeRemoved, query, favoritesOnly, false);
+
+    public IReadOnlyList<HistoryEntry> List(int limit, int offset, bool includeRemoved,
+        string? query, bool favoritesOnly, bool includeOcr)
     {
         if (limit is < 1 or > 1000) throw new ArgumentOutOfRangeException(nameof(limit));
         if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
@@ -160,9 +163,12 @@ public sealed class HistoryRepository : IHistoryRepository
                 SELECT id FROM captures
                 WHERE ($all=1 OR removed_at IS NULL) AND ($favorite=0 OR favorite=1)
                   AND ($query='' OR contains_fold(source_kind,$query) OR contains_fold(source_app,$query)
-                    OR EXISTS(SELECT 1 FROM json_each(captures.tags) WHERE contains_fold(CAST(value AS TEXT),$query)))
+                    OR EXISTS(SELECT 1 FROM json_each(captures.tags) WHERE contains_fold(CAST(value AS TEXT),$query))
+                    OR ($ocr=1 AND removed_at IS NULL AND EXISTS(SELECT 1 FROM capture_text t
+                        WHERE t.id=captures.id AND t.sha256=captures.sha256 AND contains_fold(t.content,$query))))
                 ORDER BY captured_at DESC,id DESC LIMIT $limit OFFSET $offset
                 """;
+            command.Parameters.AddWithValue("$ocr", includeOcr ? 1 : 0);
             command.Parameters.AddWithValue("$all", includeRemoved ? 1 : 0);
             command.Parameters.AddWithValue("$favorite", favoritesOnly ? 1 : 0);
             command.Parameters.AddWithValue("$query", search);
@@ -176,6 +182,54 @@ public sealed class HistoryRepository : IHistoryRepository
                     result.Add(ToEntry(manifest));
             }
             return result.AsReadOnly();
+        }
+    }
+
+    public IReadOnlyList<(Guid Id, string Sha256)> PendingOcr()
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var command = Connection.CreateCommand();
+            command.CommandText = """
+                SELECT c.id, c.sha256 FROM captures c WHERE c.removed_at IS NULL AND
+                  NOT EXISTS(SELECT 1 FROM capture_text t WHERE t.id=c.id AND t.sha256=c.sha256)
+                ORDER BY c.captured_at DESC, c.id DESC
+                """;
+            using var reader = command.ExecuteReader();
+            List<(Guid, string)> pending = [];
+            while (reader.Read()) pending.Add((Guid.ParseExact(reader.GetString(0), "N"), reader.GetString(1)));
+            return pending;
+        }
+    }
+
+    public bool SaveOcr(Guid id, string sha256, string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            if (!records.TryGetValue(id, out var current) || current.RemovedAtUtc is not null ||
+                current.Sha256 != sha256) return false;
+            using var command = Connection.CreateCommand();
+            // Completed empty results (images without text) should not cause repeated recognition.
+            command.CommandText = "INSERT OR REPLACE INTO capture_text(id,sha256,content) VALUES($id,$sha,$text)";
+            command.Parameters.AddWithValue("$id", id.ToString("N"));
+            command.Parameters.AddWithValue("$sha", sha256);
+            command.Parameters.AddWithValue("$text", text.Length > 16384 ? text[..16384] : text);
+            command.ExecuteNonQuery();
+            return true;
+        }
+    }
+
+    public void ClearOcr()
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            using var command = Connection.CreateCommand();
+            command.CommandText = "DELETE FROM capture_text";
+            command.ExecuteNonQuery();
         }
     }
 
@@ -222,6 +276,7 @@ public sealed class HistoryRepository : IHistoryRepository
             StoreManifest removed = manifest with { RemovedAtUtc = DateTimeOffset.UtcNow };
             WriteAtomic(ManifestPath(id), Serialize(removed));
             records[id] = removed;
+            DeleteOcrRow(id);
             Upsert(removed);
             return true;
         }
@@ -329,6 +384,11 @@ public sealed class HistoryRepository : IHistoryRepository
                 clear.CommandText = "DELETE FROM captures";
                 clear.ExecuteNonQuery();
                 foreach (StoreManifest manifest in records.Values) Upsert(manifest, transaction);
+                clear.CommandText = """
+                    DELETE FROM capture_text WHERE NOT EXISTS
+                      (SELECT 1 FROM captures c WHERE c.id=capture_text.id AND c.sha256=capture_text.sha256 AND c.removed_at IS NULL)
+                    """;
+                clear.ExecuteNonQuery();
                 transaction.Commit();
             }
             return new HistoryRepairResult(records.Count, quarantined, temporary, deleted, corruptIndex);
@@ -383,6 +443,9 @@ public sealed class HistoryRepository : IHistoryRepository
         command.CommandText = """
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
+            PRAGMA secure_delete=ON;
+            CREATE TABLE IF NOT EXISTS capture_text(
+                id TEXT PRIMARY KEY NOT NULL, sha256 TEXT NOT NULL, content TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS captures(
                 id TEXT PRIMARY KEY NOT NULL, captured_at TEXT NOT NULL, width INTEGER NOT NULL,
                 height INTEGER NOT NULL, png_bytes INTEGER NOT NULL, source_kind TEXT NOT NULL,
@@ -440,8 +503,17 @@ public sealed class HistoryRepository : IHistoryRepository
         command.ExecuteNonQuery();
     }
 
+    private void DeleteOcrRow(Guid id)
+    {
+        using var command = Connection.CreateCommand();
+        command.CommandText = "DELETE FROM capture_text WHERE id=$id";
+        command.Parameters.AddWithValue("$id", id.ToString("N"));
+        command.ExecuteNonQuery();
+    }
+
     private void DeleteRow(Guid id)
     {
+        DeleteOcrRow(id);
         using SqliteCommand command = Connection.CreateCommand();
         command.CommandText = "DELETE FROM captures WHERE id=$id";
         command.Parameters.AddWithValue("$id", id.ToString("N"));

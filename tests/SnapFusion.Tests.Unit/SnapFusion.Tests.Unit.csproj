@@ -6,6 +6,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/SnapFusion.UpdateHelper/UpdateTransaction.cs" Link="UpdateHelper/UpdateTransaction.cs" />
     <EmbeddedResource Include="Fixtures/Scroll/*.bgra.gz" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" PrivateAssets="all" />
     <PackageReference Include="xunit.v3.mtp-off" Version="4.0.2" PrivateAssets="all" />

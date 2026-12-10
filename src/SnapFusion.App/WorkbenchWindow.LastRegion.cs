@@ -88,7 +88,7 @@ public sealed partial class WorkbenchWindow
 
     private async Task OpenRegionLibraryAsync()
     {
-        if (exiting || capturing || applyingSettings || regionLibraryOpen) return;
+        if (exiting || capturing || applyingSettings || regionLibraryOpen || trayCaptureChoice is not null) return;
         int epoch = regionEpoch;
         var store = new RegionPresetStore(Path.Combine(dataDirectory, "region-presets.json"));
         var dialog = new RegionLibraryWindow(recentRegions.ToArray(), store, regionBaseline?.Region,

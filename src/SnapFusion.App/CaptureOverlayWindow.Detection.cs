@@ -29,6 +29,16 @@ public sealed partial class CaptureOverlayWindow
         _ => "窗口与控件"
     };
 
+    internal string? PointerHint
+    {
+        get
+        {
+            if (pickColor) return null;
+            if (selection.IsDragging) return regionOnly ? "空格平移 · 松手完成 · Esc 取消" : "空格平移 · Enter 确认 · Esc 取消";
+            return selection.Selection is null ? $"{DetectionLabel(CurrentDetection)} · F3 切换模式" : null;
+        }
+    }
+
     private void CycleDetection()
     {
         temporaryDetection = CurrentDetection switch

@@ -13,6 +13,7 @@ public sealed class UpdateShortcutSettingsTests
         migrated.Validate();
         Assert.Equal(75u, migrated.CaptureKey);
         Assert.Equal("Dark", migrated.Theme);
+        Assert.Null(migrated.TrayCapture);
         Assert.False(migrated.QuickCopyHotkeyEnabled);
         Assert.False(migrated.ClipboardPinHotkeyEnabled);
         Assert.False(migrated.HistoryOcrIndexEnabled);

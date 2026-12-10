@@ -308,7 +308,7 @@ public sealed class SettingsView : UserControl
     private sealed record AspectChoice(string Label, int Width, int Height) { public override string ToString() => Label; }
 
     /// <summary>Records a shortcut combination and shows the current binding as key chips.</summary>
-    private sealed class HotkeyEditor
+    internal sealed class HotkeyEditor
     {
         private readonly CheckBox enabled;
         private readonly Button record;
@@ -332,7 +332,7 @@ public sealed class SettingsView : UserControl
         public event Action? Changed;
 
         public HotkeyEditor(string title, string description, bool isEnabled, uint initialModifiers, uint initialVirtualKey,
-            uint defaultModifiers, uint defaultVirtualKey)
+            uint defaultModifiers, uint defaultVirtualKey, bool showEnabled = true)
         {
             Title = title;
             this.defaultModifiers = defaultModifiers;
@@ -352,7 +352,7 @@ public sealed class SettingsView : UserControl
             message = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
 
             var row = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            row.Children.Add(enabled);
+            if (showEnabled) row.Children.Add(enabled);
             row.Children.Add(chips);
             row.Children.Add(record);
             row.Children.Add(reset);

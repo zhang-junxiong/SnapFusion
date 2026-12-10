@@ -97,23 +97,21 @@ public sealed partial class QuickEditWindow
             if (PresentationSource.FromVisual(box) is null || toolbarWorkArea.IsEmpty)
                 return [new CustomPopupPlacement(new Point(0, targetSize.Height), PopupPrimaryAxis.Horizontal)];
             var anchor = box.PointToScreen(new Point());
-            var dpiScale = VisualTreeHelper.GetDpi(box);
+            // WPF passes device-space target/child bounds to its custom placement
+            // callback and adds our offset directly to the target's screen position.
             return [new CustomPopupPlacement(PropertyPopupOffset(anchor, targetSize, popupSize, toolbarWorkArea,
-                dpiScale.DpiScaleX, dpiScale.DpiScaleY), PopupPrimaryAxis.Horizontal)];
+                selection: session.OutputBounds, preferAbove: toolbarGrowsUp), PopupPrimaryAxis.Horizontal)];
         };
         popup.Placement = PlacementMode.Custom;
     }
 
-    // WPF wants an offset local to the target in DIPs. Monitor bounds and the target origin
-    // are physical desktop pixels and may be negative on displays left of the primary.
-    internal static Point PropertyPopupOffset(Point anchor, Size target, Size popup, PixelRect work, double scaleX, double scaleY)
+    internal static Point PropertyPopupOffset(Point anchor, Size target, Size popup, PixelRect work,
+        double scaleX = 1, double scaleY = 1, PixelRect selection = default, bool preferAbove = false)
     {
-        double left = (work.X - anchor.X) / scaleX, right = (work.Right - anchor.X) / scaleX;
-        double top = (work.Y - anchor.Y) / scaleY, bottom = (work.Bottom - anchor.Y) / scaleY;
-        double below = bottom - target.Height, above = -top;
-        double y = below >= popup.Height || below >= above ? target.Height : -popup.Height;
-        return new Point(Math.Clamp(0, left, Math.Max(left, right - popup.Width)),
-            Math.Clamp(y, top, Math.Max(top, bottom - popup.Height)));
+        var control = new Rect(anchor.X, anchor.Y, target.Width * scaleX, target.Height * scaleY);
+        var placed = PlaceAdjacent(control, ScreenRect(selection), ScreenRect(work),
+            popup.Width * scaleX, popup.Height * scaleY, 0, preferAbove, alignRight: false);
+        return new Point((placed.X - anchor.X) / scaleX, (placed.Y - anchor.Y) / scaleY);
     }
 
     private void CommitNumber(Point screenPoint)

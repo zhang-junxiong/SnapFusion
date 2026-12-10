@@ -123,7 +123,9 @@ internal sealed class ManualStitchSession : IScrollWindowSession
             BuildState(current.Frames, new int[current.Offsets.Length], Push(current.Undo, current.Offsets), [], current.RawBytes, 0,
                 "已把全部接缝重置为无重叠。", token), cancellationToken);
 
-    public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken) => RunAsync((current, token) =>
+    public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken) => SnapshotAsync(cancellationToken);
+
+    public Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken) => RunAsync((current, token) =>
     {
         int height = ComposeHeight(current.Offsets);
         byte[] pixels = new byte[checked(height * width * 4)];

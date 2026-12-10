@@ -15,13 +15,16 @@ internal static class LocalRecognitionService
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeTextAsync(BitmapSource composite, CancellationToken token) =>
         RecognizeAsync(composite, WorkerOperation.Ocr, token);
 
+    internal static Task<IReadOnlyList<RecognitionItem>> RecognizeTextAsync(BitmapSource composite, string language, CancellationToken token) =>
+        RecognizeAsync(composite, WorkerOperation.Ocr, token, language: language);
+
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeHistoryTextAsync(BitmapSource composite, CancellationToken token) =>
         RecognizeAsync(composite, WorkerOperation.Ocr, token, background: true);
 
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeQrAsync(BitmapSource composite, CancellationToken token) =>
         RecognizeAsync(composite, WorkerOperation.DecodeQr, token);
 
-    private static async Task<IReadOnlyList<RecognitionItem>> RecognizeAsync(BitmapSource composite, WorkerOperation operation, CancellationToken token, bool background = false)
+    private static async Task<IReadOnlyList<RecognitionItem>> RecognizeAsync(BitmapSource composite, WorkerOperation operation, CancellationToken token, bool background = false, string language = "zh-Hans+en")
     {
         ArgumentNullException.ThrowIfNull(composite);
         token.ThrowIfCancellationRequested();
@@ -36,7 +39,7 @@ internal static class LocalRecognitionService
         try
         {
             using var worker = new WorkerClient();
-            var packet = await worker.RunAsync(new WorkerRequest(operation, width, height), pixels, token, background).ConfigureAwait(false);
+            var packet = await worker.RunAsync(new WorkerRequest(operation, width, height, Language: language), pixels, token, background).ConfigureAwait(false);
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -44,6 +47,7 @@ internal static class LocalRecognitionService
                     throw new InvalidOperationException(packet.Message.ErrorCode switch
                     {
                         "ModelUnavailable" or "RuntimeUnavailable" => "本地识别模型或运行库不可用，请重新解压完整安装包。",
+                        "UnsupportedLanguage" => "此识别语言不可用，请选择随应用提供的语言包。",
                         "MemoryLimit" or "InvalidInput" => "图片超出本地识别限制，请缩小选区后重试。",
                         _ => "本地识别未完成，请调整选区或图片清晰度后重试。"
                     });

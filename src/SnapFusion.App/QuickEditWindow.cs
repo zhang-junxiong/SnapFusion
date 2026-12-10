@@ -89,8 +89,9 @@ public sealed partial class QuickEditWindow : Window
     private readonly Rectangle inputBridge = new() { IsHitTestVisible = true };
     private PixelPoint? toolbarPosition;
     private PixelRect? toolbarAnchorSelection;
-    private PixelPoint toolbarAnchor;
-    private double toolbarAnchorScale;
+    private bool toolbarGrowsUp;
+    private readonly Grid commandRow = new();
+    private readonly StackPanel primaryActions = new() { Orientation = Orientation.Horizontal };
     private readonly Thumb toolbarGrip = new() { Width = 16, Height = ToolButtonSize, Cursor = Cursors.SizeAll, Margin = new Thickness(0, 0, 4, 0) };
     private readonly Rectangle previewWait = new() { Fill = Brushes.DarkSlateGray, Visibility = Visibility.Collapsed };
     private readonly TextBlock previewWaitLabel = new()
@@ -286,7 +287,7 @@ public sealed partial class QuickEditWindow : Window
         {
             if (IsOutputPending || finished) return;
             toolbarPosition = new(toolbarBounds.X + (int)Math.Round(args.HorizontalChange * scale),
-                toolbarBounds.Y + (int)Math.Round(args.VerticalChange * scale));
+                (toolbarGrowsUp ? toolbarBounds.Bottom : toolbarBounds.Y) + (int)Math.Round(args.VerticalChange * scale));
             RefreshLayout();
         };
         tools.Children.Add(toolbarGrip);
@@ -331,17 +332,21 @@ public sealed partial class QuickEditWindow : Window
         var advancedButton = ToolbarButton("高级编辑", "edit", () => _ = OpenAdvancedAsync());
         var closeButton = ToolbarButton("关闭", "close", CancelSession);
         closeButton.ToolTip = "放弃并关闭截图";
-        var deliveries = AddGroup();
-        deliveries.Children.Add(pinButton);
-        deliveries.Children.Add(copyButton);
-        deliveries.Children.Add(saveButton);
-        deliveries.Children.Add(advancedButton);
+        var primaryDivider = new Border { Width = 1, Height = 16, Margin = new Thickness(6, 0, 6, 0) };
+        primaryDivider.SetResourceReference(Border.BackgroundProperty, "BorderBrush");
+        primaryActions.Children.Add(primaryDivider);
+        foreach (var button in new[] { copyButton, pinButton, saveButton })
+        {
+            button.Width = 34;
+            primaryActions.Children.Add(button);
+        }
         outputButtons.AddRange([pinButton, copyButton, saveButton, advancedButton]);
         var utility = AddGroup();
+        utility.Children.Add(advancedButton);
         var recognitionEntry = ToolbarButton("识别", "scan", () => { CloseToolMenu(); EnterRecognition(); });
         recognitionEntry.Content = new TextBlock { Text = "识别", FontSize = 11 };
         recognitionEntry.ToolTip = "从当前选区提取文字或识别二维码";
-        deliveries.Children.Add(recognitionEntry); outputButtons.Add(recognitionEntry);
+        utility.Children.Add(recognitionEntry); outputButtons.Add(recognitionEntry);
         pinButton.ToolTip = "贴图（Ctrl+T）";
         copyButton.ToolTip = "复制（Enter / Ctrl+C）";
         saveButton.ToolTip = "保存（Ctrl+S）";
@@ -413,10 +418,14 @@ public sealed partial class QuickEditWindow : Window
         propertyStrip.Children.Add(deleteButton);
         propertyStrip.Children.Add(rangeLabel);
 
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition());
+        commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        commandRow.Children.Add(tools);
+        Grid.SetColumn(primaryActions, 1);
+        commandRow.Children.Add(primaryActions);
         var toolPanel = new StackPanel();
-        toolPanel.Children.Add(tools);
         toolPanel.Children.Add(toolMenu);
-        recognitionToolPanel = toolPanel; recognitionMainTools = tools;
+        recognitionToolPanel = toolPanel; recognitionMainTools = commandRow;
         propertyBand = new Border
         {
             Child = propertyStrip, Margin = new Thickness(3, 4, 3, 0), Padding = new Thickness(1, 4, 1, 0),
@@ -462,9 +471,14 @@ public sealed partial class QuickEditWindow : Window
             AutomationProperties.SetName(warning, "截图限制提示");
             toolPanel.Children.Add(warning);
         }
+        var toolbarContent = new DockPanel();
+        DockPanel.SetDock(commandRow, Dock.Top);
+        toolbarContent.Children.Add(commandRow);
+        toolbarContent.Children.Add(new ScrollViewer { Content = toolPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         toolbar = new Border
         {
-            Child = new ScrollViewer { Content = toolPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, BorderThickness = new Thickness(1),
+            Child = toolbarContent, BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(10), Padding = new Thickness(7, 5, 7, 5), Width = preferredToolbarWidth
         };
         UiTheme.SetThemeBrush(toolbar, Border.BackgroundProperty, "SurfaceBrush", Color.FromRgb(38, 40, 47));
@@ -773,7 +787,14 @@ public sealed partial class QuickEditWindow : Window
             int left = Math.Max(image.X, toolbarBounds.X), right = Math.Min(image.Right, toolbarBounds.Right);
             int top = toolbarBounds.Y >= image.Bottom ? image.Bottom : toolbarBounds.Bottom;
             int bottom = toolbarBounds.Y >= image.Bottom ? toolbarBounds.Y : image.Y;
-            if (right > left && bottom > top && bottom - top <= Math.Ceiling(16 * scale))
+            double maxGap = Math.Ceiling(16 * scale);
+            if (right > left && bottom > top && bottom - top <= maxGap)
+                return new(left, top, right - left, bottom - top);
+            top = Math.Max(image.Y, toolbarBounds.Y);
+            bottom = Math.Min(image.Bottom, toolbarBounds.Bottom);
+            left = toolbarBounds.X >= image.Right ? image.Right : toolbarBounds.Right;
+            right = toolbarBounds.X >= image.Right ? toolbarBounds.X : image.X;
+            if (bottom > top && right > left && right - left <= maxGap)
                 return new(left, top, right - left, bottom - top);
             return new(0, 0, 0, 0);
         }
@@ -914,21 +935,22 @@ public sealed partial class QuickEditWindow : Window
                 rangeLabel.MaxWidth = Math.Max(1, toolbar.Width - 36);
                 toolbar.MaxHeight = Math.Max(1, (monitor.WorkingArea.Height - margin * 2) / scale);
                 toolbar.Measure(new Size(toolbar.Width, toolbar.MaxHeight));
-                toolbarBounds = CalculateToolbarBounds(proposed, monitor.WorkingArea,
+                toolbarBounds = CalculateToolbarBounds(proposed, toolbarWorkArea,
                     (int)Math.Ceiling(toolbar.Width * scale), (int)Math.Ceiling(toolbar.DesiredSize.Height * scale),
-                    (int)Math.Round(ToolbarGap * scale), margin);
-                if (recognitionOpen || toolbarAnchorSelection != proposed || toolbarAnchorScale != scale)
+                    (int)Math.Round(ToolbarGap * scale), margin, toolbarAnchorSelection == proposed && toolbarGrowsUp);
+                if (toolbarPosition is { } position)
                 {
-                    toolbarAnchor = toolbarBounds.Origin;
-                    toolbarAnchorSelection = proposed;
-                    toolbarAnchorScale = scale;
+                    toolbarBounds = new PixelRect(position.X, toolbarGrowsUp ? position.Y - toolbarBounds.Height : position.Y,
+                        toolbarBounds.Width, toolbarBounds.Height).ClampInside(ToolbarAvailableArea(toolbarWorkArea, margin));
+                    toolbarPosition = new(toolbarBounds.X, toolbarGrowsUp ? toolbarBounds.Bottom : toolbarBounds.Y);
                 }
-                var position = toolbarPosition ?? toolbarAnchor;
-                toolbarBounds = new PixelRect(
-                    Math.Clamp(position.X, monitor.WorkingArea.X + margin, monitor.WorkingArea.Right - margin - toolbarBounds.Width),
-                    Math.Clamp(position.Y, monitor.WorkingArea.Y + margin, monitor.WorkingArea.Bottom - margin - toolbarBounds.Height),
-                    toolbarBounds.Width, toolbarBounds.Height);
-                if (toolbarPosition is not null) toolbarPosition = toolbarBounds.Origin;
+                else
+                {
+                    toolbarGrowsUp = toolbarBounds.Bottom <= proposed.Y;
+                    toolbarAnchorSelection = proposed;
+                }
+                DockPanel.SetDock(commandRow, toolbarGrowsUp ? Dock.Bottom : Dock.Top);
+                primaryActions.VerticalAlignment = toolbarGrowsUp ? VerticalAlignment.Bottom : VerticalAlignment.Top;
             }
             int left = Math.Min(Math.Min(selection.X, proposed.X), toolbarBounds.X);
             int top = Math.Min(Math.Min(selection.Y, proposed.Y), toolbarBounds.Y);
@@ -967,20 +989,6 @@ public sealed partial class QuickEditWindow : Window
             shapedRectangles = []; // Force the precise region after placement/layout.
         }
         finally { if (guard != 0) DeleteObject(guard); }
-    }
-
-    internal static PixelRect CalculateToolbarBounds(PixelRect selection, PixelRect workArea, int width, int height, int gap, int margin)
-    {
-        margin = Math.Clamp(margin, 0, Math.Min(workArea.Width, workArea.Height) / 4);
-        var available = new PixelRect(workArea.X + margin, workArea.Y + margin,
-            Math.Max(1, workArea.Width - margin * 2), Math.Max(1, workArea.Height - margin * 2));
-        width = Math.Clamp(width, 1, available.Width);
-        height = Math.Clamp(height, 1, available.Height);
-        int top = selection.Bottom + gap;
-        if (top + height > available.Bottom)
-            top = selection.Y - gap - height >= available.Y ? selection.Y - gap - height : available.Bottom - height;
-        return new PixelRect(Math.Clamp(selection.X, available.X, available.Right - width),
-            Math.Clamp(top, available.Y, available.Bottom - height), width, height);
     }
 
     private void LayoutContent()

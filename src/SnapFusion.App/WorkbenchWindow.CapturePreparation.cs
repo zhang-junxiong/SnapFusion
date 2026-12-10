@@ -10,8 +10,8 @@ public sealed partial class WorkbenchWindow
     private readonly record struct OverlayPlan(PixelRect Bounds, bool WindowBorders, int MagnifierScale,
         bool PickColor, int AspectWidth, int AspectHeight, WindowCaptureMargins Margins, WindowDetectionRules? Rules)
     {
-        internal CaptureOverlayWindow Create() => new(Bounds, WindowBorders, MagnifierScale, PickColor,
-            regionOnly: !PickColor, aspectWidth: AspectWidth, aspectHeight: AspectHeight, windowMargins: Margins) { DetectionRules = Rules };
+        internal CaptureOverlayWindow Create(Func<PixelPoint>? readCursor) => new(Bounds, WindowBorders, MagnifierScale, PickColor,
+            regionOnly: !PickColor, aspectWidth: AspectWidth, aspectHeight: AspectHeight, windowMargins: Margins, readCursor: readCursor) { DetectionRules = Rules };
     }
 
     private DispatcherOperation? idleCapturePreparation;
@@ -37,7 +37,7 @@ public sealed partial class WorkbenchWindow
             try
             {
                 idleCapturePlan = CaptureOverlayPlan(geometry.GetVirtualBounds(), false);
-                var candidate = idleCapturePlan.Create();
+                var candidate = idleCapturePlan.Create(captureCursor);
                 idleCaptureOverlay = candidate;
                 candidate.Closed += IdleOverlayClosed;
                 candidate.PrepareNativeSurface();

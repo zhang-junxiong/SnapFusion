@@ -82,6 +82,35 @@ public sealed class ImageDiffTests
         byte[] source=Solid(10,10,30,40,50),before=(byte[])source.Clone();using var cancel=new CancellationTokenSource();cancel.Cancel();
         Assert.Throws<OperationCanceledException>(()=>ImageDiff.Compare(source,10,10,source,10,10,new(),cancel.Token));Assert.Equal(before,source);
     }
+    [Theory]
+    [InlineData(ComparisonMode.SideBySide)] [InlineData(ComparisonMode.Overlay)]
+    [InlineData(ComparisonMode.Swipe)] [InlineData(ComparisonMode.Difference)]
+    public void OverlappingIgnoreRegionsFollowAWhenCanvasMoves(ComparisonMode mode)
+    {
+        byte[] a = Solid(4, 1, 20, 20, 20), b = Solid(4, 1, 20, 20, 20);
+        b[8] = 255;
+        var options = new ComparisonOptions(mode, ComparisonAlignment.Manual, OffsetX: -1,
+            IgnoredRegions: [new(-1, 0, 3, 1), new(1, 0, 1, 1), new(100, 0, 2, 1)]);
+        var result = ImageDiff.Compare(a, 4, 1, b, 4, 1, options, Token);
+        Assert.Equal(2, result.Metrics.ComparedPixels);
+        Assert.Equal(1, result.Metrics.ChangedPixels); // Unmasked A-only right edge.
+        if (mode == ComparisonMode.Difference)
+        {
+            Assert.Equal(result.Bgra32[8], result.Bgra32[10]); // Ignored delta is neutral.
+            Assert.Equal(new byte[] { 48, 48, 230, 255 }, result.Bgra32[16..]);
+        }
+    }
+
+    [Fact]
+    public void FullIgnoreRegionHasZeroComparedPixelsAndMaximumDelta()
+    {
+        var options = new ComparisonOptions(ComparisonMode.Difference, IgnoredRegions: [new(0, 0, 2, 1)]);
+        var metrics = ImageDiff.Compare(Solid(2, 1, 1, 2, 3), 2, 1, Solid(2, 1, 4, 5, 6), 2, 1, options, Token).Metrics;
+        Assert.Equal(0, metrics.ComparedPixels);
+        Assert.Equal(0, metrics.MaximumDelta);
+        Assert.Equal(0, metrics.ChangedPixels);
+        Assert.Throws<ArgumentException>(() => ImageRegistration.Resolve(2, 1, 2, 1, options with { IgnoredRegions = [new(0, 0, 0, 1)] }));
+    }
     private static byte[] Solid(int width,int height,byte r,byte g,byte b)
     {var pixels=new byte[width*height*4];for(int i=0;i<pixels.Length;i+=4){pixels[i]=b;pixels[i+1]=g;pixels[i+2]=r;pixels[i+3]=255;}return pixels;}
 }

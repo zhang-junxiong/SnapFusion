@@ -14,7 +14,7 @@ using SnapFusion.Worker.Protocol;
 namespace SnapFusion.App;
 
 /// <summary>Explicit, ephemeral OCR/QR operations over an already composed image.</summary>
-internal sealed class AdvancedToolsWindow : Window
+internal sealed partial class AdvancedToolsWindow : Window
 {
     private const string ImageLimitMessage = "图片超过离线处理上限（16,777,216 像素，单边不超过 16,384）。请先裁剪需要识别的区域。";
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
@@ -23,7 +23,15 @@ internal sealed class AdvancedToolsWindow : Window
     private readonly Func<BitmapSource, bool> pin;
     private readonly Func<BitmapSource, bool> useImage;
     private BitmapSource? input;
-    private readonly string? inputError;
+    private string? inputError;
+    private const string OutdatedMessage = "工作台图像已更改，旧预览和识别结果已清除。请刷新为最新编辑图像。";
+    private readonly Func<Action<BitmapSource>, CancellationToken, Task>? refreshSource;
+    private readonly Button refresh = new() { Content = "刷新为最新编辑图像", HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly TextBlock sourceLabel = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly TabControl tabs = new();
+    private readonly List<Button> sourceCommands = [];
+    private bool sourceOutdated, usingSource;
+    internal Func<BitmapSource, string, CancellationToken, Task<IReadOnlyList<RecognitionItem>>> OcrReader { get; set; } = LocalRecognitionService.RecognizeTextAsync;
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 12, 8) };
     private readonly TextBox ocrText = ResultBox("可编辑的 OCR 识别结果", false);
     private readonly ComboBox ocrLanguage = new() { MinWidth = 240, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 8) };
@@ -47,19 +55,13 @@ internal sealed class AdvancedToolsWindow : Window
     internal bool IsProcessing => busy;
     internal WindowWorkArea WorkAreaSizing { get; }
 
-    public AdvancedToolsWindow(BitmapSource? image, Func<BitmapSource, bool> pin, Func<BitmapSource, bool> useImage)
+    public AdvancedToolsWindow(BitmapSource? image, Func<BitmapSource, bool> pin, Func<BitmapSource, bool> useImage,
+        Func<Action<BitmapSource>, CancellationToken, Task>? refreshSource = null)
     {
         ArgumentNullException.ThrowIfNull(pin); ArgumentNullException.ThrowIfNull(useImage);
         this.pin = pin; this.useImage = useImage;
-        if (image is null) inputError = "当前没有图片。请先截图、导入或打开一张图片，再打开离线工具。二维码生成可以直接使用。";
-        else if (image.PixelWidth > 16384 || image.PixelHeight > 16384 || (long)image.PixelWidth * image.PixelHeight > WorkerWire.MaxPixels)
-            inputError = ImageLimitMessage;
-        else
-        {
-            input = image.IsFrozen ? image : (BitmapSource)image.CloneCurrentValue();
-            if (!input.IsFrozen) input.Freeze();
-            sourcePreview.Source = input;
-        }
+        this.refreshSource = refreshSource;
+        SetSource(image);
         Title = "SnapFusion · 离线文字与二维码"; Width = 1080; Height = 800; MinWidth = 920; MinHeight = 640;
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         AutomationProperties.SetName(status, "离线处理状态");
@@ -86,20 +88,16 @@ internal sealed class AdvancedToolsWindow : Window
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(70, GridUnitType.Star) });
         var sourcePanel = new DockPanel();
-        var sourceLabel = new TextBlock
-        {
-            Text = input is null ? inputError : $"待识别图片 · {input.PixelWidth} × {input.PixelHeight}",
-            ToolTip = "使用打开此窗口时的合成图片；后续编辑不会自动更新。",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
-        };
         DockPanel.SetDock(sourceLabel, Dock.Top); sourcePanel.Children.Add(sourceLabel);
-        var sourceFrame = UiLayout.Card(sourcePreview, new Thickness(8));
+        DockPanel.SetDock(refresh, Dock.Top); sourcePanel.Children.Add(refresh);
+        refresh.Margin = new Thickness(0, 0, 0, 8);
+        refresh.Click += async (_, _) => await StartOperationAsync(RefreshSourceAsync);
+        var sourceFrame = UiLayout.Card(CreateOcrPreview(), new Thickness(8));
         var generatedFrame = new Border { Child = qrPreview, Background = Brushes.White, BorderBrush = Brushes.LightGray,
             BorderThickness = new Thickness(1), Padding = new Thickness(8), CornerRadius = new CornerRadius(8), Visibility = Visibility.Collapsed };
         var imageHost = new Grid(); imageHost.Children.Add(sourceFrame); imageHost.Children.Add(generatedFrame); sourcePanel.Children.Add(imageHost);
-        sourcePreview.MaxHeight = 360;
         body.Children.Add(Scroll(sourcePanel));
-        var tabs = new TabControl(); Grid.SetColumn(tabs, 2); body.Children.Add(tabs);
+        Grid.SetColumn(tabs, 2); body.Children.Add(tabs);
         tabs.SizeChanged += (_, e) =>
         {
             ocrText.MaxHeight = decodedText.MaxHeight = Math.Clamp(e.NewSize.Height - 210, 100, 360);
@@ -108,18 +106,17 @@ internal sealed class AdvancedToolsWindow : Window
         tabs.Items.Add(new TabItem { Header = "文字识别", Content = Scroll(CreateOcrPanel()) });
         tabs.Items.Add(new TabItem { Header = "二维码识别", Content = Scroll(CreateDecodePanel()) });
         tabs.Items.Add(new TabItem { Header = "二维码生成", Content = Scroll(CreateGeneratePanel()) });
-        string sourceDescription = sourceLabel.Text ?? string.Empty;
         tabs.SelectionChanged += (_, _) =>
         {
             bool generating = tabs.SelectedIndex == 2;
             sourceFrame.Visibility = generating ? Visibility.Collapsed : Visibility.Visible;
             generatedFrame.Visibility = generating ? Visibility.Visible : Visibility.Collapsed;
-            sourceLabel.Text = generating ? "二维码预览" : sourceDescription;
-            sourceLabel.ToolTip = generating ? null : "使用打开此窗口时的合成图片；后续编辑不会自动更新。";
+            UpdateSourceLabel();
         };
         root.Children.Add(body); Content = root;
         WorkAreaSizing = new WindowWorkArea(this, _ => status.Text = "显示器工作区暂不可用，请手动调整窗口；处理结果已保留。");
-        ocrText.TextChanged += (_, _) => UpdateControls();
+        ocrText.TextChanged += (_, _) => { ClearOcrSelection(); UpdateControls(); };
+        ocrText.SelectionChanged += (_, _) => DrawOcrSelection();
         decodedText.TextChanged += (_, _) => UpdateControls();
         qrText.TextChanged += (_, _) =>
         {
@@ -134,7 +131,72 @@ internal sealed class AdvancedToolsWindow : Window
             CleanupTask = FinishClosedAsync();
         };
         status.Text = inputError ?? "就绪。";
-        UpdateByteCount(); UpdateControls();
+        UpdateSourceLabel(); UpdateByteCount(); UpdateControls();
+    }
+
+    private void SetSource(BitmapSource? image)
+    {
+        sourceOutdated = false;
+        input = null;
+        inputError = null;
+        if (image is null) inputError = "当前没有图片。请先截图或导入图片。二维码生成可以直接使用。";
+        else if (image.PixelWidth > 16384 || image.PixelHeight > 16384 || (long)image.PixelWidth * image.PixelHeight > WorkerWire.MaxPixels)
+            inputError = ImageLimitMessage;
+        else
+        {
+            input = image.IsFrozen ? image : image.CloneCurrentValue();
+            if (!input.IsFrozen) input.Freeze();
+        }
+        sourcePreview.Source = input;
+        previewPixels.Width = input?.PixelWidth ?? 1;
+        previewPixels.Height = input?.PixelHeight ?? 1;
+    }
+
+    internal void InvalidateSource()
+    {
+        if (closed) return;
+        if (usingSource) operation?.Cancel();
+        sourceOutdated = true;
+        input = null;
+        inputError = OutdatedMessage;
+        sourcePreview.Source = null;
+        ClearSourceResults();
+        status.Text = OutdatedMessage;
+        UpdateSourceLabel(); UpdateControls();
+    }
+
+    private void ClearSourceResults()
+    {
+        // Changing the source also expires text stored in the WPF undo buffers.
+        ocrText.IsUndoEnabled = decodedText.IsUndoEnabled = false;
+        ocrText.Clear(); decodedText.Clear();
+        ocrText.IsUndoEnabled = true;
+        ClearOcrSelection();
+    }
+
+    private void UpdateSourceLabel()
+    {
+        bool generating = tabs.SelectedIndex == 2;
+        sourceLabel.Text = generating ? "二维码预览" : input is null ? inputError : $"待识别图片 · {input.PixelWidth} × {input.PixelHeight}";
+        refresh.Visibility = !generating && refreshSource is not null ? Visibility.Visible : Visibility.Collapsed;
+        lineOverlay.Visibility = tabs.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async Task RefreshSourceAsync(CancellationToken token)
+    {
+        if (refreshSource is null) return;
+        try
+        {
+            await refreshSource(image =>
+            {
+                token.ThrowIfCancellationRequested();
+                ClearSourceResults();
+                SetSource(image);
+                UpdateSourceLabel();
+                status.Text = inputError ?? "已载入最新编辑图像。请重新识别。";
+            }, token);
+        }
+        catch (InvalidOperationException) { status.Text = "未取得最新编辑图像，请完成编辑后刷新重试。"; }
     }
 
     private UIElement CreateOcrPanel()
@@ -151,8 +213,8 @@ internal sealed class AdvancedToolsWindow : Window
         ocrLanguage.SelectionChanged += (_, _) => { if (!busy) { ocrText.Clear(); status.Text = "语言包已切换，点击开始文字识别重新处理。"; } };
         heading.Children.Add(new Label { Content = "识别语言", Target = ocrLanguage }); heading.Children.Add(ocrLanguage);
         var buttons = new WrapPanel();
-        AddCommand(buttons, "开始文字识别", RecognizeAsync);
-        copyOcr = AddCommand(buttons, "复制文字结果", token => CopyTextAsync(ocrText.Text, token));
+        AddCommand(buttons, "开始文字识别", RecognizeAsync, usesSource: true);
+        copyOcr = AddCommand(buttons, "复制文字结果", token => CopyTextAsync(ocrText.Text, token), usesSource: true);
         heading.Children.Add(buttons); heading.Children.Add(new Label { Content = "识别结果（可编辑）", Target = ocrText });
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading); panel.Children.Add(ocrText);
         return panel;
@@ -165,8 +227,8 @@ internal sealed class AdvancedToolsWindow : Window
         heading.Children.Add(new TextBlock { Text = "识别当前图片内的二维码", FontWeight = FontWeights.SemiBold });
         heading.Children.Add(new TextBlock { Text = "结果仅显示为文本，不会自动打开。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 12) });
         var buttons = new WrapPanel();
-        AddCommand(buttons, "识别二维码", DecodeAsync);
-        copyDecoded = AddCommand(buttons, "复制二维码文本", token => CopyTextAsync(decodedText.Text, token));
+        AddCommand(buttons, "识别二维码", DecodeAsync, usesSource: true);
+        copyDecoded = AddCommand(buttons, "复制二维码文本", token => CopyTextAsync(decodedText.Text, token), usesSource: true);
         heading.Children.Add(buttons); heading.Children.Add(new Label { Content = "二维码文本", Target = decodedText });
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading); panel.Children.Add(decodedText);
         return panel;
@@ -211,16 +273,18 @@ internal sealed class AdvancedToolsWindow : Window
         return panel;
     }
 
-    private Button AddCommand(Panel panel, string label, Func<CancellationToken, Task> action)
+    private Button AddCommand(Panel panel, string label, Func<CancellationToken, Task> action, bool usesSource = false)
     {
         var button = new Button { Content = label };
-        button.Click += async (_, _) => await StartOperationAsync(action);
+        button.Click += async (_, _) => await StartOperationAsync(action, usesSource);
+        if (usesSource) sourceCommands.Add(button);
         commands.Add(button); panel.Children.Add(button); return button;
     }
 
-    private Task StartOperationAsync(Func<CancellationToken, Task> action)
+    private Task StartOperationAsync(Func<CancellationToken, Task> action, bool usesSource = false)
     {
-        if (closed || busy) return Task.CompletedTask;
+        if (closed || busy || (usesSource && sourceOutdated)) return Task.CompletedTask;
+        usingSource = usesSource;
         return RegisteredUiOperation.Start(task => PendingOperation = task, () => RunAsync(action));
     }
 
@@ -237,7 +301,7 @@ internal sealed class AdvancedToolsWindow : Window
         if (closed || busy) return;
         busy = true; operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); UpdateControls();
         try { await action(operation.Token); }
-        catch (OperationCanceledException) { if (!closed) status.Text = "处理已取消。"; }
+        catch (OperationCanceledException) { if (!closed) status.Text = usingSource && sourceOutdated ? OutdatedMessage : "处理已取消。"; }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             if (!closed) status.Text = error switch
@@ -247,7 +311,7 @@ internal sealed class AdvancedToolsWindow : Window
                 _ => UiErrors.Describe(error)
             };
         }
-        finally { operation.Dispose(); operation = null; busy = false; if (!closed) UpdateControls(); }
+        finally { operation.Dispose(); operation = null; busy = usingSource = false; if (!closed) UpdateControls(); }
     }
 
     private bool RequireInput()
@@ -260,10 +324,19 @@ internal sealed class AdvancedToolsWindow : Window
     {
         if (!RequireInput()) return;
         ocrText.Clear(); status.Text = "正在本机识别文字…首次加载模型可能需要几秒。";
-        var packet = await RunImageAsync(WorkerOperation.Ocr, token);
-        if (!Accept(packet.Message)) return;
-        ocrText.Text = string.Join(Environment.NewLine, packet.Message.Lines?.Select(line => line.Text) ?? []);
-        status.Text = string.IsNullOrWhiteSpace(ocrText.Text) ? "未识别到文字。请检查图片清晰度或裁剪文字区域后重试。" : "文字识别完成。可直接编辑结果，核对后复制。";
+        string language = (ocrLanguage.SelectedItem as ComboBoxItem)?.Tag as string ?? "zh-Hans+en";
+        IReadOnlyList<RecognitionItem> result;
+        try { result = await OcrReader(input!, language, token); }
+        catch (InvalidOperationException error)
+        {
+            token.ThrowIfCancellationRequested();
+            status.Text = error.Message;
+            return;
+        }
+        token.ThrowIfCancellationRequested();
+        ocrText.Text = string.Join(Environment.NewLine, result.Select(line => line.Text));
+        SetOcrSelection(result);
+        status.Text = string.IsNullOrWhiteSpace(ocrText.Text) ? "未识别到文字。请检查图片清晰度或裁剪文字区域后重试。" : "文字识别完成。点击预览中的文字可选中对应行，也可直接编辑结果。";
     }
 
     private async Task DecodeAsync(CancellationToken token)
@@ -271,6 +344,7 @@ internal sealed class AdvancedToolsWindow : Window
         if (!RequireInput()) return;
         decodedText.Clear(); status.Text = "正在本机识别二维码…";
         var packet = await RunImageAsync(WorkerOperation.DecodeQr, token);
+        token.ThrowIfCancellationRequested();
         if (!Accept(packet.Message)) return;
         decodedText.Text = string.Join(Environment.NewLine + Environment.NewLine, packet.Message.QrTexts ?? []);
         status.Text = packet.Message.QrTexts is { Count: > 0 } texts ? $"已识别 {texts.Count} 个二维码。内容仅以纯文本显示。" : "当前图片中未找到二维码。";
@@ -376,9 +450,11 @@ internal sealed class AdvancedToolsWindow : Window
     {
         foreach (var button in commands) button.IsEnabled = !closed && !busy;
         foreach (var button in qrOutputCommands) button.IsEnabled = !closed && !busy && generated is not null;
-        if (copyOcr is not null) copyOcr.IsEnabled = !closed && !busy && !string.IsNullOrWhiteSpace(ocrText.Text);
-        if (copyDecoded is not null) copyDecoded.IsEnabled = !closed && !busy && !string.IsNullOrWhiteSpace(decodedText.Text);
-        qrText.IsEnabled = !closed && !busy; ocrText.IsReadOnly = busy;
+        if (sourceOutdated) foreach (var button in sourceCommands) button.IsEnabled = false;
+        if (copyOcr is not null) copyOcr.IsEnabled = !sourceOutdated && !closed && !busy && !string.IsNullOrWhiteSpace(ocrText.Text);
+        if (copyDecoded is not null) copyDecoded.IsEnabled = !sourceOutdated && !closed && !busy && !string.IsNullOrWhiteSpace(decodedText.Text);
+        refresh.IsEnabled = !closed && !busy;
+        qrText.IsEnabled = !closed && !busy; ocrText.IsReadOnly = busy || sourceOutdated;
         ocrLanguage.IsEnabled = !closed && !busy;
         cancel.IsEnabled = !closed && busy;
     }

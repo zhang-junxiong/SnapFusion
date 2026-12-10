@@ -106,17 +106,23 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
 
     public async Task<BitmapSource> FinishAsync(CancellationToken cancellationToken = default)
     {
-        try
-        {
-            var result = await ExchangeAsync(new(WorkerOperation.ScrollFinish), ReadOnlyMemory<byte>.Empty, cancellationToken).ConfigureAwait(false);
-            if (result.Message.Width != Progress.Width || result.Message.Height != Progress.Height)
-            {
-                CryptographicOperations.ZeroMemory(result.Pixels);
-                throw new InvalidOperationException("长截图完整结果尺寸无效，当前工作台图片仍保留。请重新开始。");
-            }
-            return ReadImage(result);
-        }
+        try { return await ExportAsync(WorkerOperation.ScrollFinish, cancellationToken).ConfigureAwait(false); }
         finally { await DisposeAsync().ConfigureAwait(false); }
+    }
+
+    public Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken) =>
+        ExportAsync(WorkerOperation.ScrollSnapshot, cancellationToken);
+
+    private async Task<BitmapSource> ExportAsync(WorkerOperation operation, CancellationToken token)
+    {
+        var result = await ExchangeAsync(new(operation), ReadOnlyMemory<byte>.Empty, token).ConfigureAwait(false);
+        if (result.Message.Width != Progress.Width || result.Message.Height != Progress.Height)
+        {
+            CryptographicOperations.ZeroMemory(result.Pixels);
+            await DisposeAsync().ConfigureAwait(false);
+            throw new InvalidDataException("长截图完整结果尺寸无效，请重新开始。");
+        }
+        return ReadImage(result);
     }
 
     private async Task<WorkerPacket<WorkerResponse>> ExchangeAsync(WorkerRequest request, ReadOnlyMemory<byte> pixels, CancellationToken token)
@@ -129,7 +135,7 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
         {
             using var cancellation = deadline.Token.Register(Kill);
             await WorkerWire.WriteAsync(process.StandardInput.BaseStream, request, pixels, deadline.Token).ConfigureAwait(false);
-            int payloadLimit = request.Operation == WorkerOperation.ScrollFinish ? WorkerWire.MaxPayloadBytes : 320 * 640 * 4;
+            int payloadLimit = request.Operation is WorkerOperation.ScrollFinish or WorkerOperation.ScrollSnapshot ? WorkerWire.MaxPayloadBytes : 320 * 640 * 4;
             var packet = await WorkerWire.ReadAsync<WorkerResponse>(process.StandardOutput.BaseStream, deadline.Token, payloadLimit).ConfigureAwait(false);
             if (!packet.Message.Success)
                 throw new InvalidDataException("SCROLL_WORKER_FAILED");

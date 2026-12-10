@@ -9,6 +9,7 @@ public sealed partial class CaptureOverlayWindow
     private enum WindowRequest { Click, Confirm, Fine }
     private PixelPoint? requestPoint, finePoint;
     private WindowRequest windowRequest;
+    private long requestedPointerRevision;
     private WindowCandidate? preferredAtClick;
     private PixelRect? tabbedBounds;
     private WindowCandidate? fineRoot;
@@ -68,6 +69,7 @@ public sealed partial class CaptureOverlayWindow
     private void RequestAtPointer(WindowRequest request)
     {
         requestPoint = cursor;
+        requestedPointerRevision = pointerRevision;
         windowRequest = request;
         preferredAtClick = tabbedCandidate is not null && candidates.Count > candidateIndex
             ? candidates[candidateIndex] : null;
@@ -96,9 +98,14 @@ public sealed partial class CaptureOverlayWindow
         requestPoint = null;
         var atPoint = found.Select(c => c with { Bounds = c.Bounds.Intersect(frozenFrame.Bounds) })
             .Where(c => c.Bounds.Contains(point)).ToArray();
-        var target = atPoint.FirstOrDefault(c => c == preferredAtClick) ??
-            atPoint.FirstOrDefault(c => !c.IsChild) ?? atPoint.FirstOrDefault();
-        CommitWindowBounds(target is null ? null : WindowOutputBounds(target), point);
+        // Tab after a click must cycle the released window's own children, even
+        // when its lookup completed after the pointer had already moved elsewhere.
+        DropFineCandidates();
+        tabbedCandidate = preferredAtClick?.Handle;
+        tabbedBounds = preferredAtClick?.Bounds;
+        lastQueriedPoint = cursor == point ? point : null;
+        SetCandidateSnapshot(IncludeFineCandidates(atPoint, point));
+        CommitWindowBounds(candidates.Count == 0 ? null : WindowOutputBounds(candidates[candidateIndex]), point);
     }
 
     private void CommitWindowBounds(PixelRect? bounds, PixelPoint point)

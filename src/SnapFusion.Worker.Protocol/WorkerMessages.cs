@@ -4,7 +4,7 @@ using SnapFusion.Compare;
 
 namespace SnapFusion.Worker.Protocol;
 
-public enum WorkerOperation { Ocr = 1, DecodeQr = 2, GenerateQr = 3, ScrollBegin = 4, ScrollAppend = 5, ScrollFinish = 6, Compare = 7, ScrollUndo = 8 }
+public enum WorkerOperation { Ocr = 1, DecodeQr = 2, GenerateQr = 3, ScrollBegin = 4, ScrollAppend = 5, ScrollFinish = 6, Compare = 7, ScrollUndo = 8, ScrollSnapshot = 9 }
 public sealed record WorkerRequest(WorkerOperation Operation, int Width = 0, int Height = 0,
     string Language = "zh-Hans+en", string? Text = null, int? HeaderRows = null, int? FooterRows = null,
     int SecondWidth = 0, int SecondHeight = 0, ComparisonOptions? Comparison = null);
@@ -75,7 +75,7 @@ public static class WorkerWire
             if(request.Operation==WorkerOperation.Compare)ValidateComparison(request,pixelLength);
             else if (request.Operation is WorkerOperation.Ocr or WorkerOperation.DecodeQr or WorkerOperation.ScrollBegin or WorkerOperation.ScrollAppend)
                 ValidateImage(request.Width, request.Height, pixelLength);
-            else if (request.Operation is not (WorkerOperation.GenerateQr or WorkerOperation.ScrollFinish or WorkerOperation.ScrollUndo) || request.Width != 0 || request.Height != 0 || pixelLength != 0)
+            else if (request.Operation is not (WorkerOperation.GenerateQr or WorkerOperation.ScrollFinish or WorkerOperation.ScrollUndo or WorkerOperation.ScrollSnapshot) || request.Width != 0 || request.Height != 0 || pixelLength != 0)
                 throw new InvalidDataException("INVALID_OPERATION");
         }
         if (message is WorkerResponse response)

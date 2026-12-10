@@ -35,6 +35,7 @@ public sealed partial class WorkbenchWindow : Window
     private readonly HotkeyService recoverHotkeys = new();
     private readonly PinManager pins;
     private readonly ICaptureProvider captureProvider;
+    private readonly Func<PixelPoint>? captureCursor;
     private readonly DisplayGeometryService geometry = new();
     private readonly AppSettingsStore settingsStore;
     private readonly string dataDirectory;
@@ -125,9 +126,10 @@ public sealed partial class WorkbenchWindow : Window
     public WorkbenchWindow(bool exitOnClose = true, string? dataDirectory = null)
         : this(exitOnClose, dataDirectory, new GdiCaptureProvider()) { }
 
-    internal WorkbenchWindow(bool exitOnClose, string? dataDirectory, ICaptureProvider captureProvider)
+    internal WorkbenchWindow(bool exitOnClose, string? dataDirectory, ICaptureProvider captureProvider, Func<PixelPoint>? captureCursor = null)
     {
         this.captureProvider = captureProvider ?? throw new ArgumentNullException(nameof(captureProvider));
+        this.captureCursor = captureCursor;
         this.exitOnClose = exitOnClose;
         persistenceEnabled = exitOnClose || dataDirectory is not null;
         this.dataDirectory = dataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnapFusion");
@@ -237,7 +239,11 @@ public sealed partial class WorkbenchWindow : Window
         header.Children.Add(moreTools);
         var warningRow = new DockPanel();
         var fixHotkeys = new Button { Content = "更换快捷键", MinHeight = 28, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(12, 0, 0, 0) };
-        fixHotkeys.Click += (_, _) => OpenSettings(1);
+        fixHotkeys.Click += (_, _) =>
+        {
+            if (CaptureShortcutUnavailable) _ = GuardAsync(() => RunTrayCaptureAsync(chooseMode: true));
+            else OpenSettings(1);
+        };
         DockPanel.SetDock(fixHotkeys, Dock.Right); warningRow.Children.Add(fixHotkeys); warningRow.Children.Add(hotkeyWarning);
         hotkeyBanner.Child = warningRow;
         UiTheme.SetThemeBrush(hotkeyBanner, Border.BackgroundProperty, "SurfaceAltBrush", Colors.WhiteSmoke);
@@ -407,7 +413,8 @@ public sealed partial class WorkbenchWindow : Window
         if (loaded.WarningCode is not null) status.Text += loaded.IsReadOnly ? " 检测到较新配置，当前仅供读取，保存设置已禁用。" : " 配置已恢复或迁移；无法恢复时使用默认值，原异常文件保留。";
         try
         {
-            tray = new TrayService(() => _ = GuardAsync(() => CaptureAsync(true)), ShowWorkbench, Exit);
+            tray = new TrayService(() => _ = GuardAsync(() => RunTrayCaptureAsync()), ShowWorkbench, Exit);
+            tray.AddMenuAction("托盘截图方式与快捷键…", () => _ = GuardAsync(() => RunTrayCaptureAsync(chooseMode: true)));
             tray.AddMenuAction("剪贴板贴图", () => _ = GuardAsync(PinClipboardContentAsync));
             tray.AddMenuAction("快截复制", () => _ = GuardAsync(CaptureToClipboardAsync));
             tray.AddMenuAction("重截上次区域", () => _ = GuardAsync(RepeatLastRegionAsync));
@@ -572,7 +579,7 @@ public sealed partial class WorkbenchWindow : Window
     internal async Task CaptureAsync(bool selectRegion, PixelRect? target = null, bool pickColor = false, Func<bool>? confirm = null, bool inlineOutput = false,
         bool repeatLastRegion = false, bool copyOnRelease = false, RegionCaptureRequest? regionRequest = null)
     {
-        if (exiting || regionLibraryOpen) return;
+        if (exiting || regionLibraryOpen || trayCaptureChoice is not null) return;
         if (capturing)
         {
             if (selectRegion && !pickColor && target is null && activeQuickEdit is { CanResumeEditing: true } quick)
@@ -617,7 +624,7 @@ public sealed partial class WorkbenchWindow : Window
             token.ThrowIfCancellationRequested();
             var plan = CaptureOverlayPlan(bounds, pickColor);
             preparedCapture = !pickColor && target is null ? TakeIdleCaptureOverlay(plan) : null;
-            preparedCapture ??= plan.Create();
+            preparedCapture ??= plan.Create(captureCursor);
             overlay = preparedCapture;
             preparedCapture.Closed += (sender, _) =>
             {
@@ -932,13 +939,14 @@ public sealed partial class WorkbenchWindow : Window
         if (exiting) return;
         if (advancedWindow is not null) { advancedWindow.Activate(); return; }
         if (image is null) { Open(null); return; }
-        await OutputCurrentAsync((bitmap, _, _) => { Open(bitmap); return Task.FromResult(true); }, acknowledge: false);
+        await OutputCurrentAsync((bitmap, _, _) => { Open(bitmap); return Task.FromResult(true); }, acknowledge: false, requireCurrent: true);
         void Open(BitmapSource? bitmap)
         {
             if (exiting) return;
             advancedWindow = new AdvancedToolsWindow(bitmap,
                 result => { if (exiting) return false; pins.Create(result); RecordOutput(result, Guid.NewGuid(), "other"); return true; },
-                result => { if (exiting || !ConfirmReplace()) return false; SetImage(result, kind: "other"); ShowWorkbench(); return true; }) { Owner = this };
+                result => { if (exiting || !ConfirmReplace()) return false; SetImage(result, kind: "other"); ShowWorkbench(); return true; },
+                RefreshToolImageAsync) { Owner = this };
             var opened = advancedWindow;
             opened.Closed += (_, _) =>
             {
@@ -968,11 +976,25 @@ public sealed partial class WorkbenchWindow : Window
         if (image is null) { status.Text = "请先截图或导入需要说明的图片。"; return Task.CompletedTask; }
         return OutputCurrentAsync((bitmap, _, _) =>
         {
-            attachmentWindow = new BugAttachmentWindow(bitmap);
+            attachmentWindow = new BugAttachmentWindow(bitmap, RefreshToolImageAsync);
             attachmentWindow.Closed += (_, _) => attachmentWindow = null;
             attachmentWindow.Show(); status.Text = "已打开所选版本的问题附件。";
             return Task.FromResult(true);
-        }, acknowledge: false);
+        }, acknowledge: false, requireCurrent: true);
+    }
+
+    private async Task RefreshToolImageAsync(Action<BitmapSource> accept, CancellationToken token)
+    {
+        if (IsOutputPending) throw new InvalidOperationException("工作台正在合成图片，请稍后刷新。");
+        bool accepted = false;
+        await OutputCurrentAsync((bitmap, _, _) =>
+        {
+            accept(bitmap);
+            accepted = true;
+            return Task.FromResult(true);
+        }, acknowledge: false, requireCurrent: true, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        if (!accepted) throw new InvalidOperationException("未取得最新编辑图像，请刷新重试。");
     }
 
     private async Task StartRecordingAsync(bool window)
@@ -1369,10 +1391,11 @@ public sealed partial class WorkbenchWindow : Window
         return OutputCurrentAsync(async (bitmap, _, _) => { await copy(bitmap); return true; });
     }
 
-    private Task OutputCurrentAsync(Func<BitmapSource, PixelPoint?, CancellationToken, Task<bool>> output, bool acknowledge = true)
+    private Task OutputCurrentAsync(Func<BitmapSource, PixelPoint?, CancellationToken, Task<bool>> output, bool acknowledge = true,
+        bool requireCurrent = false, CancellationToken cancellationToken = default)
     {
         if (image is null || exiting || IsOutputPending) return Task.CompletedTask;
-        return TrackOutputAsync(operation => RunCurrentOutputAsync(output, acknowledge, operation));
+        return TrackOutputAsync(operation => RunCurrentOutputAsync(output, acknowledge, operation, requireCurrent), cancellationToken);
     }
 
     private async Task TrackOutputAsync(Func<CancellationTokenSource, Task> action, CancellationToken cancellationToken = default)
@@ -1386,7 +1409,7 @@ public sealed partial class WorkbenchWindow : Window
         finally { pendingOutputs.Remove(operation); cleanup.TrySetResult(); }
     }
 
-    private async Task RunCurrentOutputAsync(Func<BitmapSource, PixelPoint?, CancellationToken, Task<bool>> output, bool acknowledge, CancellationTokenSource operation)
+    private async Task RunCurrentOutputAsync(Func<BitmapSource, PixelPoint?, CancellationToken, Task<bool>> output, bool acknowledge, CancellationTokenSource operation, bool requireCurrent)
     {
         outputCancellation = operation; UpdateOutputButtons();
         var currentEditor = editor;
@@ -1412,6 +1435,11 @@ public sealed partial class WorkbenchWindow : Window
             var bitmap = await rendering;
             operation.Token.ThrowIfCancellationRequested();
             if (exiting) return;
+            if (requireCurrent && (!ReferenceEquals(currentEditor, editor) || revision != editRevision || editor?.HasPendingEdits == true))
+            {
+                status.Text = "合成期间图像已更改，请完成编辑后重试。";
+                return;
+            }
             if (!await output(bitmap, origin, operation.Token))
             { if (!exiting) status.Text = "已取消输出，当前图片保留。"; return; }
             if (!acknowledge) return;
@@ -1491,6 +1519,7 @@ public sealed partial class WorkbenchWindow : Window
         captureSessionId = sessionId ?? Guid.NewGuid(); sourceKind = kind;
         sourceApplication = sourceApp;
         editRevision = exportedRevision = 0;
+        InvalidateToolImages();
         unsavedCapture = sessionId is null && kind is "capture" or "other";
         next.Document.Changed += OnEditorDocumentChanged;
         emptyState.Visibility = Visibility.Collapsed;
@@ -1505,6 +1534,13 @@ public sealed partial class WorkbenchWindow : Window
         // Only the current document may change this session's revision or pending history.
         if (exiting || !ReferenceEquals(sender, editor?.Document)) return;
         editRevision++; history.InvalidatePending(captureSessionId);
+        InvalidateToolImages();
+    }
+
+    private void InvalidateToolImages()
+    {
+        advancedWindow?.InvalidateSource();
+        attachmentWindow?.InvalidateSource();
     }
 
     internal EditorView? Editor => editor;

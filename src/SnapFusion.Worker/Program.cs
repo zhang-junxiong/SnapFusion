@@ -77,11 +77,12 @@ internal static class Program
         {
             var packet = await WorkerWire.ReadAsync<WorkerRequest>(input);
             request = packet.Message;
-            if (request.Operation == WorkerOperation.ScrollFinish)
+            if (request.Operation is WorkerOperation.ScrollFinish or WorkerOperation.ScrollSnapshot)
             {
                 var result = stitcher.Export();
                 await WorkerWire.WriteAsync(output, new WorkerResponse(true, Width: result.Width, Height: result.Height, Scroll: current), result.Bgra32);
-                return 0;
+                if (request.Operation == WorkerOperation.ScrollFinish) return 0;
+                continue;
             }
             var appended = request.Operation switch
             {

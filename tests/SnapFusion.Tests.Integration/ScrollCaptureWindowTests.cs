@@ -456,7 +456,15 @@ public sealed class ScrollCaptureWindowTests
             Named<TextBox>(window, "固定左侧像素列数").Text = "7";
             Named<TextBox>(window, "固定右侧像素列数").Text = "5";
             await Click(window, "应用设置并开始"); await Click(window, "手动添加当前画面");
-            await Click(window, "撤回最后一段"); offset = 24;
+            await Click(window, "撤回最后一段");
+            Assert.Contains("67–95 列", Named<TextBlock>(window, "恢复拼接指引").Text);
+            var strip = Assert.IsAssignableFrom<BitmapSource>(Named<Image>(window, "上次成功位置的图像对照").Source);
+            byte[] expectedStrip = new byte[29 * strip.PixelHeight * 4], actualStrip = new byte[expectedStrip.Length];
+            var initial = Viewport(0);
+            for (int row = 0; row < initial.Height; row++)
+                Buffer.BlockCopy(initial.Bgra32, row * initial.Stride + 66 * 4, expectedStrip, row * 29 * 4, 29 * 4);
+            strip.CopyPixels(actualStrip, 29 * 4, 0); Assert.Equal(expectedStrip, actualStrip);
+            offset = 24;
             await Click(window, "手动添加当前画面"); await Click(window, "完成回编辑器");
             Assert.NotNull(output); Assert.Equal((124, 57), (output.PixelWidth, output.PixelHeight));
             var expected = Viewport(0, 124);
@@ -465,6 +473,81 @@ public sealed class ScrollCaptureWindowTests
             Assert.Equal(expected.Bgra32, actual);
         }
         finally { await Close(window); }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task RejectedSeamShowsAcceptedPixelsAndSavesBeforeRetryOnBothAxes(bool horizontal) => OnSta(async () =>
+    {
+        CaptureFrame Viewport(int offset)
+        {
+            var frame = Frame(offset);
+            if (!horizontal) return frame;
+            var pixels = new byte[frame.Bgra32.Length];
+            for (int y = 0; y < frame.Height; y++)
+            for (int x = 0; x < frame.Width; x++)
+                Buffer.BlockCopy(frame.Bgra32, y * frame.Stride + x * 4, pixels, (x * frame.Height + y) * 4, 4);
+            return new(new(0, 0), frame.Height, frame.Width, frame.Height * 4, pixels);
+        }
+
+        string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"SnapFusion-scroll-{Guid.NewGuid():N}.png");
+        int offset = 40;
+        BitmapSource? finished = null;
+        var window = new ScrollCaptureWindow(Viewport(0), image => finished = image, new(
+            async (frame, detect, top, bottom, token) => new RealSession(await ScrollWorkerSession.StartAsync(frame, detect, top, bottom, token)),
+            _ => Task.FromResult(Viewport(offset)), _ => Task.FromResult(new ScrollStepResult(true)))
+        { ChooseSavePath = _ => path });
+        try
+        {
+            window.Show(); await Idle();
+            if (horizontal) Descendants<CheckBox>(window).Single(c => c.Content.ToString()!.StartsWith("横向长截图")).IsChecked = true;
+            Descendants<CheckBox>(window).Single(c => c.Content.ToString()!.StartsWith("保守检测")).IsChecked = false;
+            await Click(window, "应用设置并开始");
+            await Click(window, "手动添加当前画面");
+            offset = 220;
+            await Click(window, "手动添加当前画面");
+            string unit = horizontal ? "列" : "行";
+            var hint = Named<TextBlock>(window, "恢复拼接指引");
+            Assert.Contains("第 2 帧", hint.Text);
+            Assert.Contains($"108–140 {unit}", hint.Text);
+            Assert.Contains(horizontal ? "左半部" : "上半部", hint.Text);
+            var actualStrip = Assert.IsAssignableFrom<BitmapSource>(Named<Image>(window, "上次成功位置的图像对照").Source);
+            Assert.Equal(horizontal ? (33, 64) : (64, 33), (actualStrip.PixelWidth, actualStrip.PixelHeight));
+            var sample = Frame(107, 33);
+            byte[] stripPixels = new byte[sample.Bgra32.Length];
+            actualStrip.CopyPixels(stripPixels, actualStrip.PixelWidth * 4, 0);
+            for (int row = 0; row < sample.Height; row++)
+            for (int column = 0; column < sample.Width; column++)
+            {
+                int source = (row * sample.Width + column) * 4;
+                int dest = horizontal ? (column * sample.Height + row) * 4 : source;
+                Assert.True(sample.Bgra32.AsSpan(source, 4).SequenceEqual(stripPixels.AsSpan(dest, 4)));
+            }
+            await Click(window, "保存已接部分…");
+            using (var saved = System.IO.File.OpenRead(path))
+            {
+                var image = new PngBitmapDecoder(saved, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad).Frames[0];
+                var screen = ScrollAxis.ToScreen(image, horizontal);
+                var bgra = new FormatConvertedBitmap(screen, PixelFormats.Bgra32, null, 0);
+                byte[] pixels = new byte[bgra.PixelWidth * bgra.PixelHeight * 4];
+                bgra.CopyPixels(pixels, bgra.PixelWidth * 4, 0);
+                Assert.Equal(Frame(0, 140).Bgra32, pixels);
+            }
+            Assert.Null(finished);
+            offset = 60;
+            await Click(window, "手动添加当前画面");
+            Assert.Contains("重叠已恢复", Status(window)); Assert.Contains($"匹配 80 {unit}", Status(window));
+            Assert.Contains($"新增 20 {unit}", Status(window));
+            Assert.False(hint.IsVisible);
+            await Click(window, "完成回编辑器");
+            Assert.NotNull(finished); Assert.Equal(horizontal ? (160, 64) : (64, 160), (finished.PixelWidth, finished.PixelHeight));
+        }
+        finally
+        {
+            await Close(window);
+            System.IO.File.Delete(path);
+        }
     });
 
     [Fact]
@@ -496,6 +579,7 @@ public sealed class ScrollCaptureWindowTests
         public Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken) => inner.AppendAsync(frame, cancellationToken);
         public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken) => inner.FinishAsync(cancellationToken);
         public Task<ScrollProgress> UndoLastAppendAsync(CancellationToken token) => inner.UndoLastAppendAsync(token);
+        public Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken) => inner.SnapshotAsync(cancellationToken);
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 
@@ -527,6 +611,10 @@ public sealed class ScrollCaptureWindowTests
         public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested(); FinishCalls++; return Task.FromResult(Output);
+        }
+        public Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(Output);
         }
         public async ValueTask DisposeAsync()
         {

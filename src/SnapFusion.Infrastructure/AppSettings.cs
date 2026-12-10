@@ -1,6 +1,10 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SnapFusion.Infrastructure;
+
+[JsonConverter(typeof(JsonStringEnumConverter<TrayCaptureMode>))]
+public enum TrayCaptureMode { Copy, Annotate }
 
 public sealed record AppSettings
 {
@@ -9,6 +13,7 @@ public sealed record AppSettings
     public bool CaptureHotkeyEnabled { get; init; } = true;
     public uint CaptureModifiers { get; init; } = 6;
     public uint CaptureKey { get; init; } = 0x41;
+    public TrayCaptureMode? TrayCapture { get; init; }
     public bool IncludeWindowBorders { get; init; }
     public int WindowShadowLeft { get; init; }
     public int WindowShadowTop { get; init; }
@@ -47,6 +52,7 @@ public sealed record AppSettings
 
     public void Validate()
     {
+        if (TrayCapture is { } mode && !Enum.IsDefined(mode)) throw new InvalidDataException("托盘截图方式无效。");
         if (SchemaVersion != CurrentSchemaVersion) throw new InvalidDataException("不支持的配置版本。");
         if (MagnifierScale is < 2 or > 16) throw new InvalidDataException("放大镜倍率应为 2–16。");
         if (WindowShadowLeft is < 0 or > 512 || WindowShadowTop is < 0 or > 512 ||

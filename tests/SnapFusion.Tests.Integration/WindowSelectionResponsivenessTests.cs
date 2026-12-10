@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Windows.Input;
 using System.IO;
 using SnapFusion.App;
 using SnapFusion.App.Services;
@@ -41,6 +42,7 @@ public sealed class WindowSelectionResponsivenessTests
                 gate.TrySetResult();
                 await G02TestSupport.UntilAsync(() => !Field<bool>(overlay, "queryPending"), token);
                 Assert.Equal<PixelRect?>(AppA.Bounds, overlay.SelectedBounds);
+                Assert.Equal(new[] { ChildA, AppA }, overlay.CandidateSnapshot);
             }
             finally { gate.TrySetResult(); overlay.Close(); }
         }, TestContext.Current.CancellationToken, null);
@@ -99,6 +101,129 @@ public sealed class WindowSelectionResponsivenessTests
                 }
             }
             finally { reply.TrySetResult([]); overlay.Close(); }
+        }, TestContext.Current.CancellationToken, null);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ReturningToTheChildBeforeTheNextTimerTickRequiresAFreshClickHit(bool returnBeforeReply) =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token, _) =>
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var replacement = new WindowCandidate(105, new(45, 35, 105, 95), false);
+            int calls = 0;
+            var overlay = Window(point =>
+            {
+                Assert.Equal(PointA, point);
+                if (Interlocked.Increment(ref calls) > 1) return [replacement];
+                entered.TrySetResult();
+                release.Task.WaitAsync(TimeSpan.FromSeconds(4), token).GetAwaiter().GetResult();
+                return [ChildA, AppA];
+            });
+            try
+            {
+                var query = typeof(CaptureOverlayWindow).GetMethod("QueryCandidatesAsync", Private)!
+                    .CreateDelegate<Func<PixelPoint, Task>>(overlay);
+                var stale = query(PointA);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(2), token);
+                Run(overlay, "UpdatePointerPosition", new PixelPoint(180, 140));
+                if (!returnBeforeReply)
+                {
+                    release.TrySetResult();
+                    await stale;
+                    Assert.Equal(AppA, Assert.Single(overlay.CandidateSnapshot));
+                }
+                Run(overlay, "UpdatePointerPosition", PointA);
+                Run(overlay, "RequestWindowSelection", false);
+                release.TrySetResult();
+                await G02TestSupport.UntilAsync(() => !Field<bool>(overlay, "queryPending"), token);
+                Assert.Equal(2, calls);
+                Assert.Equal<PixelRect?>(replacement.Bounds, overlay.SelectedBounds);
+            }
+            finally { release.TrySetResult(); overlay.Close(); }
+        }, TestContext.Current.CancellationToken, null);
+
+    [Fact]
+    public Task CrossingANativeChildEdgeKeepsOnlyTheRootUntilTheSiblingIsResolved() =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token, _) =>
+        {
+            var siblingPoint = new PixelPoint(161, 58);
+            var sibling = new WindowCandidate(103, new(145, 40, 60, 55), true);
+            var overlay = Window(p => p == PointA ? [ChildA, AppA] : [sibling, AppA]);
+            try
+            {
+                var query = typeof(CaptureOverlayWindow).GetMethod("QueryCandidatesAsync", Private)!
+                    .CreateDelegate<Func<PixelPoint, Task>>(overlay);
+                await query(PointA).WaitAsync(TimeSpan.FromSeconds(2), token);
+                Run(overlay, "UpdatePointerPosition", siblingPoint);
+                Assert.True(Field<bool>(overlay, "boundaryLookupNeeded"));
+                Assert.Equal(AppA, Assert.Single(overlay.CandidateSnapshot));
+                await query(siblingPoint).WaitAsync(TimeSpan.FromSeconds(2), token);
+                Assert.Equal(new[] { sibling, AppA }, overlay.CandidateSnapshot);
+            }
+            finally { overlay.Close(); }
+        }, TestContext.Current.CancellationToken, null);
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public Task ManualDragOwnsItsBoundsAcrossALateWindowOrFineReply(bool fine, bool releaseDragFirst) =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token, _) =>
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var overlay = Window(_ =>
+            {
+                entered.TrySetResult();
+                release.Task.WaitAsync(TimeSpan.FromSeconds(4), token).GetAwaiter().GetResult();
+                return [ChildA, AppA];
+            });
+            var end = new PixelPoint(156, 130);
+            var expected = PixelRect.FromPoints(PointA, end);
+            var down = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = System.Windows.UIElement.MouseLeftButtonDownEvent };
+            var up = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+                { RoutedEvent = System.Windows.UIElement.MouseLeftButtonUpEvent };
+            try
+            {
+                int captureAttempts = 0;
+                overlay.CaptureDragPointer = () => { captureAttempts++; return true; };
+                if (fine)
+                {
+                    Run(overlay, "ApplyCandidates", new WindowCandidate[] { ChildA, AppA }, PointA);
+                    overlay.FineLookup = async (_, _, _) =>
+                    {
+                        entered.TrySetResult();
+                        await release.Task;
+                        return [AccessibleButton];
+                    };
+                    Run(overlay, "RequestFinePick");
+                }
+                else Run(overlay, "RequestWindowSelection", false);
+                await entered.Task.WaitAsync(TimeSpan.FromSeconds(2), token);
+                Run(overlay, "OnMouseLeftButtonDown", down);
+                Assert.Equal(1, captureAttempts);
+                Assert.True(Field<SelectionModel>(overlay, "selection").IsDragging);
+                Assert.Null(Field<PixelPoint?>(overlay, "requestPoint"));
+                Run(overlay, "UpdatePointerPosition", end);
+                Run(overlay, "RefreshPointerAndDrag");
+                Assert.Equal<PixelRect?>(expected, overlay.SelectedBounds);
+                Assert.DoesNotContain("F3", overlay.PointerHint!);
+                if (releaseDragFirst) Run(overlay, "OnMouseLeftButtonUp", up);
+                release.TrySetResult();
+                await G02TestSupport.UntilAsync(() => !Field<bool>(overlay, "queryPending") &&
+                    Field<CancellationTokenSource?>(overlay, "fineLookup") is null, token);
+                await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                Assert.Equal<PixelRect?>(expected, overlay.SelectedBounds);
+                Assert.Equal(!releaseDragFirst, Field<SelectionModel>(overlay, "selection").IsDragging);
+                if (!releaseDragFirst) Run(overlay, "OnMouseLeftButtonUp", up);
+                Assert.Null(overlay.PointerHint);
+                Assert.Equal<PixelRect?>(expected, overlay.SelectedBounds);
+            }
+            finally { release.TrySetResult(); overlay.Close(); }
         }, TestContext.Current.CancellationToken, null);
 
     [Fact]
@@ -164,12 +289,15 @@ public sealed class WindowSelectionResponsivenessTests
             var overlay = Window(_ => { calls++; return [ChildA, AppA]; });
             try
             {
+                Assert.Equal("窗口与控件 · F3 切换模式", overlay.PointerHint);
                 Run(overlay, "CycleDetection");
+                Assert.Equal("仅窗口 · F3 切换模式", overlay.PointerHint);
                 Run(overlay, "RequestWindowSelection", false);
                 await G02TestSupport.UntilAsync(() => !Field<bool>(overlay, "queryPending"), token);
                 Assert.Equal<PixelRect?>(AppA.Bounds, overlay.SelectedBounds);
                 Run(overlay, "ResetSelection");
                 Run(overlay, "CycleDetection");
+                Assert.Equal("手动框选 · F3 切换模式", overlay.PointerHint);
                 int before = calls;
                 Run(overlay, "RequestWindowSelection", false);
                 Run(overlay, "RequestFinePick");

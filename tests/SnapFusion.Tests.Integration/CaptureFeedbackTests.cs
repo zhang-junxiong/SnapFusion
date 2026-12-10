@@ -119,6 +119,17 @@ public sealed class CaptureFeedbackTests(ITestOutputHelper output)
                 Assert.Equal<PixelRect?>(app.Bounds, Hover(window));
                 Assert.Equal(app, window.CandidateSnapshot[window.CandidateIndex]);
 
+                if (!obsoleteMiss)
+                {
+                    // The hit at B retained only the parent. Returning to A must find
+                    // the child again, even if the next timer tick has not run.
+                    update(start);
+                    var resolve = typeof(CaptureOverlayWindow).GetMethod("HoverBoundsForSelection", Private)!
+                        .CreateDelegate<Func<PixelRect?>>(window);
+                    Assert.Equal<PixelRect?>(child.Bounds, resolve());
+                    update(moved);
+                }
+
                 // A miss for the current pointer is authoritative (the app may
                 // have moved, closed, or been covered since the previous scan).
                 ApplyCandidates(window, [], moved);

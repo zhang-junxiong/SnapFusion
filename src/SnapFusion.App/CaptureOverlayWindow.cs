@@ -790,7 +790,9 @@ public sealed class CaptureOverlayWindow : Window
         int selected = tabbedCandidate is nint handle ? Array.FindIndex(visible, candidate => candidate.Handle == handle) : -1;
         if (selected < 0) tabbedCandidate = null;
         selected = Math.Max(0, selected);
-        lastQueriedPoint = point;
+        // If the pointer moved during the scan, the candidates were filtered for its new
+        // position and cannot resolve a later click at the original position.
+        lastQueriedPoint = point == cursor ? point : null;
         if (candidateError is null && selected == candidateIndex && visible.SequenceEqual(candidates)) return;
         candidates = visible;
         candidateIndex = selected;

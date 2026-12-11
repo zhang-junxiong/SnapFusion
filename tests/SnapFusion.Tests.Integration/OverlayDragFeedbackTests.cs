@@ -22,6 +22,79 @@ public sealed class OverlayDragFeedbackTests
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 
     [Fact]
+    public Task CrossingTwoNativeProcessesThenReverseDraggingFromAChildKeepsTheManualRegion() =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token, _) =>
+        {
+            var (_, directory) = G02TestSupport.CreateEvidenceDirectory("cross-process-reverse-drag");
+            var bounds = new DisplayGeometryService().GetDisplays()[0].Bounds;
+            using var left = G02TestSupport.StartFixture("--owned-window-locator-fixture");
+            using var right = G02TestSupport.StartFixture("--owned-window-locator-fixture");
+            nint leftRoot = 0, rightRoot = 0;
+            CaptureOverlayWindow? overlay = null;
+            try
+            {
+                var first = await G02TestSupport.ReadFixtureJsonAsync(left, token);
+                leftRoot = (nint)first.GetProperty("parent").GetInt64();
+                var second = await G02TestSupport.ReadFixtureJsonAsync(right, token);
+                rightRoot = (nint)second.GetProperty("parent").GetInt64();
+                nint rightChild = (nint)second.GetProperty("nested").GetInt64();
+                var size = G02TestSupport.WindowRect(leftRoot);
+                Assert.True(bounds.Width >= 2 * size.Width && bounds.Height >= size.Height);
+                int x = bounds.X + (bounds.Width - 2 * size.Width) / 2;
+                int y = bounds.Y + (bounds.Height - size.Height) / 2;
+                G02TestSupport.MoveWindow(leftRoot, new(x, y));
+                G02TestSupport.MoveWindow(rightRoot, new(x + size.Width, y));
+                var leftPoint = new PixelPoint(x + size.Width / 3, y + size.Height / 2);
+                var child = G02TestSupport.WindowRect(rightChild).Intersect(G02TestSupport.WindowRect(rightRoot));
+                var rightPoint = new PixelPoint(child.X + child.Width / 2, child.Y + child.Height / 2);
+                await G02TestSupport.EnsureOwnedTopWindowAsync(leftRoot, leftPoint, left.Id, token);
+                await G02TestSupport.EnsureOwnedTopWindowAsync(rightRoot, rightPoint, right.Id, token);
+
+                var frame = new CaptureFrame(bounds.Origin, bounds.Width, bounds.Height, bounds.Width * 4,
+                    new byte[checked(bounds.Width * bounds.Height * 4)]);
+                overlay = new CaptureOverlayWindow(frame);
+                using var pointer = new OwnedPointer();
+                var result = overlay.SelectAsync();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var handle = new WindowInteropHelper(overlay).Handle;
+                var dpi = VisualTreeHelper.GetDpi(overlay).PixelsPerInchX;
+                var readyMs = new List<double>();
+                for (int i = 0; i < 6; i++)
+                {
+                    bool toLeft = i % 2 == 0;
+                    var point = toLeft ? leftPoint : rightPoint;
+                    nint root = toLeft ? leftRoot : rightRoot;
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    await pointer.MoveAsync(handle, point, token);
+                    NativeMouse(overlay, point, G02TestSupport.WmMousemove, false);
+                    await G02TestSupport.UntilAsync(() => overlay.CandidateSnapshot.Any(c => c.Handle == root) &&
+                        (toLeft || overlay.CandidateSnapshot.Any(c => c.Handle == rightChild)), token);
+                    readyMs.Add(timer.Elapsed.TotalMilliseconds);
+                    Assert.Equal(root, overlay.CandidateSnapshot[overlay.CandidateIndex].Handle);
+                }
+                NativeMouse(overlay, rightPoint, G02TestSupport.WmLbuttondown, true);
+                Assert.True(Field<SelectionModel>(overlay, "selection").IsDragging);
+                await pointer.MoveAsync(handle, leftPoint, token);
+                NativeMouse(overlay, leftPoint, G02TestSupport.WmMousemove, true);
+                NativeMouse(overlay, leftPoint, G02TestSupport.WmLbuttonup, false);
+                var expected = PixelRect.FromPoints(rightPoint, leftPoint);
+                Assert.Equal<PixelRect?>(expected, overlay.SelectedBounds);
+                G02TestSupport.SendKey(handle, G02TestSupport.VkReturn);
+                Assert.Equal(expected, (await result.WaitAsync(TimeSpan.FromSeconds(3), token))!.Bounds);
+                G02TestSupport.WriteJson(Path.Combine(directory, "report.json"), new
+                {
+                    leftPid = left.Id, rightPid = right.Id, bounds, leftPoint, rightPoint, readyMs, expected, dpi
+                });
+            }
+            finally
+            {
+                overlay?.Close();
+                G02TestSupport.EmergencyCleanup(left, leftRoot);
+                G02TestSupport.EmergencyCleanup(right, rightRoot);
+            }
+        }, TestContext.Current.CancellationToken, null);
+
+    [Fact]
     public Task InitialLayoutReusePreservesPhysicalBoundsAndRepairsAChangedNativeWindow() =>
         G02TestSupport.RunOnStaDispatcherAsync(async (token, progress) =>
         {

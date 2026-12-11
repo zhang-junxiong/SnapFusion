@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace SnapFusion.App.Services;
 
@@ -24,7 +25,7 @@ internal static class BugAttachmentExport
         BugEnvironment? environment=includeEnvironment?new(Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]??"unknown",Environment.OSVersion.Version.ToString(),RuntimeInformation.ProcessArchitecture.ToString()):null;
         return new(frozen,notes,environment);
     }
-    public static Task SaveAsync(BugAttachmentPlan plan,string destination,CancellationToken token=default)=>Task.Run(()=>
+    public static Task SaveAsync(BugAttachmentPlan plan,string destination,CancellationToken token=default, Dispatcher? publishDispatcher = null)=>Task.Run(()=>
     {
         ArgumentNullException.ThrowIfNull(plan);token.ThrowIfCancellationRequested();
         if(!Path.IsPathFullyQualified(destination)||!string.Equals(Path.GetExtension(destination),".zip",StringComparison.OrdinalIgnoreCase))throw new ArgumentException("ATTACHMENT_DESTINATION");
@@ -50,7 +51,15 @@ internal static class BugAttachmentExport
                 }
                 output.Flush(true);
             }
-            token.ThrowIfCancellationRequested();File.Move(temporary,destination,true);
+            // Serialize the publication with Workbench document changes. A redaction
+            // committed before publication cancels this archive and preserves the destination.
+            void Publish()
+            {
+                token.ThrowIfCancellationRequested();
+                File.Move(temporary,destination,true);
+            }
+            if (publishDispatcher is null) Publish();
+            else publishDispatcher.Invoke(Publish);
         }
         finally
         {

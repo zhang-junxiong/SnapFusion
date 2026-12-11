@@ -20,7 +20,7 @@ public sealed class SettingsView : UserControl
     private Expander? maintenance;
     internal void DetachToolbar() { if (maintenance is not null) maintenance.Content = null; }
     public void SelectCategory(int index) { if (categories is not null) categories.SelectedIndex = Math.Clamp(index, 0, categories.Items.Count - 1); }
-    public SettingsView(AppSettings current, Func<AppSettings, Task<string?>> apply, int initialTab = 0, FrameworkElement? toolbar = null)
+    public SettingsView(AppSettings current, Func<AppSettings, Task<string?>> apply, int initialTab = 0, FrameworkElement? toolbar = null, string? dataDirectory = null)
     {
         HorizontalContentAlignment = HorizontalAlignment.Stretch; VerticalContentAlignment = VerticalAlignment.Stretch;
 
@@ -113,6 +113,8 @@ public sealed class SettingsView : UserControl
         editors.Add(new HotkeyEditor("贴图显示/隐藏", "显示或隐藏全部贴图窗口。", current.PinVisibilityHotkeyEnabled, current.PinVisibilityModifiers, current.PinVisibilityKey, defaults.PinVisibilityModifiers, defaults.PinVisibilityKey));
         editors.Add(new HotkeyEditor("贴图切换置顶", "切换所有贴图窗口的置顶状态。", current.PinTopmostHotkeyEnabled, current.PinTopmostModifiers, current.PinTopmostKey, defaults.PinTopmostModifiers, defaults.PinTopmostKey));
         editors.Add(new HotkeyEditor("贴图退出穿透", "让所有贴图窗口重新接收鼠标输入。", current.PinRecoverHotkeyEnabled, current.PinRecoverModifiers, current.PinRecoverKey, defaults.PinRecoverModifiers, defaults.PinRecoverKey));
+        editors.Add(new HotkeyEditor("快截复制", "松开选区后复制，返回之前的应用。", current.QuickCopyHotkeyEnabled, current.QuickCopyModifiers, current.QuickCopyKey, defaults.QuickCopyModifiers, defaults.QuickCopyKey));
+        editors.Add(new HotkeyEditor("剪贴板贴图", "将剪贴板中的图片、文字或颜色贴到桌面。", current.ClipboardPinHotkeyEnabled, current.ClipboardPinModifiers, current.ClipboardPinKey, defaults.ClipboardPinModifiers, defaults.ClipboardPinKey));
         foreach (var editor in editors) hotkeys.Children.Add(editor.View);
         void RefreshConflicts()
         {
@@ -129,12 +131,15 @@ public sealed class SettingsView : UserControl
         var history = Page("历史与隐私");
         var sensitive = Check("敏感模式：暂停所有自动内容落盘", current.SensitiveMode);
         var historyEnabled = Check("将已完成的输出加入本地历史", current.HistoryEnabled);
+        var indexOcr = Check("本地识别历史图片，允许按图中文字搜索", current.HistoryOcrIndexEnabled);
+        indexOcr.ToolTip = "只识别已保存的合成图。开启后补识别已有图片，关闭后清除文字索引。";
         var sourceApp = Check("记录截图来源应用的程序名（默认关闭）", current.SourceAppEnabled);
         var limit = new TextBox { Text = current.HistoryMaxMiB.ToString(CultureInfo.InvariantCulture), Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
         history.Children.Add(sensitive);
         history.Children.Add(Help("暂停新增历史和贴图快照；手动保存不受影响，已有历史不会删除。"));
         history.Children.Add(historyEnabled);
         history.Children.Add(sourceApp);
+        history.Children.Add(indexOcr);
         history.Children.Add(Help("仅记录程序名，不记录路径或窗口标题。关闭后不再新增，已有记录需单独删除。"));
         history.Children.Add(Help("默认只保存合成图。选择“下次输出保留可编辑原图”会同时保存原图和标注，裁剪、遮挡前内容可恢复。历史保存在本机。"));
         history.Children.Add(new Label { Content = "历史容量上限（MiB，128–10240）(_H)", Target = limit }); history.Children.Add(limit);
@@ -184,6 +189,17 @@ public sealed class SettingsView : UserControl
         Group(history, (sensitive, "隐私保护"), (historyEnabled, "本地历史"), (Before(history, limit), "存储容量"));
         Group(pins, (restore, "贴图恢复")); Group(general, (startup, "启动与诊断"));
         Group(appearance, (Before(appearance, theme), "界面主题"));
+        var aiStore = dataDirectory is null ? OpenAiConfigurationStore.ForCurrentUser() : new OpenAiConfigurationStore(dataDirectory);
+        var aiSection = UiLayout.Section(general, "OpenAI 截图助手");
+        var aiStatus = Help(""); aiSection.Children.Add(aiStatus);
+        void RefreshAiStatus() => aiStatus.Text = aiStore.IsConfigured
+            ? "已配置。AI 仅在你点击发送后联网；OCR 提字和扫码仍在本机运行。"
+            : "未配置。OCR 提字和扫码无需密钥；可配置个人密钥，使用缺陷草稿、截图对比等 AI 功能。";
+        RefreshAiStatus();
+        var aiConfigure = new Button { Content = "配置 OpenAI…", HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(aiConfigure, "配置 OpenAI 截图助手");
+        aiConfigure.Click += (_, _) => { OpenAiSettingsDialog.Open(Window.GetWindow(this), aiStore); RefreshAiStatus(); };
+        aiSection.Children.Add(aiConfigure);
         if (toolbar is not null)
         {
             maintenance = UiLayout.Details("配置维护：导入、导出与恢复默认", toolbar);
@@ -197,7 +213,7 @@ public sealed class SettingsView : UserControl
             bool canPersist = sensitive.IsChecked != true;
             historyEnabled.IsEnabled = canPersist; limit.IsEnabled = canPersist;
             restore.IsEnabled = canPersist;
-            sourceApp.IsEnabled = canPersist && historyEnabled.IsChecked == true;
+            sourceApp.IsEnabled = indexOcr.IsEnabled = canPersist && historyEnabled.IsChecked == true;
         }
         sensitive.Checked += (_, _) => UpdatePrivacy(); sensitive.Unchecked += (_, _) => UpdatePrivacy(); UpdatePrivacy();
         historyEnabled.Checked += (_, _) => UpdatePrivacy(); historyEnabled.Unchecked += (_, _) => UpdatePrivacy();
@@ -235,13 +251,15 @@ public sealed class SettingsView : UserControl
                 CaptureHotkeyEnabled = editors[0].Enabled, CaptureKey = editors[0].VirtualKey, CaptureModifiers = editors[0].Modifiers,
                 PinVisibilityHotkeyEnabled = editors[1].Enabled, PinVisibilityKey = editors[1].VirtualKey, PinVisibilityModifiers = editors[1].Modifiers,
                 PinTopmostHotkeyEnabled = editors[2].Enabled, PinTopmostKey = editors[2].VirtualKey, PinTopmostModifiers = editors[2].Modifiers,
+                ClipboardPinHotkeyEnabled = editors[5].Enabled, ClipboardPinKey = editors[5].VirtualKey, ClipboardPinModifiers = editors[5].Modifiers,
+                QuickCopyHotkeyEnabled = editors[4].Enabled, QuickCopyKey = editors[4].VirtualKey, QuickCopyModifiers = editors[4].Modifiers,
                 PinRecoverHotkeyEnabled = editors[3].Enabled, PinRecoverKey = editors[3].VirtualKey, PinRecoverModifiers = editors[3].Modifiers,
                 IncludeWindowBorders = border.IsChecked == true, MagnifierScale = selectedScale, AutoNumberFiles = autoNumber.IsChecked == true,
                 WindowShadowLeft = shadowValues[0], WindowShadowTop = shadowValues[1],
                 WindowShadowRight = shadowValues[2], WindowShadowBottom = shadowValues[3],
                 CaptureAspectWidth = selectedAspectWidth, CaptureAspectHeight = selectedAspectHeight,
                 HistoryEnabled = historyEnabled.IsChecked == true, SensitiveMode = sensitive.IsChecked == true,
-                HistoryMaxMiB = maximum, SourceAppEnabled = sourceApp.IsChecked == true,
+                HistoryMaxMiB = maximum, SourceAppEnabled = sourceApp.IsChecked == true, HistoryOcrIndexEnabled = indexOcr.IsChecked == true,
                 RestorePins = restore.IsChecked == true, StartupEnabled = startup.IsChecked == true,
                 Theme = theme.SelectedItem is ThemeChoice choice ? choice.Value : current.Theme
             };
@@ -290,7 +308,7 @@ public sealed class SettingsView : UserControl
     private sealed record AspectChoice(string Label, int Width, int Height) { public override string ToString() => Label; }
 
     /// <summary>Records a shortcut combination and shows the current binding as key chips.</summary>
-    private sealed class HotkeyEditor
+    internal sealed class HotkeyEditor
     {
         private readonly CheckBox enabled;
         private readonly Button record;
@@ -314,7 +332,7 @@ public sealed class SettingsView : UserControl
         public event Action? Changed;
 
         public HotkeyEditor(string title, string description, bool isEnabled, uint initialModifiers, uint initialVirtualKey,
-            uint defaultModifiers, uint defaultVirtualKey)
+            uint defaultModifiers, uint defaultVirtualKey, bool showEnabled = true)
         {
             Title = title;
             this.defaultModifiers = defaultModifiers;
@@ -334,7 +352,7 @@ public sealed class SettingsView : UserControl
             message = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
 
             var row = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            row.Children.Add(enabled);
+            if (showEnabled) row.Children.Add(enabled);
             row.Children.Add(chips);
             row.Children.Add(record);
             row.Children.Add(reset);

@@ -40,6 +40,36 @@ public sealed partial class HistoryRepositoryTests
     }
 
     [Fact]
+    public void OcrSearchUsesOnlyCurrentVisibleCompositionAndSurvivesRepair()
+    {
+        using StoreDirectory directory = new();
+        using HistoryRepository repository = new(directory.Path);
+        var first = Save(repository, Png(10));
+        Assert.Equal((first.Id, first.Sha256), Assert.Single(repository.PendingOcr()));
+        Assert.True(repository.SaveOcr(first.Id, first.Sha256, "BIOS-ABC"));
+        Assert.Empty(repository.List(query: "BIOS-ABC"));
+        Assert.Equal(first.Id, Assert.Single(repository.List(50, 0, false, "bios-abc", false, true)).Id);
+        Repair(repository);
+        Assert.Empty(repository.PendingOcr());
+
+        var replacement = Save(repository, Png(80), new HistoryMetadata(first.Id));
+        Assert.False(repository.SaveOcr(first.Id, first.Sha256, "obsolete reply"));
+        Assert.Empty(repository.List(50, 0, false, "BIOS-ABC", false, true));
+        Assert.True(repository.SaveOcr(first.Id, replacement.Sha256, "REDACTED"));
+        Assert.True(repository.RemoveFromHistory(first.Id));
+        Assert.False(repository.SaveOcr(first.Id, replacement.Sha256, "late reply"));
+        Assert.Empty(repository.List(50, 0, true, "REDACTED", false, true));
+        Assert.True(repository.DeletePermanently(first.Id));
+        Assert.Empty(repository.PendingOcr());
+
+        var latest = Save(repository, Png(90));
+        Assert.True(repository.SaveOcr(latest.Id, latest.Sha256, "local only"));
+        repository.ClearOcr();
+        Assert.Equal(latest.Id, Assert.Single(repository.PendingOcr()).Id);
+        Assert.Empty(repository.List(50, 0, false, "local only", false, true));
+    }
+
+    [Fact]
     public void StableSessionReplacesOriginalWithoutBackupAndPreservesMetadata()
     {
         using StoreDirectory directory = new();

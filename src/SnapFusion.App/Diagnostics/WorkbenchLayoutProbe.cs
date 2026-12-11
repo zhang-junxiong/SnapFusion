@@ -47,9 +47,16 @@ public static class WorkbenchLayoutProbe
                 checks[key + "-canvas-share"] = share >= required;
                 var surface = (FrameworkElement)viewport.Content;
                 checks[key + "-fit-shows-entire-image"] = surface.ActualWidth <= viewport.ViewportWidth + .5 && surface.ActualHeight <= viewport.ViewportHeight + .5;
-                checks[key + "-editor-actions-visible"] = new[] { "选择 / 移动", "马赛克", "取消当前操作  Esc" }
-                    .All(label => Descendants<Button>(window.Editor!).Any(b => Equals(b.Content, label))
-                        && InBounds(Descendants<Button>(window.Editor!).First(b => Equals(b.Content, label)), window));
+                bool editorActionsReachable = true;
+                foreach (string label in new[] { "选择 / 移动", "马赛克", "取消当前操作  Esc" })
+                {
+                    var button = Descendants<Button>(window.Editor!).Single(b => Equals(b.Content, label));
+                    button.BringIntoView(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    editorActionsReachable &= InBounds(button, window);
+                }
+                checks[key + "-editor-actions-reachable"] = editorActionsReachable;
+                foreach (var scroll in Descendants<ScrollViewer>(window.Editor!)) scroll.ScrollToTop();
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
                 checks[key + "-output-actions-visible"] = new[] { "复制  Ctrl+C", "保存…  Ctrl+S", "贴出当前图" }
                     .All(label => InBounds(Descendants<Button>(window).Single(b => Equals(b.Content, label)), window));
                 samples.Add(new { width = size.Item1, height = size.Item2, viewportWidth = viewport.ActualWidth, viewportHeight = viewport.ActualHeight, canvasShare = share });

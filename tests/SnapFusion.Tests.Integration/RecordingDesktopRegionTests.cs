@@ -21,6 +21,64 @@ namespace SnapFusion.Tests.Integration;
 
 public sealed partial class RecordingWorkerTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task RegionStartAndResumeExcludeMaximizedRecordingControls(bool waitForCommittedFrames) => OnSta(async () =>
+    {
+        using var directory = new TestDirectory();
+        var fixture = Fixture();
+        fixture.Topmost = true;
+        fixture.Background = new SolidColorBrush(Color.FromRgb(254, 254, 254));
+        fixture.Show();
+        RecordingWindow? controls = null;
+        try
+        {
+            await System.Windows.Threading.Dispatcher.Yield(System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            nint hwnd = new WindowInteropHelper(fixture).Handle;
+            Assert.True(CursorGetWindowRect(hwnd, out var rect));
+            var bounds = new PixelRect(rect.Left + 32, rect.Top + 32, 128, 80);
+            var target = RecordingTargetFactory.Create(bounds, false);
+            controls = new RecordingWindow(Path.Combine(directory.Path, "jobs"), target) { Owner = fixture, Topmost = true };
+            controls.Show();
+            await controls.PendingOperation;
+            Descendants(controls).OfType<CheckBox>().Single(x => Equals(x.Content, "录入鼠标指针")).IsChecked = false;
+            nint panel = new WindowInteropHelper(controls).Handle;
+            Assert.True(CursorSetWindowPos(panel, 0, rect.Left, rect.Top, 0, 0, 0x0015));
+            controls.WindowState = WindowState.Maximized;
+            Assert.False(ScrollNative.WindowBounds(panel).Intersect(bounds).IsEmpty);
+
+            await Click(controls, "开始录制");
+            if (waitForCommittedFrames)
+            {
+                var waiting = Stopwatch.StartNew();
+                while (controls.CurrentStatus.State == RecordingState.Recording && controls.CurrentStatus.FrameCount < 2 &&
+                    waiting.Elapsed < TimeSpan.FromSeconds(8))
+                    await Task.Delay(50, TestContext.Current.CancellationToken);
+                await controls.PendingOperation;
+                Assert.True(controls.CurrentStatus.FrameCount >= 2,
+                    $"Recording did not establish its first frames: {controls.CurrentStatus.State} / {controls.CurrentStatus.ErrorCode}");
+            }
+            Assert.True(controls.CurrentStatus.State == RecordingState.Recording, controls.CurrentStatus.ErrorCode);
+            Assert.Equal(WindowState.Minimized, controls.WindowState);
+            controls.WindowState = WindowState.Maximized;
+            var restoreWait = Stopwatch.StartNew();
+            while (controls.CurrentStatus.State == RecordingState.Recording && restoreWait.Elapsed < TimeSpan.FromSeconds(8))
+                await Task.Delay(20, TestContext.Current.CancellationToken);
+            await controls.PendingOperation;
+            Assert.True(controls.CurrentStatus.State == RecordingState.Paused,
+                $"Restoring controls did not pause the active recording: {controls.CurrentStatus.State} / {controls.CurrentStatus.ErrorCode}");
+            await Click(controls, "继续录制");
+            Assert.Equal(RecordingState.Recording, controls.CurrentStatus.State);
+            Assert.Equal(WindowState.Minimized, controls.WindowState);
+        }
+        finally
+        {
+            if (controls is not null) { controls.Close(); await controls.CleanupTask; }
+            fixture.Close();
+        }
+    });
+
     [Fact]
     [SupportedOSPlatform("windows10.0.19041")]
     public Task DesktopRegionCapturePreservesEveryFirstFrameWithTheStationaryCursor() => OnSta(async () =>
@@ -36,7 +94,7 @@ public sealed partial class RecordingWorkerTests
         Directory.CreateDirectory(folder);
         TestContext.Current.TestOutputHelper!.WriteLine("DXGI first-frame evidence: " + folder);
         int activeSession = -1; string stage = "fixture";
-        long cursorSetQpc = 0, fixtureReadyQpc = 0; int fixtureCursorPolls = 0; nint requestedCursor = 0;
+        long cursorSetQpc = 0, fixtureReadyQpc = 0; int fixtureCursorPolls = 0, fixtureBackgroundMisses = 0; nint requestedCursor = 0;
         try
         {
             fixture.Show(); nint hwnd = new WindowInteropHelper(fixture).Handle;
@@ -47,10 +105,9 @@ public sealed partial class RecordingWorkerTests
             requestedCursor = RasterLoadCursor(0, 32512); Assert.NotEqual(0, requestedCursor);
             Mouse.Synchronize(); Mouse.UpdateCursor();
             restored = DuplicationSetCursor(requestedCursor); cursorSetQpc = Stopwatch.GetTimestamp();
-            // Showing a fresh WPF fixture can briefly retain the preceding wait cursor.
-            // Establish the owned-window/arrow precondition before constructing any capture;
-            // this does not wait for, discard, or inspect any native recording frame.
-            stage = "fixture-cursor-ready";
+            // The new HWND and arrow can be ready while the desktop still shows a blank surface.
+            // Sample only the owned fixture's background before constructing any recording capture.
+            stage = "fixture-background-and-cursor-ready";
             var fixtureWait = Stopwatch.StartNew(); int consecutiveReady = 0;
             while (fixtureWait.Elapsed < TimeSpan.FromSeconds(3) && consecutiveReady < 2)
             {
@@ -62,11 +119,21 @@ public sealed partial class RecordingWorkerTests
                 fixtureCursorPolls++;
                 bool ready = observedCursor.Flags == 1 && observedCursor.Cursor == requestedCursor &&
                     CursorWindowFromPoint(observedCursor.Position) == hwnd;
+                if (ready)
+                {
+                    bool IsFixtureRed(int x, int y)
+                    {
+                        var color = ReadPrioritySceneColor(fixture, new PixelRect(bounds.Left + x, bounds.Top + y, 1, 1));
+                        return Math.Abs(color.R - 220) <= 1 && Math.Abs(color.G - 40) <= 1 && Math.Abs(color.B - 60) <= 1;
+                    }
+                    ready = IsFixtureRed(16, 16) && IsFixtureRed(300, 180);
+                    if (!ready) fixtureBackgroundMisses++;
+                }
                 consecutiveReady = ready ? consecutiveReady + 1 : 0;
                 if (consecutiveReady < 2) await Task.Delay(10, TestContext.Current.CancellationToken);
             }
             Assert.True(consecutiveReady == 2,
-                "Owned fixture did not establish its stationary Arrow cursor before capture creation; no first-frame sample was taken.");
+                "The owned fixture background and stationary arrow were not ready before capture creation; no first-frame sample was taken.");
             fixtureReadyQpc = Stopwatch.GetTimestamp();
             await Task.Run(() =>
             {
@@ -155,7 +222,7 @@ public sealed partial class RecordingWorkerTests
             {
                 await File.WriteAllTextAsync(Path.Combine(folder, "observations.json"), JsonSerializer.Serialize(new
                 {
-                    qpcFrequency = Stopwatch.Frequency, cursorSetQpc, fixtureReadyQpc, fixtureCursorPolls, requestedCursor = requestedCursor.ToInt64(),
+                    qpcFrequency = Stopwatch.Frequency, cursorSetQpc, fixtureReadyQpc, fixtureCursorPolls, fixtureBackgroundMisses, requestedCursor = requestedCursor.ToInt64(),
                     activeSession, stage, observations
                 }), CancellationToken.None);
             }

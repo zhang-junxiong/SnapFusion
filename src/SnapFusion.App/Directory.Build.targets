@@ -1,0 +1,17 @@
+<Project>
+  <!-- Windows' inbox .NET Framework runtime lets this tiny helper run while the packaged .NET files are replaced. -->
+  <PropertyGroup>
+    <UpdateHelperCompiler>$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319\csc.exe</UpdateHelperCompiler>
+    <UpdateHelperOutput>$(IntermediateOutputPath)SnapFusion.UpdateHelper.exe</UpdateHelperOutput>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'SnapFusion.App'">
+    <UpdateHelperSources Include="$(MSBuildThisFileDirectory)..\SnapFusion.UpdateHelper\*.cs" />
+    <Content Include="$(UpdateHelperOutput)" Link="SnapFusion.UpdateHelper.exe"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="BuildUpdateHelper" BeforeTargets="AssignTargetPaths"
+          Condition="'$(MSBuildProjectName)' == 'SnapFusion.App'" Inputs="@(UpdateHelperSources);$(MSBuildThisFileFullPath)" Outputs="$(UpdateHelperOutput)">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="&quot;$(UpdateHelperCompiler)&quot; /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 /out:&quot;$(UpdateHelperOutput)&quot; @(UpdateHelperSources->'&quot;%(FullPath)&quot;', ' ')" />
+  </Target>
+</Project>

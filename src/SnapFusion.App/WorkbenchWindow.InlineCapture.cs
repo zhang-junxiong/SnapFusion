@@ -12,17 +12,18 @@ public sealed partial class WorkbenchWindow
 {
     private string? lastQuickAnnotationColor;
     private double? lastQuickAnnotationWidth;
+    private string? lastQuickPinnedTools;
 
     internal async Task<InlineEditOutcome> RunInlineEdit(CaptureFrame source, PixelRect region,
         CancellationToken cancellationToken = default, string? sourceApp = null, Func<bool>? confirm = null,
         CaptureOverlayWindow? selectionHandoff = null, QuickEditWindow? preparedWindow = null,
-        Action? restoreFocusAfterCopy = null)
+        Action? restoreFocusAfterCopy = null, CaptureDisplayLayout? captureLayout = null)
     {
         CaptureSession session;
         try { session = new CaptureSession(source, region); }
         catch { preparedWindow?.CancelSession(); throw; }
         QuickEditWindow? quick = preparedWindow;
-        var services = CreateQuickEditServices(session, () => quick, sourceApp, confirm, restoreFocusAfterCopy: restoreFocusAfterCopy);
+        var services = CreateQuickEditServices(session, () => quick, sourceApp, confirm, restoreFocusAfterCopy: restoreFocusAfterCopy, captureLayout: captureLayout);
         try
         {
             if (quick is null) quick = new QuickEditWindow(session, services);
@@ -60,11 +61,12 @@ public sealed partial class WorkbenchWindow
 
     private async Task SaveQuickAnnotationStyleAsync()
     {
-        if (settingsStore.IsReadOnly || (lastQuickAnnotationColor is null && lastQuickAnnotationWidth is null)) return;
+        if (settingsStore.IsReadOnly || (lastQuickAnnotationColor is null && lastQuickAnnotationWidth is null && lastQuickPinnedTools is null)) return;
         var updated = settings with
         {
             QuickAnnotationColor = lastQuickAnnotationColor ?? settings.QuickAnnotationColor,
-            QuickAnnotationWidth = lastQuickAnnotationWidth ?? settings.QuickAnnotationWidth
+            QuickAnnotationWidth = lastQuickAnnotationWidth ?? settings.QuickAnnotationWidth,
+            QuickToolbarPinnedTools = lastQuickPinnedTools ?? settings.QuickToolbarPinnedTools
         };
         if (updated == settings) return;
 
@@ -94,10 +96,11 @@ public sealed partial class WorkbenchWindow
         Func<BitmapSource, PixelPoint, CancellationToken, Task>? pin = null,
         Func<Window?, string?>? chooseFile = null,
         Func<BitmapSource, string, CancellationToken, Task>? save = null,
-        Action? restoreFocusAfterCopy = null)
+        Action? restoreFocusAfterCopy = null, CaptureDisplayLayout? captureLayout = null)
     {
         return new QuickEditServices
         {
+            AiWorkspace = GetScreenshotAi,
             RestoreFocusAfterCopy = restoreFocusAfterCopy,
             CopyAsync = (bitmap, token) => OutputAsync(bitmap, token, async operation =>
             {
@@ -108,6 +111,8 @@ public sealed partial class WorkbenchWindow
             InitialAnnotationWidth = lastQuickAnnotationWidth ?? settings.QuickAnnotationWidth,
             RememberAnnotationColor = color => lastQuickAnnotationColor = color,
             RememberAnnotationWidth = width => lastQuickAnnotationWidth = width,
+            InitialPinnedTools = lastQuickPinnedTools ?? settings.QuickToolbarPinnedTools,
+            RememberPinnedTools = names => lastQuickPinnedTools = names,
             PinAsync = (bitmap, origin, token) => OutputAsync(bitmap, token, async operation =>
             {
                 operation.ThrowIfCancellationRequested();
@@ -152,7 +157,7 @@ public sealed partial class WorkbenchWindow
                     // Acceptance and replacement share one dispatcher turn. Do not leave a gap
                     // between validating the old editor and installing the already-reviewed session.
                     SetImage(ImageTransfer.ToBitmap(session.Region), session.Selection.Origin,
-                        sessionId: session.Id, sourceApp: sourceApp, document: session.Document);
+                        sessionId: session.Id, sourceApp: sourceApp, document: session.Document, captureLayout: captureLayout);
                     if (session.Document.HasEdits) editRevision = 1;
                 }
                 return Task.FromResult(accepted);
@@ -164,6 +169,7 @@ public sealed partial class WorkbenchWindow
             token.ThrowIfCancellationRequested();
             if (exiting) throw new OperationCanceledException("应用正在退出。", token);
             int revision = session.Revision;
+            PixelRect outputBounds = session.OutputBounds;
             long policy = editablePolicyVersion;
             bool keepEditable = retainEditable.IsChecked == true && retainEditable.IsEnabled;
             retainEditable.IsChecked = false;
@@ -173,6 +179,7 @@ public sealed partial class WorkbenchWindow
             {
                 operation.Token.ThrowIfCancellationRequested();
                 if (!await output(operation.Token)) return;
+                RememberSuccessfulCapture(outputBounds, captureLayout);
                 // A successful side effect stays successful even if cancellation arrives afterwards.
                 // Only its matching, still-current document version may be retained in history.
                 if (!exiting && session.Revision == revision)

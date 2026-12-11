@@ -95,7 +95,7 @@ public sealed class EditorView : UserControl
         {
             (AnnotationKind.Arrow, "箭头"), (AnnotationKind.Line, "直线"), (AnnotationKind.Rectangle, "矩形"),
             (AnnotationKind.Ellipse, "椭圆"), (AnnotationKind.Pen, "画笔"), (AnnotationKind.Text, "文字"),
-            (AnnotationKind.Number, "编号"), (AnnotationKind.Mosaic, "马赛克"), (AnnotationKind.Blur, "模糊"),
+            (AnnotationKind.Number, "编号"), (AnnotationKind.Highlighter, "荧光笔"), (AnnotationKind.Mosaic, "马赛克"), (AnnotationKind.Blur, "模糊"),
             (AnnotationKind.Smudge, "涂抹"), (AnnotationKind.Magnify, "局部放大 2×")
         };
         foreach (var (kind, name) in definitions)

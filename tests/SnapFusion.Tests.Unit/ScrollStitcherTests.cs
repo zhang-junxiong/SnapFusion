@@ -5,6 +5,23 @@ namespace SnapFusion.Tests.Unit;
 public sealed class ScrollStitcherTests
 {
     [Fact]
+    public void UndoAfterRejectedSeamRestoresPixelsAndAllowsASmallerRecapture()
+    {
+        var page = Pattern(74, 300);
+        var first = Slice(page, 0, 100);
+        var stitcher = new ScrollStitcher(first, new ScrollOptions { FixedHeaderRows = 0, FixedFooterRows = 0 });
+        Assert.False(stitcher.CanUndo);
+        Assert.Equal(ScrollAppendStatus.Appended, stitcher.Append(Slice(page, 40, 100)).Status);
+        Assert.NotEqual(ScrollAppendStatus.Appended, stitcher.Append(Slice(page, 198, 100)).Status);
+        Assert.True(stitcher.CanUndo);
+        Assert.Equal(ScrollAppendStatus.Reverted, stitcher.UndoLastAppend().Status);
+        Assert.False(stitcher.CanUndo);
+        AssertFrame(first, stitcher.Export());
+        Assert.Equal(ScrollAppendStatus.Appended, stitcher.Append(Slice(page, 24, 100)).Status);
+        AssertFrame(Slice(page, 0, 124), stitcher.Export());
+    }
+
+    [Fact]
     public void SparseBlackTextOnWhiteStitchesMultipleUnevenStepsToExactGoldenPixels()
     {
         var page = TextPage(180, 400);

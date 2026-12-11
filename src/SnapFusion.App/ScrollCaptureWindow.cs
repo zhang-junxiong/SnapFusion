@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -27,6 +28,21 @@ internal sealed class ScrollCaptureWindow : Window
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly TextBlock dimensions = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6) };
     private readonly Image preview = new() { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+    private readonly Grid previewArea = new();
+    private readonly System.Windows.Shapes.Line seamMark = new()
+    { Stroke = Brushes.DarkOrange, StrokeThickness = 3, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly DockPanel recoveryPanel = new() { Width = 228, Margin = new Thickness(12, 0, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock recoveryHint = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Image recoverySample = new() { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly };
+    private ScrollRecoveryStrip? acceptedStrip;
+    private ScrollRecoveryStrip? previousStrip;
+    private double? rejectedSeam;
+    private readonly CheckBox horizontalMode = new() { Content = "横向长截图（向右滚动，支持冻结列）", Margin = new Thickness(0, 4, 0, 6) };
+    private bool Horizontal => horizontalMode.IsChecked == true;
+    private string AxisUnit => Horizontal ? "列" : "行";
+    private readonly List<byte[]> acceptedDigests = [];
+    private readonly Button follow;
+    private readonly Button undoFrame;
     private readonly CheckBox detectBands = new() { Content = "保守检测固定顶部和底部", IsChecked = true, Margin = new Thickness(0, 6, 0, 6) };
     private readonly CheckBox manualMode = new() { Content = "手工拼接：逐帧记录，接缝行数自行调整", IsChecked = false, Margin = new Thickness(0, 6, 0, 6) };
     private readonly StackPanel seamPanel = new() { Margin = new Thickness(0, 0, 0, 8) };
@@ -37,6 +53,7 @@ internal sealed class ScrollCaptureWindow : Window
     private readonly Button automatic;
     private readonly Button pause;
     private readonly Button finish;
+    private readonly Button save;
     private readonly Button reset;
     private readonly Button cancel;
     private CaptureFrame? firstFrame;
@@ -44,7 +61,8 @@ internal sealed class ScrollCaptureWindow : Window
     private BitmapSource? finalImage;
     private bool busy;
     private bool runningAutomatically;
-    private bool finishRequested;
+    private enum OutputRequest { None, Save, Finish }
+    private OutputRequest requestedOutput;
     private bool sessionBroken;
     private bool suspended;
     private bool collecting;
@@ -88,11 +106,19 @@ internal sealed class ScrollCaptureWindow : Window
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         AutomationProperties.SetName(dimensions, "拼接尺寸与进度");
         AutomationProperties.SetName(preview, "已接受的长截图预览");
+        AutomationProperties.SetName(recoverySample, "上次成功位置的图像对照");
+        AutomationProperties.SetName(recoveryHint, "恢复拼接指引");
         AutomationProperties.SetName(headerRows, "固定顶部像素行数");
         AutomationProperties.SetName(footerRows, "固定底部像素行数");
         KeyboardNavigation.SetTabNavigation(this, KeyboardNavigationMode.Continue);
 
         var root = new DockPanel { Margin = new Thickness(20) };
+        var outputCommands = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        save = AddButton(outputCommands, "保存已接部分…", () => RequestOutput(OutputRequest.Save));
+        finish = AddButton(outputCommands, "完成回编辑器", () => RequestOutput(OutputRequest.Finish));
+        cancel = AddButton(outputCommands, "取消并丢弃", Close);
+        DockPanel.SetDock(outputCommands, Dock.Bottom); root.Children.Add(outputCommands);
+
         var header = new StackPanel();
         header.Children.Add(new TextBlock { Text = "长截图", FontSize = 24, FontWeight = FontWeights.SemiBold });
         header.Children.Add(new TextBlock
@@ -100,10 +126,11 @@ internal sealed class ScrollCaptureWindow : Window
             Text = "确认固定栏后开始。采集时此窗口会短暂隐藏。",
             TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 6, 0, 12)
         });
+        header.Children.Add(horizontalMode);
         header.Children.Add(detectBands);
         header.Children.Add(manualMode);
         var bands = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
-        UiLayout.Field(bands, "顶部像素", headerRows); UiLayout.Field(bands, "底部像素", footerRows);
+        UiLayout.Field(bands, "顶部／左侧像素", headerRows); UiLayout.Field(bands, "底部／右侧像素", footerRows);
         header.Children.Add(bands);
         header.Children.Add(seamPanel);
         header.Children.Add(new TextBlock
@@ -122,19 +149,39 @@ internal sealed class ScrollCaptureWindow : Window
         footer.Children.Add(setup);
         var commands = new WrapPanel();
         append = AddButton(commands, "手动添加当前画面", () => Begin(() => AppendOnceAsync(false)));
-        automatic = AddButton(commands, "自动滚动", () => Begin(AutoAsync));
+        automatic = AddButton(commands, "自动滚动", () => Begin(() => AutoAsync(false)));
+        follow = AddButton(commands, "跟随我的滚动", () => Begin(() => AutoAsync(true)));
+        undoFrame = AddButton(commands, "撤回最后一段", () => Begin(UndoLastFrameAsync));
         pause = AddButton(commands, "暂停", RequestPause);
-        finish = AddButton(commands, "完成回编辑器", RequestFinish);
-        cancel = AddButton(commands, "取消并丢弃", Close);
         footer.Children.Add(commands); footer.Children.Add(status);
         var footerScroll = new ScrollViewer { Content = footer, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(footerScroll, Dock.Bottom); root.Children.Add(footerScroll);
-        root.SizeChanged += (_, e) => { headerScroll.MaxHeight = e.NewSize.Height * .36; footerScroll.MaxHeight = e.NewSize.Height * .30; };
-        root.Children.Add(UiLayout.Card(preview, new Thickness(8)));
+        void UpdatePanelHeights()
+        {
+            // Keep at least 80 px of image inside the padded preview card after the fixed
+            // output buttons, including any wrapped rows, have taken their space.
+            double panelBudget = Math.Max(0, root.ActualHeight - outputCommands.ActualHeight
+                - outputCommands.Margin.Top - outputCommands.Margin.Bottom - 100);
+            headerScroll.MaxHeight = Math.Min(root.ActualHeight * .36, panelBudget * .55);
+            footerScroll.MaxHeight = Math.Min(root.ActualHeight * .30, panelBudget * .45);
+        }
+        root.SizeChanged += (_, _) => UpdatePanelHeights();
+        outputCommands.SizeChanged += (_, _) => UpdatePanelHeights();
+        previewArea.Children.Add(preview);
+        previewArea.Children.Add(seamMark);
+        previewArea.SizeChanged += (_, _) => UpdateSeamMark();
+        var overview = new DockPanel();
+        DockPanel.SetDock(recoveryHint, Dock.Top); recoveryPanel.Children.Add(recoveryHint);
+        recoveryPanel.Children.Add(recoverySample);
+        DockPanel.SetDock(recoveryPanel, Dock.Right); overview.Children.Add(recoveryPanel);
+        overview.Children.Add(previewArea);
+        root.Children.Add(UiLayout.Card(overview, new Thickness(8)));
         Content = root;
         WorkAreaSizing = new WindowWorkArea(this, _ => status.Text = "显示器工作区暂不可用，请手动调整窗口；拼接进度已保留。");
         detectBands.Checked += (_, _) => UpdateControls();
         detectBands.Unchecked += (_, _) => UpdateControls();
+        horizontalMode.Checked += (_, _) => SetAxisLabels();
+        horizontalMode.Unchecked += (_, _) => SetAxisLabels();
         ShowFirstFrame(); status.Text = "预览为首帧，确认设置后开始。";
         UpdateControls();
         SourceInitialized += (_, _) =>
@@ -147,8 +194,9 @@ internal sealed class ScrollCaptureWindow : Window
         ContentRendered += (_, _) => TryPositionOutsideSelection();
         Closed += (_, _) =>
         {
-            closed = true; runningAutomatically = false; finishRequested = false;
-            lifetime.Cancel(); preview.Source = null;
+            closed = true; runningAutomatically = false; requestedOutput = OutputRequest.None;
+            lifetime.Cancel(); preview.Source = null; recoverySample.Source = null;
+            acceptedStrip = previousStrip = null;
             CleanupTask = CleanupAsync();
         };
     }
@@ -171,12 +219,12 @@ internal sealed class ScrollCaptureWindow : Window
         try
         {
             await action();
-            if (finishRequested && !closed && !suspended && !sessionBroken) await FinishAsync();
+            if (requestedOutput != OutputRequest.None && !closed && !suspended && !sessionBroken) await ProcessOutputAsync();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            runningAutomatically = false; finishRequested = false;
+            runningAutomatically = false; requestedOutput = OutputRequest.None;
             if (!closed) status.Text = error is TimeoutException
                 ? "处理超时，自动滚动已暂停。已有预览保留；会话无法继续时请重新取首帧。"
                 : DescribeError(error);
@@ -189,26 +237,40 @@ internal sealed class ScrollCaptureWindow : Window
         }
     }
 
+    private void SetAxisLabels()
+    {
+        manualMode.Content = Horizontal ? "手工拼接：逐帧记录，接缝列数自行调整" : "手工拼接：逐帧记录，接缝行数自行调整";
+        detectBands.Content = Horizontal ? "保守检测固定左列和右列" : "保守检测固定顶部和底部";
+        AutomationProperties.SetName(headerRows, Horizontal ? "固定左侧像素列数" : "固定顶部像素行数");
+        AutomationProperties.SetName(footerRows, Horizontal ? "固定右侧像素列数" : "固定底部像素行数");
+    }
+
     private async Task StartAsync()
     {
         if (session is not null || firstFrame is null) return;
-        if (manualMode.IsChecked == true)
+        bool manual = manualMode.IsChecked == true, detect = detectBands.IsChecked == true;
+        int top = 0, bottom = 0;
+        if (!manual && !TryReadBands(Horizontal ? firstFrame.Width : firstFrame.Height, detect, out top, out bottom)) return;
+        var first = firstFrame;
+        var digest = await Task.Run(() => SHA256.HashData(first.Bgra32), lifetime.Token);
+        var rows = await ScrollAxis.ToRowsAsync(first, Horizontal, lifetime.Token);
+        acceptedDigests.Clear(); acceptedDigests.Add(digest);
+        if (manual)
         {
             status.Text = "正在建立手工拼接会话…";
-            session = manualSession = await ManualStitchSession.CreateAsync(firstFrame, lifetime.Token);
+            session = manualSession = await ManualStitchSession.CreateAsync(rows, lifetime.Token);
             lifetime.Token.ThrowIfCancellationRequested();
             sessionBroken = false; finalImage = null; ApplyProgress(session.Progress);
             firstFrame = null;
             status.Text = "手工拼接已开始，可添加画面并用滑杆调整接缝。";
             return;
         }
-        bool detect = detectBands.IsChecked == true;
-        if (!TryReadBands(firstFrame.Height, detect, out int top, out int bottom)) return;
         status.Text = "正在建立长截图会话…";
-        session = await operations.Start(firstFrame, detect, top, bottom, lifetime.Token);
+        session = await operations.Start(rows, detect, top, bottom, lifetime.Token);
         lifetime.Token.ThrowIfCancellationRequested();
         sessionBroken = false; finalImage = null; ApplyProgress(session.Progress);
-        firstFrame = null; // After begin, the worker owns the full image; the UI keeps only its bounded preview.
+        acceptedStrip = ScrollRecoveryStrip.FromAccepted(rows, session.Progress, Horizontal);
+        firstFrame = null;
         status.Text = "已保留首帧。滚动目标后可手动添加，或尝试有限支持的自动滚动。";
     }
 
@@ -220,21 +282,39 @@ internal sealed class ScrollCaptureWindow : Window
             !int.TryParse(footerRows.Text, NumberStyles.None, CultureInfo.InvariantCulture, out bottom) ||
             top < 0 || bottom < 0 || (long)top + bottom >= height - 24)
         {
-            status.Text = "固定栏行数须为非负整数，扣除顶部与底部后必须保留至少 25 行内容。";
+            status.Text = $"固定栏须为非负整数，扣除两端后必须保留至少 25 {AxisUnit}内容。";
             return false;
         }
         return true;
     }
 
-    private async Task AutoAsync()
+    private async Task AutoAsync(bool following)
     {
         if (session is null || sessionBroken || !session.Progress.CanContinue) return;
         runningAutomatically = true; UpdateControls();
+        uint? lastInput = null;
+        if (following) status.Text = "请滚动目标，停稳后自动添加画面。点击暂停可检查或重采接缝。";
         try
         {
-            while (runningAutomatically && !closed && !suspended && !finishRequested)
+            while (runningAutomatically && !closed && !suspended && requestedOutput == OutputRequest.None)
             {
-                bool accepted = await CaptureAndAppendAsync(true);
+                if (following && operations.InputStamp is { } readStamp)
+                {
+                    // Only inspect the last input timestamp. No hooks, key content or input injection.
+                    uint? currentInput = readStamp();
+                    if (currentInput.HasValue && currentInput == lastInput)
+                    {
+                        await Task.Delay(180, lifetime.Token);
+                        continue;
+                    }
+                    if (currentInput.HasValue && unchecked((uint)Environment.TickCount - currentInput.Value) < 200)
+                    {
+                        await Task.Delay(120, lifetime.Token);
+                        continue;
+                    }
+                    lastInput = currentInput;
+                }
+                bool accepted = await CaptureAndAppendAsync(!following, following);
                 if (!accepted || !session.Progress.CanContinue) runningAutomatically = false;
                 if (!closed)
                 {
@@ -253,39 +333,88 @@ internal sealed class ScrollCaptureWindow : Window
         await CaptureAndAppendAsync(scroll);
     }
 
-    private async Task<bool> CaptureAndAppendAsync(bool scroll)
+    private async Task<bool> CaptureAndAppendAsync(bool scroll, bool following = false)
     {
         collecting = true; UpdateControls();
-        try { return await CaptureAndAppendCoreAsync(scroll); }
+        try { return await CaptureAndAppendCoreAsync(scroll, following); }
         finally { collecting = false; if (!closed) UpdateControls(); }
     }
 
-    private async Task<bool> CaptureAndAppendCoreAsync(bool scroll)
+    private async Task<bool> CaptureAndAppendCoreAsync(bool scroll, bool following)
     {
-        CaptureFrame? frame = await CaptureStableAsync(scroll);
-        if (frame is null || closed || suspended) return false;
+        int generation = captureGeneration;
+        CaptureFrame? frame = await CaptureStableAsync(scroll, following);
+        if (closed || suspended || generation != captureGeneration) return false;
+        if (frame is null)
+        {
+            if (session is { } retained) ShowRecovery(retained.Progress);
+            return false;
+        }
         var current = session ?? throw new InvalidOperationException();
+        var digest = await Task.Run(() => SHA256.HashData(frame.Bgra32), lifetime.Token);
+        if (following && acceptedDigests.Count > 0 && acceptedDigests[^1].AsSpan().SequenceEqual(digest))
+        {
+            status.Text = rejectedSeam.HasValue
+                ? $"已回到上次成功位置。向{(Horizontal ? "右" : "下")}滚动一小段，保持对照图可见。"
+                : "等待滚动：当前画面与最近一帧相同。";
+            return true;
+        }
+        var rows = await ScrollAxis.ToRowsAsync(frame, Horizontal, lifetime.Token);
+        if (closed || suspended || generation != captureGeneration) return false;
         status.Text = "正在检查重叠并追加；暂停或完成会等待此帧检查结束。";
         ScrollProgress progress;
-        try { progress = await current.AppendAsync(frame, lifetime.Token); }
+        try { progress = await current.AppendAsync(rows, lifetime.Token); }
         catch { if (current is not ManualStitchSession) sessionBroken = true; throw; }
         lifetime.Token.ThrowIfCancellationRequested();
+        bool recovering = rejectedSeam.HasValue;
         ApplyProgress(progress);
         if (!progress.Accepted)
         {
-            status.Text = $"已暂停，未强制拼接。{progress.Message} 可检查目标后手动重试，或完成已接受的部分。";
+            ShowRecovery(progress);
+            status.Text = $"已暂停，未强制拼接。{ProgressMessage(progress)}";
             return false;
         }
-        status.Text = progress.CanContinue ? progress.Message : $"已达到本次会话上限。{progress.Message} 可完成已接受的部分。";
+        acceptedDigests.Add(digest);
+        if (manualSession is null)
+        {
+            previousStrip = acceptedStrip;
+            acceptedStrip = ScrollRecoveryStrip.FromAccepted(rows, progress, Horizontal);
+        }
+        if (recovering && manualSession is null)
+        {
+            int overlap = rows.Height - progress.HeaderRows - progress.FooterRows - progress.AddedRows;
+            status.Text = $"重叠已恢复。第 {progress.FrameCount} 帧匹配 {overlap} {AxisUnit}，新增 {progress.AddedRows} {AxisUnit}。";
+            dimensions.Text += $"\n重叠已恢复 · 已验证 {overlap} {AxisUnit}";
+        }
+        else status.Text = progress.Message;
+        if (!progress.CanContinue) status.Text += " 已达到会话上限，可保存或完成已接部分。";
         return true;
     }
 
-    private async Task<CaptureFrame?> CaptureStableAsync(bool scroll)
+    private async Task UndoLastFrameAsync()
+    {
+        if (session is null || !session.Progress.CanUndo || pendingSeamAdjustments.Count > 0) return;
+        ScrollProgress restored;
+        try { restored = await session.UndoLastAppendAsync(lifetime.Token); }
+        catch { if (session is not ManualStitchSession) sessionBroken = true; throw; }
+        if (acceptedDigests.Count > restored.FrameCount)
+            acceptedDigests.RemoveRange(restored.FrameCount, acceptedDigests.Count - restored.FrameCount);
+        ApplyProgress(restored);
+        if (manualSession is null && previousStrip is not null)
+        {
+            acceptedStrip = previousStrip;
+            previousStrip = null;
+            ShowRecovery(restored);
+        }
+        status.Text = restored.Message;
+    }
+
+    private async Task<CaptureFrame?> CaptureStableAsync(bool scroll, bool following = false)
     {
         int generation = captureGeneration;
-        captureHidden = true; Hide();
+        bool hideForCapture = !following || PanelOverlapsCapture();
+        if (hideForCapture) { captureHidden = true; Hide(); }
         using var sampling = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        sampling.CancelAfter(StabilityTimeout);
         CancellationToken token = sampling.Token;
         try
         {
@@ -293,7 +422,8 @@ internal sealed class ScrollCaptureWindow : Window
             if (!IsCurrentCapture()) return null;
             if (scroll)
             {
-                var step = await operations.Step(token).WaitAsync(token);
+                var stepOperation = Horizontal ? operations.HorizontalStep : operations.Step;
+                var step = stepOperation is null ? new ScrollStepResult(false) : await Bounded(stepOperation);
                 if (!IsCurrentCapture()) return null;
                 if (!step.Success)
                 {
@@ -306,7 +436,7 @@ internal sealed class ScrollCaptureWindow : Window
             {
                 if (sample > 0) await Task.Delay(120, token);
                 if (!IsCurrentCapture()) return null;
-                CaptureFrame current = await operations.Capture(token).WaitAsync(token);
+                CaptureFrame current = await Bounded(operations.Capture);
                 if (!IsCurrentCapture()) return null;
                 if (previous is { } prior)
                 {
@@ -336,9 +466,18 @@ internal sealed class ScrollCaptureWindow : Window
             status.Text = $"采集已暂停，已有结果保留。{UiErrors.Describe(error)}";
             return null;
         }
-        finally { captureHidden = false; if (!closed && !suspended) Show(); }
+        finally { captureHidden = false; if (hideForCapture && !closed && !suspended) Show(); }
 
         bool IsCurrentCapture() => !closed && !suspended && generation == captureGeneration;
+
+        // Bound native work itself. Repainting or a descheduled UI thread between samples
+        // must not consume the next read's budget. The sample count bounds unstable content.
+        async Task<T> Bounded<T>(Func<CancellationToken, Task<T>> read)
+        {
+            sampling.CancelAfter(StabilityTimeout);
+            try { return await read(token).WaitAsync(token).ConfigureAwait(false); }
+            finally { if (!sampling.IsCancellationRequested) sampling.CancelAfter(Timeout.InfiniteTimeSpan); }
+        }
     }
 
     private void RequestPause()
@@ -349,31 +488,54 @@ internal sealed class ScrollCaptureWindow : Window
         UpdateControls();
     }
 
-    private void RequestFinish()
+    private void RequestOutput(OutputRequest output)
     {
-        if (closed || suspended || session is null || sessionBroken) return;
+        if (closed || suspended || sessionBroken || requestedOutput != OutputRequest.None) return;
+        if (session is null && (output != OutputRequest.Save || firstFrame is null)) return;
         if (busy && !collecting && !runningAutomatically) return;
+        requestedOutput = output;
         runningAutomatically = false;
         if (busy)
         {
-            finishRequested = true; status.Text = "正在等待当前帧完成，随后返回编辑器；不会中断或丢弃有效结果。";
+            status.Text = output == OutputRequest.Save ? "正在等待当前帧完成，随后保存已接部分。" : "正在等待当前帧完成，随后返回编辑器。";
             UpdateControls();
         }
-        else Begin(FinishAsync);
+        else Begin(ProcessOutputAsync);
+    }
+
+    private async Task ProcessOutputAsync()
+    {
+        var output = requestedOutput;
+        requestedOutput = OutputRequest.None;
+        if (output == OutputRequest.Finish) await FinishAsync();
+        else if (output == OutputRequest.Save)
+        {
+            string? path = operations.ChooseSavePath(this);
+            if (path is null || closed || suspended) return;
+            BitmapSource? image = finalImage;
+            if (image is null && session is { } active)
+            {
+                try { image = ScrollAxis.ToScreen(await active.SnapshotAsync(lifetime.Token), Horizontal); }
+                catch { if (active is not ManualStitchSession) sessionBroken = true; throw; }
+            }
+            image ??= preview.Source as BitmapSource;
+            if (image is null || closed) return;
+            await ImageTransfer.SaveAsync(image, path, lifetime.Token);
+            status.Text = $"已保存 {image.PixelWidth} × {image.PixelHeight} 像素到 {Path.GetFileName(path)}。";
+        }
     }
 
     private async Task FinishAsync()
     {
-        finishRequested = false;
         if (session is null || sessionBroken || outputDelivered || closed || suspended) return;
         status.Text = "正在生成完整长图…";
         if (finalImage is null)
         {
-            try { finalImage = await session.FinishAsync(lifetime.Token); }
+            try { finalImage = ScrollAxis.ToScreen(await session.FinishAsync(lifetime.Token), Horizontal); }
             catch { if (session is not ManualStitchSession) sessionBroken = true; throw; }
         }
         lifetime.Token.ThrowIfCancellationRequested();
-        if (suspended) { finishRequested = true; return; }
+        if (suspended) { requestedOutput = OutputRequest.Finish; return; }
         if (!canDeliverOutput())
         {
             status.Text = "尚未替换编辑器图片。完整长图仍保留，可保存当前编辑后再次点击完成回编辑器。";
@@ -381,7 +543,7 @@ internal sealed class ScrollCaptureWindow : Window
         }
         // Confirmation can run a nested message loop: closing or core capture may have intervened.
         if (closed || lifetime.IsCancellationRequested) return;
-        if (suspended) { finishRequested = true; return; }
+        if (suspended) { requestedOutput = OutputRequest.Finish; return; }
         // The editor callback is the only output mutation; a failed callback can retry this final bitmap.
         completed(finalImage); outputDelivered = true; Close();
     }
@@ -391,18 +553,65 @@ internal sealed class ScrollCaptureWindow : Window
         CaptureFrame? replacement = await CaptureStableAsync(false);
         if (replacement is null || closed || suspended) return;
         if (session is not null) await session.DisposeAsync();
-        session = null; sessionBroken = false; finalImage = null; finishRequested = false;
+        session = null; sessionBroken = false; finalImage = null; requestedOutput = OutputRequest.None;
+        acceptedStrip = previousStrip = null;
         manualSession = null; lastSeamCount = -1; pendingSeamAdjustments.Clear();
         seamPanel.Children.Clear(); seamControls.Clear(); seamActions.Clear();
-        firstFrame = replacement; ShowFirstFrame();
+        acceptedDigests.Clear(); firstFrame = replacement; ShowFirstFrame();
         status.Text = "已把当前稳定画面设为新首帧并清空拼接进度。请调整固定栏设置，再点击应用设置并开始。";
+    }
+
+    private string ProgressMessage(ScrollProgress progress) => Horizontal ? progress.Code switch
+    {
+        "ReverseScroll" => "画面向左回滚，请向右滚动后重试。",
+        "HorizontalShift" => "出现了纵向偏移，请回到相同行后再向右滚动。",
+        "FixedEdgesUncertain" or "FixedEdgesChanged" => "无法确认冻结列，请重试或重新指定固定左右列。",
+        _ => progress.Message
+    } : progress.Message;
+
+    private void ShowRecovery(ScrollProgress progress)
+    {
+        if (acceptedStrip is not { } strip) return;
+        rejectedSeam = strip.Last / (double)progress.Height;
+        recoverySample.Source = strip.Image;
+        string location = Horizontal ? "左半部" : "上半部", backward = Horizontal ? "左" : "上";
+        string retry = $"在目标中将图中内容移到可滚动区域的{location}，保持整段可见，再点“手动添加当前画面”。若已滚过，向{backward}滚回。";
+        recoveryHint.Text = $"上次成功位置 · 第 {progress.FrameCount} 帧\n长图第 {strip.First}–{strip.Last} {AxisUnit}\n" +
+            (progress.CanContinue ? retry : "已达到上限，可保存已接部分或完成回编辑器。");
+        recoveryPanel.Visibility = Visibility.Visible;
+        UpdateSeamMark();
+    }
+
+    private void HideRecovery()
+    {
+        rejectedSeam = null;
+        recoveryPanel.Visibility = Visibility.Collapsed;
+        recoverySample.Source = null;
+        UpdateSeamMark();
+    }
+
+    private void UpdateSeamMark()
+    {
+        if (rejectedSeam is not { } fraction || preview.Source is not BitmapSource bitmap ||
+            previewArea.ActualWidth <= 0 || previewArea.ActualHeight <= 0)
+        { seamMark.Visibility = Visibility.Collapsed; return; }
+        double scale = Math.Min(1, Math.Min(previewArea.ActualWidth / bitmap.Width, previewArea.ActualHeight / bitmap.Height));
+        double w = scale * bitmap.Width, h = scale * bitmap.Height;
+        double left = (previewArea.ActualWidth - w) / 2, top = (previewArea.ActualHeight - h) / 2;
+        seamMark.X1 = Horizontal ? left + fraction * Math.Max(0, w - 1) : left;
+        seamMark.X2 = Horizontal ? seamMark.X1 : left + w;
+        seamMark.Y1 = Horizontal ? top : top + fraction * Math.Max(0, h - 1);
+        seamMark.Y2 = Horizontal ? top + h : seamMark.Y1;
+        seamMark.Visibility = Visibility.Visible;
     }
 
     private void ApplyProgress(ScrollProgress progress)
     {
         finalImage = null;
-        preview.Source = progress.Preview;
+        preview.Source = ScrollAxis.ToScreen(progress.Preview, Horizontal);
+        HideRecovery();
         dimensions.Text = $"{progress.Width} × {progress.Height} 像素 · 已接受 {progress.FrameCount} 帧 · 本次追加 {progress.AddedRows} 行\n固定顶部 {progress.HeaderRows} 行 / 底部 {progress.FooterRows} 行";
+        if (Horizontal) dimensions.Text = $"{progress.Height} × {progress.Width} 像素 · 已接受 {progress.FrameCount} 帧 · 本次追加 {progress.AddedRows} 列\n固定左侧 {progress.HeaderRows} 列 / 右侧 {progress.FooterRows} 列";
         if (manualSession is not null && manualSession.SeamCount != lastSeamCount) RebuildSeamControls();
         SynchronizeSeamControls();
     }
@@ -428,7 +637,7 @@ internal sealed class ScrollCaptureWindow : Window
             };
             var value = new TextBlock
             {
-                Text = manualSession.Offsets[seam].ToString(CultureInfo.InvariantCulture) + " 行",
+                Text = $"{manualSession.Offsets[seam]} {AxisUnit}",
                 Width = 64, VerticalAlignment = VerticalAlignment.Center
             };
             var slider = new Slider
@@ -437,12 +646,12 @@ internal sealed class ScrollCaptureWindow : Window
                 Value = manualSession.Offsets[seam], Width = 190, IsMoveToPointEnabled = true,
                 TickFrequency = 1, IsSnapToTickEnabled = true
             };
-            AutomationProperties.SetName(slider, $"接缝 {seam + 1} 重叠行数");
+            AutomationProperties.SetName(slider, $"接缝 {seam + 1} 重叠{AxisUnit}数");
             slider.ValueChanged += (_, e) =>
             {
                 if (synchronizingSeams) return;
                 int offset = (int)Math.Round(e.NewValue);
-                value.Text = offset.ToString(CultureInfo.InvariantCulture) + " 行";
+                value.Text = $"{offset} {AxisUnit}";
                 EnqueueSeamAdjustment(index, offset);
             };
             row.Children.Add(label); row.Children.Add(slider); row.Children.Add(value);
@@ -490,7 +699,7 @@ internal sealed class ScrollCaptureWindow : Window
                 // A drag may already have queued a newer value while the background preview was built.
                 int offset = pendingSeamAdjustments.GetValueOrDefault(i, offsets[i]);
                 seamControls[i].Slider.Value = offset;
-                seamControls[i].Value.Text = offset.ToString(CultureInfo.InvariantCulture) + " 行";
+                seamControls[i].Value.Text = $"{offset} {AxisUnit}";
             }
         }
         finally { synchronizingSeams = false; }
@@ -502,6 +711,7 @@ internal sealed class ScrollCaptureWindow : Window
     private void ShowFirstFrame()
     {
         if (firstFrame is not { } frame) return;
+        HideRecovery();
         var bitmap = BitmapSource.Create(frame.Width, frame.Height, 96, 96, PixelFormats.Bgra32, null, frame.Bgra32, frame.Stride);
         bitmap.Freeze(); preview.Source = bitmap;
         dimensions.Text = $"首帧 {frame.Width} × {frame.Height} 像素 · 尚未开始拼接";
@@ -513,11 +723,15 @@ internal sealed class ScrollCaptureWindow : Window
         bool canAppend = active && session!.Progress.CanContinue && finalImage is null;
         start.IsEnabled = !closed && !busy && session is null;
         detectBands.IsEnabled = !closed && !busy && session is null;
-        manualMode.IsEnabled = !closed && !busy && session is null;
+        horizontalMode.IsEnabled = manualMode.IsEnabled = !closed && !busy && session is null;
         headerRows.IsEnabled = footerRows.IsEnabled = detectBands.IsEnabled && detectBands.IsChecked != true;
-        append.IsEnabled = automatic.IsEnabled = canAppend && !busy;
+        follow.IsEnabled = append.IsEnabled = canAppend && !busy;
+        automatic.IsEnabled = canAppend && !busy && (!Horizontal || operations.HorizontalStep is not null);
+        undoFrame.IsEnabled = active && !busy && session!.Progress.CanUndo && finalImage is null;
         pause.IsEnabled = !closed && runningAutomatically;
-        finish.IsEnabled = active && !finishRequested && (!busy || collecting || runningAutomatically);
+        bool canRequestOutput = !closed && !suspended && requestedOutput == OutputRequest.None && (!busy || collecting || runningAutomatically);
+        finish.IsEnabled = canRequestOutput && active;
+        save.IsEnabled = canRequestOutput && (active || firstFrame is not null);
         reset.IsEnabled = !closed && !busy;
         cancel.IsEnabled = !closed;
         foreach (var action in seamActions) action.IsEnabled = active && !busy && !suspended && finalImage is null;
@@ -532,7 +746,7 @@ internal sealed class ScrollCaptureWindow : Window
         catch (Exception error) when (error is not OutOfMemoryException) { }
         try { if (session is not null) await session.DisposeAsync(); }
         catch (Exception error) when (error is not OutOfMemoryException) { }
-        finally { session = null; manualSession = null; firstFrame = null; finalImage = null; lifetime.Dispose(); }
+        finally { session = null; manualSession = null; firstFrame = null; finalImage = null; acceptedDigests.Clear(); lifetime.Dispose(); }
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
@@ -560,9 +774,22 @@ internal sealed class ScrollCaptureWindow : Window
         suspended = false;
         if (!captureHidden) Show();
         status.Text = "核心截图已结束。长截图保持暂停，可手动继续；自动滚动不会自行恢复。";
-        if (finishRequested && !busy) Begin(FinishAsync);
+        if (requestedOutput != OutputRequest.None && !busy) Begin(ProcessOutputAsync);
         UpdateControls();
     }
+
+    private bool PanelOverlapsCapture()
+    {
+        if (!GetWindowRect(new WindowInteropHelper(this).Handle, out var rect)) return true;
+        // Allow for the compositor's shadow beyond the native window bounds.
+        return rect.Left - 24 < selectionBounds.Right && rect.Right + 24 > selectionBounds.X &&
+            rect.Top - 24 < selectionBounds.Bottom && rect.Bottom + 24 > selectionBounds.Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PanelRect { internal int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint hwnd, out PanelRect rect);
 
     private void TryPositionOutsideSelection()
     {
@@ -603,6 +830,8 @@ internal interface IScrollWindowSession : IAsyncDisposable
     ScrollProgress Progress { get; }
     Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken);
     Task<BitmapSource> FinishAsync(CancellationToken cancellationToken);
+    Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken);
+    Task<ScrollProgress> UndoLastAppendAsync(CancellationToken token) => Task.FromResult(Progress);
     // G12C manual seams. Defaults keep automatic sessions unchanged.
     int SeamCount => 0;
     Task<ScrollProgress> SetSeamAsync(int seam, int offset, CancellationToken cancellationToken = default) => Task.FromResult(Progress);
@@ -616,13 +845,35 @@ internal sealed record ScrollWindowOperations(
     Func<CancellationToken, Task<CaptureFrame>> Capture,
     Func<CancellationToken, Task<ScrollStepResult>> Step)
 {
+    internal Func<CancellationToken, Task<ScrollStepResult>>? HorizontalStep { get; init; }
+    internal Func<uint?>? InputStamp { get; init; }
+    internal Func<Window, string?> ChooseSavePath { get; init; } = owner =>
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog
+        {
+            Filter = "PNG 图片|*.png", DefaultExt = ".png", AddExtension = true, OverwritePrompt = true,
+            FileName = $"SnapFusion-scroll-{DateTime.Now:yyyyMMdd-HHmmss}.png"
+        };
+        return dialog.ShowDialog(owner) == true ? dialog.FileName : null;
+    };
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput { internal uint Size, Time; }
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetLastInputInfo(ref LastInput info);
+    private static uint? ReadInputStamp()
+    {
+        var info = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref info) ? info.Time : null;
+    }
+
     internal static ScrollWindowOperations ForTarget(ScrollTarget target)
     {
         ArgumentNullException.ThrowIfNull(target);
         var driver = new ScrollCaptureDriver();
         return new(async (frame, detect, header, footer, token) => new WorkerSessionAdapter(
                 await ScrollWorkerSession.StartAsync(frame, detect, header, footer, token)),
-            token => driver.CaptureAsync(target, token), token => driver.AutoStepAsync(target, -360, token));
+            token => driver.CaptureAsync(target, token), token => driver.AutoStepAsync(target, -360, token))
+        { HorizontalStep = token => driver.AutoStepAsync(target, 360, token, horizontal: true), InputStamp = ReadInputStamp };
     }
 
     private sealed class WorkerSessionAdapter(ScrollWorkerSession inner) : IScrollWindowSession
@@ -630,6 +881,8 @@ internal sealed record ScrollWindowOperations(
         public ScrollProgress Progress => inner.Progress;
         public Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken) => inner.AppendAsync(frame, cancellationToken);
         public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken) => inner.FinishAsync(cancellationToken);
+        public Task<ScrollProgress> UndoLastAppendAsync(CancellationToken token) => inner.UndoLastAppendAsync(token);
+        public Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken) => inner.SnapshotAsync(cancellationToken);
         public ValueTask DisposeAsync() => inner.DisposeAsync();
     }
 }

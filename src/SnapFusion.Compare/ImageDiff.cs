@@ -11,14 +11,29 @@ public static class ImageDiff
         int width=layout.Width*(options.Mode==ComparisonMode.SideBySide?2:1),height=layout.Height;
         byte[] output=new byte[checked(width*height*4)];long changed=0,compared=0;int maximum=0;
         int split=(int)Math.Round(layout.Width*options.Split);
+        var regions = options.IgnoredRegions;
+        bool[]? ignored = regions is { Length: > 0 } ? new bool[layout.Width] : null;
         for(int y=0;y<height;y++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (ignored is not null)
+            {
+                Array.Clear(ignored);
+                foreach (var region in regions!)
+                {
+                    int row = y - layout.AY - region.Y;
+                    if (row < 0 || row >= region.Height) continue;
+                    int left = Math.Max(0, region.X + layout.AX);
+                    int right = Math.Min(layout.Width, region.X + layout.AX + region.Width);
+                    if (right > left) Array.Fill(ignored, true, left, right - left);
+                }
+            }
             for(int x=0;x<layout.Width;x++)
             {
                 var pa=Sample(a.Span,aw,ah,x-layout.AX,y-layout.AY);var pb=Sample(b.Span,bw,bh,x-layout.BX,y-layout.BY);
                 int delta=Delta(pa,pb);bool different=pa.Present!=pb.Present||delta>options.Threshold;
-                if(pa.Present||pb.Present){compared++;if(different)changed++;maximum=Math.Max(maximum,delta);}
+                bool excluded = ignored is not null && ignored[x];
+                if(!excluded && (pa.Present||pb.Present)){compared++;if(different)changed++;maximum=Math.Max(maximum,delta);}
                 byte background=(byte)(((x/16+y/16)&1)==0?238:216);
                 var ca=Visible(pa,background);var cb=Visible(pb,background);
                 int offset=(y*width+x)*4;
@@ -30,7 +45,8 @@ public static class ImageDiff
                     case ComparisonMode.Swipe:Write(output,offset,x<split?ca:cb);break;
                     case ComparisonMode.Difference:
                         byte gray=(byte)((((ca.R*77+ca.G*150+ca.B*29)>>8)+3*255)/4);
-                        Write(output,offset,different?new(48,48,230,255,true):new(gray,gray,gray,255,true));break;
+                        if (excluded) gray = (byte)(((x + y) % 8 < 2) ? 150 : 214);
+                        Write(output,offset,different && !excluded ? new(48,48,230,255,true) : new(gray,gray,gray,255,true));break;
                 }
             }
         }

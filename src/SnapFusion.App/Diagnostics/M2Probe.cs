@@ -29,7 +29,7 @@ public static class M2Probe
         {
             window.SetImage(Fixture(960, 540, 0));
             var editor = window.Editor!;
-            var tools = Enum.GetValues<AnnotationKind>().Where(kind => kind is not AnnotationKind.Smudge and not AnnotationKind.Magnify).ToArray();
+            var tools = Enum.GetValues<AnnotationKind>().Where(kind => kind is not (AnnotationKind.Smudge or AnnotationKind.Magnify or AnnotationKind.Highlighter)).ToArray();
             for (int index = 0; index < tools.Length; index++)
             {
                 editor.Document.Add(new AnnotationObject

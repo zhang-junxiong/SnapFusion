@@ -14,7 +14,7 @@ using SnapFusion.Worker.Protocol;
 
 namespace SnapFusion.App;
 
-internal sealed class ComparisonWindow : Window
+internal sealed partial class ComparisonWindow : Window
 {
     private sealed record Input(int Width,int Height,byte[] Pixels,string? SourcePath=null);
     private readonly WorkerClient worker=new();
@@ -49,7 +49,7 @@ internal sealed class ComparisonWindow : Window
     internal ComparisonMetrics? CurrentMetrics=>metrics;
     internal WindowWorkArea WorkAreaSizing { get; }
 
-    public ComparisonWindow(BitmapSource? initial=null)
+    public ComparisonWindow(BitmapSource? initial=null, ScreenshotAiWorkspace? ai=null)
     {
         hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush");
         preview.ToolTip = "棋盘表示透明或缺失区域。预览会缩小，导出差异图保留原分辨率。";
@@ -63,9 +63,12 @@ internal sealed class ComparisonWindow : Window
         header.Children.Add(new TextBlock{Text="图片对比",FontSize=24,FontWeight=FontWeights.SemiBold});
         var inputs=new WrapPanel{Margin=new(0,10,0,0)};header.Children.Add(inputs);
         Button(inputs,"打开 A…",()=>OpenAsync(true));Button(inputs,"打开 B…",()=>OpenAsync(false));
-        Button(inputs,"交换 A / B",async()=>{await CancelRenderAsync();(a,b)=(b,a);offsetX.Text=offsetY.Text="0";UpdateSources();});
+        Button(inputs,"交换 A / B",async()=>{await CancelRenderAsync();(a,b)=(b,a);ResetPairReview();offsetX.Text=offsetY.Text="0";UpdateSources();});
         Button(inputs,"重新计算",()=>Task.CompletedTask);
+        AddAiCompare(inputs,ai);
         save=Button(inputs,"保存差异 PNG…",SaveAsync,refresh:false);cancel=Button(inputs,"取消计算",()=>Task.CompletedTask,false);
+        copyPair = Button(inputs, "复制前后对比图", CopyPairAsync, refresh:false);
+        exportPair = Button(inputs, "导出对比缺陷包…", () => ReviewPairAsync(ReviewPackage), refresh:false);
         header.Children.Add(sources);
         var options=new StackPanel();controls.Children.Add(options);
         var first=new WrapPanel();options.Children.Add(first);Field(first,"查看",mode);Field(first,"对齐",alignment);Field(first,"B 的 X",offsetX);Field(first,"Y",offsetY);
@@ -73,8 +76,9 @@ internal sealed class ComparisonWindow : Window
         var sliders=new WrapPanel();options.Children.Add(sliders);
         Field(sliders,"差异阈值",threshold);Field(sliders,"B 透明度",opacity);Field(sliders,"A 占比",split);
         options.Children.Add(hint);
+        AddExclusionTools(options);
         Grid.SetRow(progress,1);root.Children.Add(progress);
-        var visual=new Grid();visual.Children.Add(preview);visual.Children.Add(divider);visual.SizeChanged+=(_,_)=>UpdateDivider();
+        var visual=new Grid();visual.Children.Add(preview);visual.Children.Add(divider);visual.Children.Add(regionOverlay);visual.SizeChanged+=(_,_)=>UpdateDivider();
         var border=new Border{Background=Brushes.WhiteSmoke,BorderBrush=Brushes.LightGray,BorderThickness=new(1),Child=visual,Margin=new(0,8,0,8)};
         border.SetResourceReference(Border.BackgroundProperty,"SurfaceAltBrush"); border.SetResourceReference(Border.BorderBrushProperty,"BorderBrush"); border.CornerRadius=new(8);
         var previewArea=new Grid();previewArea.ColumnDefinitions.Add(new(){Width=new GridLength(0)});previewArea.ColumnDefinitions.Add(new());
@@ -100,8 +104,8 @@ internal sealed class ComparisonWindow : Window
         foreach(var slider in new[]{threshold,opacity,split})slider.ValueChanged+=(_,_)=>{slider.ToolTip=$"{slider.Value:F0}";UpdateDivider();Schedule();};
         mode.SelectionChanged+=(_,_)=>Schedule();alignment.SelectionChanged+=(_,_)=>Schedule();
         preview.SizeChanged+=(_,_)=>UpdateDivider();
-        preview.MouseLeftButtonDown+=BeginDrag;preview.MouseMove+=MoveDrag;preview.MouseLeftButtonUp+=(_,_)=>{dragStart=null;preview.ReleaseMouseCapture();};
-        preview.LostMouseCapture+=(_,_)=>dragStart=null;
+        preview.MouseLeftButtonDown+=BeginDrag;preview.MouseMove+=MoveDrag;preview.MouseLeftButtonUp+=(_,e)=>{EndExclusion(e.GetPosition(preview));dragStart=null;preview.ReleaseMouseCapture();};
+        preview.LostMouseCapture+=(_,_)=>{dragStart=null;CancelExclusionDrag();};
         Closed+=(_,_)=>{closed=true;lifetime.Cancel();rendering?.Cancel();worker.Dispose();CleanupTask=CleanupAsync();};
         if(initial is not null)Loaded+=(_,_)=>Run(()=>SetImageAsync(true,initial));
         UpdateControls();
@@ -148,6 +152,7 @@ internal sealed class ComparisonWindow : Window
         Input loaded=await Task.Run(()=>{var pixels=new byte[source.PixelWidth*source.PixelHeight*4];new FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0).CopyPixels(pixels,source.PixelWidth*4,0);return new Input(source.PixelWidth,source.PixelHeight,pixels,sourcePath);},lifetime.Token);
         if(closed){CryptographicOperations.ZeroMemory(loaded.Pixels);return;}
         var previous=first?a:b;if(first)a=loaded;else b=loaded;if(previous is not null)CryptographicOperations.ZeroMemory(previous.Pixels);
+        ResetPairReview();
         preview.Source=null;metrics=null;renderedOptions=null;UpdateSources();if(!busyCommand)Schedule();
     }
     private void UpdateSources()=>sources.Text=$"A：{(a is null?"未选择":$"{a.Width} × {a.Height}")}　 B：{(b is null?"未选择":$"{b.Width} × {b.Height}")}";
@@ -155,11 +160,14 @@ internal sealed class ComparisonWindow : Window
     {
         if(!int.TryParse(offsetX.Text,out int x)||!int.TryParse(offsetY.Text,out int y)||x is <-16384 or >16384||y is <-16384 or >16384)
             throw new ArgumentException("COMPARE_OFFSET");
-        return new((ComparisonMode)mode.SelectedIndex,(ComparisonAlignment)alignment.SelectedIndex,(int)threshold.Value,opacity.Value/100,split.Value/100,x,y);
+        return new((ComparisonMode)mode.SelectedIndex,(ComparisonAlignment)alignment.SelectedIndex,(int)threshold.Value,opacity.Value/100,split.Value/100,x,y,
+            IgnoredRegions: ignoredRegions.Count == 0 ? null : ignoredRegions.ToArray());
     }
     private void Schedule()
     {
-        if(closed||busyCommand)return;UpdateControls();
+        if(closed||busyCommand)return;
+        CancelExclusionDrag();
+        UpdateControls();
         rendering?.Cancel();int current=++generation;renderedOptions=null;
         if(a is null||b is null){rendering=null;updating=false;progress.Visibility=Visibility.Collapsed;status.Text="请选择 A 与 B。";UpdateControls();return;}
         ComparisonOptions options;
@@ -177,7 +185,9 @@ internal sealed class ComparisonWindow : Window
             var result=await CompareAsync(first,second,options,cancelSource.Token);
             if(closed||current!=generation)return;
             preview.Source=result.Image;metrics=result.Metrics;renderedOptions=options;UpdateDivider();
-            stats.Text=$"差异 {metrics.ChangedPixels:N0} / {metrics.ComparedPixels:N0} 像素（{(metrics.ComparedPixels==0?0:100d*metrics.ChangedPixels/metrics.ComparedPixels):F2}%） · 最大通道差 {metrics.MaximumDelta} · B 偏移 ({metrics.OffsetX}, {metrics.OffsetY}) · 画布 {metrics.CanvasWidth} × {metrics.CanvasHeight}";
+            string changes = metrics.ComparedPixels == 0 ? "全部像素均位于忽略区域内" :
+                $"差异 {metrics.ChangedPixels:N0} / {metrics.ComparedPixels:N0} 像素（{100d*metrics.ChangedPixels/metrics.ComparedPixels:F2}%）";
+            stats.Text=$"{changes} · 最大通道差 {metrics.MaximumDelta} · B 偏移 ({metrics.OffsetX}, {metrics.OffsetY}) · 画布 {metrics.CanvasWidth} × {metrics.CanvasHeight}";
             status.Text="对比已更新。";
         }
         catch(OperationCanceledException){if(!closed&&current==generation)status.Text="计算已取消，显示的是上次结果。";}
@@ -193,7 +203,7 @@ internal sealed class ComparisonWindow : Window
             try
             {
                 var m=result.Message.Comparison;
-                if(!result.Message.Success||m is null||m.ComparedPixels<1||m.ComparedPixels>2L*ImageRegistration.MaximumInputPixels||m.ChangedPixels<0||m.ChangedPixels>m.ComparedPixels||m.MaximumDelta is <0 or >255)
+                if(!result.Message.Success||m is null||m.ComparedPixels<0||m.ComparedPixels==0&&options.IgnoredRegions is not {Length:>0}||m.ComparedPixels>2L*ImageRegistration.MaximumInputPixels||m.ChangedPixels<0||m.ChangedPixels>m.ComparedPixels||m.MaximumDelta is <0 or >255)
                     throw new InvalidDataException("COMPARE_RESPONSE");
                 var bitmap=BitmapSource.Create(result.Message.Width,result.Message.Height,96,96,PixelFormats.Bgra32,null,result.Pixels,result.Message.Width*4);bitmap.Freeze();return(bitmap,m);
             }
@@ -254,7 +264,7 @@ internal sealed class ComparisonWindow : Window
         catch(DirectoryNotFoundException){return null;}
     }
     private async Task CancelRenderAsync(){rendering?.Cancel();await PendingOperation;}
-    internal void SuspendForCoreCapture(){Hide();rendering?.Cancel();}
+    internal void SuspendForCoreCapture(){SuspendComparisonAi();SuspendPairReview();Hide();rendering?.Cancel();}
     private async Task CleanupAsync(){await Dispatcher.Yield();await PendingCommand;await PendingOperation;if(a is not null)CryptographicOperations.ZeroMemory(a.Pixels);if(b is not null)CryptographicOperations.ZeroMemory(b.Pixels);a=b=null;preview.Source=null;lifetime.Dispose();}
     private void UpdateControls()
     {
@@ -262,7 +272,11 @@ internal sealed class ComparisonWindow : Window
         UpdateDivider();
         bool enabled=!closed&&!busyCommand;
         foreach(var button in commands)button.IsEnabled=enabled;
+        if(aiCompare is not null) aiCompare.IsEnabled=enabled&&a is not null&&b is not null;
         save.IsEnabled=enabled&&!updating&&renderedOptions is not null;
+        copyPair.IsEnabled=exportPair.IsEnabled=save.IsEnabled;
+        markExclusion.IsEnabled=save.IsEnabled && ignoredRegions.Count<ImageRegistration.MaximumIgnoredRegions;
+        clearExclusions.IsEnabled=enabled && ignoredRegions.Count>0;
         cancel.Content=exporting is null?"取消计算":"取消导出";
         cancel.IsEnabled=!closed&&(exporting is not null||enabled&&updating);
         mode.IsEnabled=alignment.IsEnabled=threshold.IsEnabled=enabled;
@@ -272,6 +286,11 @@ internal sealed class ComparisonWindow : Window
     private void BeginDrag(object sender,MouseButtonEventArgs e)
     {
         if(busyCommand||preview.Source is not BitmapSource bitmap||metrics is null)return;
+        if(markExclusion.IsChecked==true)
+        {
+            if(BeginExclusion(e.GetPosition(preview)) && !preview.CaptureMouse()) CancelExclusionDrag();
+            e.Handled=true;return;
+        }
         if(mode.SelectedIndex==2&&drag.IsChecked!=true){SetSplit(e.GetPosition(preview));preview.CaptureMouse();e.Handled=true;return;}
         if(alignment.SelectedIndex!=2||drag.IsChecked!=true||!int.TryParse(offsetX.Text,out dragX)||!int.TryParse(offsetY.Text,out dragY))return;
         double scale=Math.Min(preview.ActualWidth/bitmap.PixelWidth,preview.ActualHeight/bitmap.PixelHeight);
@@ -281,6 +300,7 @@ internal sealed class ComparisonWindow : Window
     private void MoveDrag(object sender,MouseEventArgs e)
     {
         if(!preview.IsMouseCaptured||e.LeftButton!=MouseButtonState.Pressed)return;
+        if(exclusionStart is not null){UpdateExclusion(e.GetPosition(preview));return;}
         if(dragStart is Point start){Point p=e.GetPosition(preview);offsetX.Text=Math.Clamp(dragX+(int)Math.Round((p.X-start.X)/dragScale),-16384,16384).ToString();offsetY.Text=Math.Clamp(dragY+(int)Math.Round((p.Y-start.Y)/dragScale),-16384,16384).ToString();Schedule();}
         else if(mode.SelectedIndex==2)SetSplit(e.GetPosition(preview));
     }
@@ -288,6 +308,7 @@ internal sealed class ComparisonWindow : Window
     {if(preview.Source is not BitmapSource bitmap)return;double scale=Math.Min(preview.ActualWidth/bitmap.PixelWidth,preview.ActualHeight/bitmap.PixelHeight),width=bitmap.PixelWidth*scale;if(width>0)split.Value=Math.Clamp((point.X-(preview.ActualWidth-width)/2)/width*100,0,100);}
     private void UpdateDivider()
     {
+        DrawExclusions();
         if(mode.SelectedIndex is not(0 or 2)||preview.Source is not BitmapSource bitmap){divider.Visibility=Visibility.Collapsed;return;}
         double scale=Math.Min(preview.ActualWidth/bitmap.PixelWidth,preview.ActualHeight/bitmap.PixelHeight),width=bitmap.PixelWidth*scale,height=bitmap.PixelHeight*scale;
         // Image may itself be centered inside the shared Grid by WPF's stretch

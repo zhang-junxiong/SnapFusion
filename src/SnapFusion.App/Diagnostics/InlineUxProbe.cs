@@ -126,8 +126,10 @@ public static class InlineUxProbe
                         provider, roi, pointer, "visual", 0, timeout.Token,
                         overlay => ShotAsync(overlay, "selection-drag-before-release", theme), nativeDiagnostics.Add);
                     capture = pending;
-                    await ClickAsync(quick, QuickButton(quick, "矩形"), timeout.Token);
+                    Check(theme + "-move-selected-by-default",
+                        AutomationProperties.GetItemStatus(QuickButton(quick, "选择/移动")) == "已选择");
                     await ShotAsync(quick, "selection-ready", theme);
+                    await ClickAsync(quick, QuickButton(quick, "矩形"), timeout.Token);
                     var customColor = QuickButton(quick, "自定义颜色");
                     var color = Descendants<TextBox>(quick).Single(item => AutomationProperties.GetName(item) == "颜色值");
                     Check(theme + "-custom-color-collapsed-by-default", !color.IsVisible);

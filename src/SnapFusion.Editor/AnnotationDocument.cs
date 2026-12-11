@@ -6,7 +6,7 @@ namespace SnapFusion.Editor;
 /// <summary>Non-destructive bounded command history. A completed gesture is one undo operation.</summary>
 public sealed class AnnotationDocument
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
     public const int MaximumObjects = 500;
     public const int MaximumPointsPerObject = 8192;
     public const int MaximumTotalPoints = 65536;
@@ -39,8 +39,12 @@ public sealed class AnnotationDocument
     public int OutputWidth => Presentation.OutputSize(ImageWidth, ImageHeight).Width;
     public int OutputHeight => Presentation.OutputSize(ImageWidth, ImageHeight).Height;
     public IReadOnlyList<AnnotationObject> Items => items.AsReadOnly();
+    public AnnotationObject? HitTest(System.Windows.Point point, double slop) => AnnotationHitGeometry.Topmost(items, point, slop);
     public bool HasEdits => items.Count > 0 || Presentation != new ImagePresentation();
     public bool ContainsPrivacyMask => items.Any(x => x.Kind is AnnotationKind.Mosaic or AnnotationKind.Blur or AnnotationKind.Smudge);
+    public int NextNumber() =>
+        items.Where(item => item.Kind == AnnotationKind.Number).Select(item => item.Number).DefaultIfEmpty(0).Max() + 1;
+
     public bool CanUndo => undo.Count > 0;
     public bool CanRedo => redo.Count > 0;
     public event EventHandler? Changed;
@@ -187,9 +191,10 @@ public sealed class AnnotationDocument
 
     public string ToJson()
     {
-        // Preserve the schema-1 contract for legacy documents; transformed documents require schema 2.
+        // Choose the oldest schema capable of representing the actual document.
         var extended = Presentation != new ImagePresentation() || items.Any(x => x.Kind is AnnotationKind.Smudge or AnnotationKind.Magnify);
-        return JsonSerializer.Serialize(new AnnotationDocumentData(extended ? CurrentSchemaVersion : 1, ImageWidth, ImageHeight, items.ToArray(), extended ? Presentation : null), JsonOptions);
+        int schema = items.Any(x => x.Kind == AnnotationKind.Highlighter) ? CurrentSchemaVersion : extended ? 2 : 1;
+        return JsonSerializer.Serialize(new AnnotationDocumentData(schema, ImageWidth, ImageHeight, items.ToArray(), extended ? Presentation : null), JsonOptions);
     }
 
     public static AnnotationDocument FromJson(string json)
@@ -198,13 +203,15 @@ public sealed class AnnotationDocument
         if (json.Length > 8 * 1024 * 1024) throw new ArgumentException("标注数据超过大小上限。", nameof(json));
         var data = JsonSerializer.Deserialize<AnnotationDocumentData>(json, JsonOptions)
             ?? throw new JsonException("标注数据为空。");
-        if (data.SchemaVersion is not (1 or CurrentSchemaVersion)) throw new JsonException("不支持此标注数据版本。");
+        if (data.SchemaVersion is < 1 or > CurrentSchemaVersion) throw new JsonException("不支持此标注数据版本。");
         if (data.Items is null || data.Items.Length > MaximumObjects) throw new JsonException("标注对象数量无效。");
         var document = new AnnotationDocument(data.ImageWidth, data.ImageHeight);
         var presentation = data.Presentation ?? new ImagePresentation();
         presentation.Validate(data.ImageWidth, data.ImageHeight);
         if (data.SchemaVersion == 1 && (presentation != new ImagePresentation() || data.Items.Any(x => x?.Kind is AnnotationKind.Smudge or AnnotationKind.Magnify)))
             throw new JsonException("新编辑功能需要标注数据版本 2。");
+        if (data.SchemaVersion < 3 && data.Items.Any(x => x?.Kind == AnnotationKind.Highlighter))
+            throw new JsonException("荧光笔需要标注数据版本 3。");
         document.Presentation = presentation;
         var seen = new HashSet<Guid>();
         foreach (var item in data.Items)
@@ -233,7 +240,7 @@ public sealed class AnnotationDocument
         if (annotation.Text is null || annotation.Text.Length > 4096 || !IsValidFontFamily(annotation.FontFamily) || annotation.Number is < 1 or > 99999)
             throw new ArgumentException("文字、字体或编号无效。");
         if (annotation.Points is null || annotation.Points.Count > MaximumPointsPerObject ||
-            (annotation.Kind is AnnotationKind.Pen or AnnotationKind.Smudge && annotation.Points.Count < 2))
+            (annotation.Kind is AnnotationKind.Pen or AnnotationKind.Highlighter or AnnotationKind.Smudge && annotation.Points.Count < 2))
             throw new ArgumentException("画笔点数无效或超过 8192 点上限。");
         var points = annotation.Points.ToArray();
         if (points.Any(x => !double.IsFinite(x.X) || !double.IsFinite(x.Y) || x.X is < 0 or > 1 || x.Y is < 0 or > 1))

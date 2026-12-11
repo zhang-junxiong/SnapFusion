@@ -59,6 +59,23 @@ public sealed class QrAndWorkerWireTests
     }
 
     [Fact]
+    public async Task NearWhiteRecordingPreviewRoundTripsWithinTheStatusHeaderLimit()
+    {
+        const int width = 115, height = 72;
+        byte[] bgra = new byte[width * height * 4];
+        Array.Fill(bgra, (byte)0xfe);
+        for (int alpha = 3; alpha < bgra.Length; alpha += 4) bgra[alpha] = 0xff;
+        var status = new RecordingStatus(true, RecordingState.Recording, PreviewWidth: width, PreviewHeight: height,
+            PreviewBgra32: Convert.ToBase64String(bgra));
+        using var stream = new MemoryStream();
+        await WorkerWire.WriteAsync(stream, status, ReadOnlyMemory<byte>.Empty, TestContext.Current.CancellationToken);
+        stream.Position = 0;
+        var packet = await WorkerWire.ReadAsync<RecordingStatus>(stream, TestContext.Current.CancellationToken, maxPayloadBytes: 0);
+        Assert.Equal(status, packet.Message);
+        Assert.Empty(packet.Pixels);
+    }
+
+    [Fact]
     public async Task RejectsDimensionsBeforeWaitingForDeclaredPixelPayload()
     {
         using var stream = new MemoryStream();

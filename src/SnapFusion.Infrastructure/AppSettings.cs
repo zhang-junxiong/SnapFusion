@@ -1,6 +1,10 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace SnapFusion.Infrastructure;
+
+[JsonConverter(typeof(JsonStringEnumConverter<TrayCaptureMode>))]
+public enum TrayCaptureMode { Copy, Annotate }
 
 public sealed record AppSettings
 {
@@ -9,6 +13,7 @@ public sealed record AppSettings
     public bool CaptureHotkeyEnabled { get; init; } = true;
     public uint CaptureModifiers { get; init; } = 6;
     public uint CaptureKey { get; init; } = 0x41;
+    public TrayCaptureMode? TrayCapture { get; init; }
     public bool IncludeWindowBorders { get; init; }
     public int WindowShadowLeft { get; init; }
     public int WindowShadowTop { get; init; }
@@ -26,8 +31,15 @@ public sealed record AppSettings
     public bool PinRecoverHotkeyEnabled { get; init; } = true;
     public uint PinRecoverModifiers { get; init; } = 7;
     public uint PinRecoverKey { get; init; } = 0x7A;
+    public bool ClipboardPinHotkeyEnabled { get; init; }
+    public uint ClipboardPinModifiers { get; init; } = 6;
+    public uint ClipboardPinKey { get; init; } = 0x50;
+    public bool QuickCopyHotkeyEnabled { get; init; }
+    public uint QuickCopyModifiers { get; init; } = 6;
+    public uint QuickCopyKey { get; init; } = 0x51;
     public bool HistoryEnabled { get; init; } = true;
     public bool SensitiveMode { get; init; }
+    public bool HistoryOcrIndexEnabled { get; init; }
     public int HistoryMaxMiB { get; init; } = 2048;
     public bool RestorePins { get; init; }
     public bool StartupEnabled { get; init; }
@@ -36,9 +48,11 @@ public sealed record AppSettings
     public string Theme { get; init; } = "Light";
     public string? QuickAnnotationColor { get; init; }
     public double? QuickAnnotationWidth { get; init; }
+    public string? QuickToolbarPinnedTools { get; init; }
 
     public void Validate()
     {
+        if (TrayCapture is { } mode && !Enum.IsDefined(mode)) throw new InvalidDataException("托盘截图方式无效。");
         if (SchemaVersion != CurrentSchemaVersion) throw new InvalidDataException("不支持的配置版本。");
         if (MagnifierScale is < 2 or > 16) throw new InvalidDataException("放大镜倍率应为 2–16。");
         if (WindowShadowLeft is < 0 or > 512 || WindowShadowTop is < 0 or > 512 ||
@@ -52,6 +66,8 @@ public sealed record AppSettings
         ValidateHotkey("贴图显示/隐藏", PinVisibilityHotkeyEnabled, PinVisibilityModifiers, PinVisibilityKey, combinations);
         ValidateHotkey("贴图置顶", PinTopmostHotkeyEnabled, PinTopmostModifiers, PinTopmostKey, combinations);
         ValidateHotkey("贴图退出穿透", PinRecoverHotkeyEnabled, PinRecoverModifiers, PinRecoverKey, combinations);
+        ValidateHotkey("剪贴板贴图", ClipboardPinHotkeyEnabled, ClipboardPinModifiers, ClipboardPinKey, combinations);
+        ValidateHotkey("快截复制", QuickCopyHotkeyEnabled, QuickCopyModifiers, QuickCopyKey, combinations);
     }
 
     private static void ValidateHotkey(string label, bool enabled, uint modifiers, uint key,

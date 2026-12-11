@@ -25,6 +25,8 @@ public sealed partial class WorkbenchPersistenceTests
             await ShowReadyAsync(workbench);
             await EditAsync(editor =>
             {
+                Descendants<Button>(editor).Single(button => AutomationProperties.GetName(button) == "矩形")
+                    .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Descendants<Button>(editor).Single(button => AutomationProperties.GetName(button).Contains("#2563EB"))
                     .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 var width = Descendants<ComboBox>(editor).Single(box => AutomationProperties.GetName(box) == "线宽");

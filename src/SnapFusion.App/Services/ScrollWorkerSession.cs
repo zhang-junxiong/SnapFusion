@@ -10,7 +10,7 @@ using SnapFusion.Worker.Protocol;
 namespace SnapFusion.App.Services;
 
 internal sealed record ScrollProgress(bool Accepted, bool CanContinue, int Width, int Height, int FrameCount,
-    int AddedRows, int HeaderRows, int FooterRows, string Message, BitmapSource Preview);
+    int AddedRows, int HeaderRows, int FooterRows, string Message, BitmapSource Preview, bool CanUndo = false, string? Code = null);
 
 /// <summary>Bounded persistent stitching child. Parent holds only a small preview until explicit completion.</summary>
 internal sealed class ScrollWorkerSession : IAsyncDisposable
@@ -60,7 +60,7 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(headerRows), "固定头尾必须为图像内的非负行数，并保留足够重叠区。");
         string executable = Path.Combine(AppContext.BaseDirectory, "worker", "SnapFusion.Worker.exe");
         if (!File.Exists(executable)) throw new FileNotFoundException("离线处理组件缺失，请重新解压完整便携包。");
-        if (!await WorkerClient.Gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
+        if (!await WorkerClient.TryEnterForegroundAsync(cancellationToken).ConfigureAwait(false))
             throw new InvalidOperationException("另一项离线任务正在进行，请完成或取消后重试。");
         ScrollWorkerSession? session = null;
         try
@@ -92,19 +92,37 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
         }
     }
 
+    public async Task<ScrollProgress> UndoLastAppendAsync(CancellationToken token)
+    {
+        if (!Progress.CanUndo) return Progress;
+        var packet = await ExchangeAsync(new(WorkerOperation.ScrollUndo), ReadOnlyMemory<byte>.Empty, token).ConfigureAwait(false);
+        try { return Progress = ReadProgress(packet, reverting: true); }
+        catch (InvalidDataException)
+        {
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
     public async Task<BitmapSource> FinishAsync(CancellationToken cancellationToken = default)
     {
-        try
-        {
-            var result = await ExchangeAsync(new(WorkerOperation.ScrollFinish), ReadOnlyMemory<byte>.Empty, cancellationToken).ConfigureAwait(false);
-            if (result.Message.Width != Progress.Width || result.Message.Height != Progress.Height)
-            {
-                CryptographicOperations.ZeroMemory(result.Pixels);
-                throw new InvalidOperationException("长截图完整结果尺寸无效，当前工作台图片仍保留。请重新开始。");
-            }
-            return ReadImage(result);
-        }
+        try { return await ExportAsync(WorkerOperation.ScrollFinish, cancellationToken).ConfigureAwait(false); }
         finally { await DisposeAsync().ConfigureAwait(false); }
+    }
+
+    public Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken) =>
+        ExportAsync(WorkerOperation.ScrollSnapshot, cancellationToken);
+
+    private async Task<BitmapSource> ExportAsync(WorkerOperation operation, CancellationToken token)
+    {
+        var result = await ExchangeAsync(new(operation), ReadOnlyMemory<byte>.Empty, token).ConfigureAwait(false);
+        if (result.Message.Width != Progress.Width || result.Message.Height != Progress.Height)
+        {
+            CryptographicOperations.ZeroMemory(result.Pixels);
+            await DisposeAsync().ConfigureAwait(false);
+            throw new InvalidDataException("长截图完整结果尺寸无效，请重新开始。");
+        }
+        return ReadImage(result);
     }
 
     private async Task<WorkerPacket<WorkerResponse>> ExchangeAsync(WorkerRequest request, ReadOnlyMemory<byte> pixels, CancellationToken token)
@@ -117,7 +135,7 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
         {
             using var cancellation = deadline.Token.Register(Kill);
             await WorkerWire.WriteAsync(process.StandardInput.BaseStream, request, pixels, deadline.Token).ConfigureAwait(false);
-            int payloadLimit = request.Operation == WorkerOperation.ScrollFinish ? WorkerWire.MaxPayloadBytes : 320 * 640 * 4;
+            int payloadLimit = request.Operation is WorkerOperation.ScrollFinish or WorkerOperation.ScrollSnapshot ? WorkerWire.MaxPayloadBytes : 320 * 640 * 4;
             var packet = await WorkerWire.ReadAsync<WorkerResponse>(process.StandardOutput.BaseStream, deadline.Token, payloadLimit).ConfigureAwait(false);
             if (!packet.Message.Success)
                 throw new InvalidDataException("SCROLL_WORKER_FAILED");
@@ -144,7 +162,7 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
         if (frame.Stride != frame.Width * 4) throw new InvalidDataException("长截图像素行必须连续。");
     }
 
-    private ScrollProgress ReadProgress(WorkerPacket<WorkerResponse> packet)
+    private ScrollProgress ReadProgress(WorkerPacket<WorkerResponse> packet, bool reverting = false)
     {
         try
         {
@@ -155,11 +173,17 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
                 (long)update.HeaderRows + update.FooterRows >= frameHeight - 24 ||
                 packet.Message.Width is < 1 or > 320 || packet.Message.Height is < 1 or > 640)
                 throw new InvalidDataException("SCROLL_RESULT_LIMIT");
-            if (Progress is { } previous && (update.Height != previous.Height + update.AddedRows ||
-                update.FrameCount != previous.FrameCount + (update.Accepted ? 1 : 0) || !update.Accepted && update.AddedRows != 0))
-                throw new InvalidDataException("SCROLL_RESULT_ORDER");
+            if (Progress is { } previous)
+            {
+                bool valid = reverting ? update.Code == "Reverted" && !update.Accepted && update.AddedRows == 0 &&
+                    update.FrameCount == previous.FrameCount - 1 && update.Height < previous.Height &&
+                    previous.Height - update.Height <= frameHeight - 24 :
+                    update.Height == previous.Height + update.AddedRows &&
+                    update.FrameCount == previous.FrameCount + (update.Accepted ? 1 : 0) && (update.Accepted || update.AddedRows == 0);
+                if (!valid) throw new InvalidDataException("SCROLL_RESULT_ORDER");
+            }
             return new(update.Accepted, update.CanContinue, update.Width, update.Height, update.FrameCount,
-                update.AddedRows, update.HeaderRows, update.FooterRows, Describe(update.Code), ReadImage(packet));
+                update.AddedRows, update.HeaderRows, update.FooterRows, Describe(update.Code), ReadImage(packet), update.CanUndo, update.Code);
         }
         finally { CryptographicOperations.ZeroMemory(packet.Pixels); }
     }
@@ -178,6 +202,7 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
 
     private static string Describe(string code) => code switch
     {
+        "Reverted" => "已撤回最后一段。请滚回与预览末端重叠的位置后重新采集。",
         "Ready" => "首帧已保存到内存，可以开始滚动。",
         "Appended" => "重叠验证通过，已追加新的内容。",
         "NoMovement" => "画面没有移动：可能已到底，或目标未响应滚动。可手动滚动后重试，也可完成现有部分。",

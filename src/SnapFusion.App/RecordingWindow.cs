@@ -39,6 +39,9 @@ internal sealed class RecordingWindow : Window
     internal Task PendingOperation { get; private set; } = Task.CompletedTask;
     internal Task CleanupTask { get; private set; } = Task.CompletedTask;
     internal RecordingStatus CurrentStatus => current;
+    private bool polling;
+    internal bool BlocksUpdate => (busy && !polling) || current.State is
+        RecordingState.Recording or RecordingState.Paused or RecordingState.Encoding or RecordingState.EncodingPaused;
     internal long CorePauseRequestedQpc { get; private set; }
     internal long CoreControlsHiddenQpc { get; private set; }
     internal long CorePauseCompletedQpc { get; private set; }
@@ -67,7 +70,9 @@ internal sealed class RecordingWindow : Window
         AutomationProperties.SetName(status, "录制状态"); AutomationProperties.SetName(progress, "编码进度");
         var controls = new WrapPanel(); activeSection.Children.Add(controls);
         start = AddButton(controls, "开始录制", StartAsync);
-        pause = AddButton(controls, "暂停", () => CommandAsync(new(current.State is RecordingState.Paused or RecordingState.EncodingPaused ? RecordingOperation.Resume : RecordingOperation.Pause)));
+        pause = AddButton(controls, "暂停", () => current.State == RecordingState.Paused
+            ? BeginRecordingAsync(new(RecordingOperation.Resume))
+            : CommandAsync(new(current.State == RecordingState.EncodingPaused ? RecordingOperation.Resume : RecordingOperation.Pause)));
         stop = AddButton(controls, "停止录制", () => CommandAsync(new(RecordingOperation.Stop)));
         start.Style = UiTheme.Style("PrimaryButton");
         var exports = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) }; activeSection.Children.Add(exports);
@@ -86,12 +91,15 @@ internal sealed class RecordingWindow : Window
         SourceInitialized += (_, _) => { int disabled = 1; _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 3, ref disabled, sizeof(int)); PlaceOutsideTarget(); };
         Loaded += (_, _) => Run(RefreshAsync);
         timer.Tick += (_, _) => { if (!busy && !closing && !suspended) Run(PollAsync); };
-        StateChanged += (_, _) =>
+        StateChanged += async (_, _) =>
         {
             if (hiddenForRecording && WindowState != WindowState.Minimized)
             {
                 hiddenForRecording = false;
-                Run(async () => { if (client is not null) await client.PauseForCoreCaptureAsync(); current = client?.Status ?? current; Render(); });
+                // A restore during the status poll must still pause the exposed controls.
+                while (busy && !closing) await PendingOperation;
+                if (!closing && !suspended && current.State == RecordingState.Recording)
+                    await Run(() => CommandAsync(new(RecordingOperation.Pause)));
             }
         };
         Closing += OnClosing;
@@ -119,8 +127,10 @@ internal sealed class RecordingWindow : Window
         try { await action(); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            status.Text = ex is IOException ? "录制组件或本地存储不可用。已提交的帧保留，可刷新恢复列表后重试。" : "此操作未完成，暂存仍保留。请检查目标窗口或本地存储后重试。";
-            if (client?.ActiveProcessId is null && client is not null) { await client.DisposeAsync(); client = null; }
+            if (client?.IsInterrupted == true) { current = client.Status; Render(); }
+            else status.Text = ex is IOException ? "录制组件或本地存储不可用。已提交的帧保留，可刷新恢复列表后重试。" : "此操作未完成，暂存仍保留。请检查目标窗口或本地存储后重试。";
+            if (client is not null && (client.IsInterrupted || client.ActiveProcessId is null))
+            { await client.DisposeAsync(); client = null; }
         }
         finally { busy = false; UpdateControls(); }
     }
@@ -140,18 +150,35 @@ internal sealed class RecordingWindow : Window
         if (suspended || target is null) return;
         await EnsureClientAsync(); if (suspended || closing) return;
         jobs.SelectedItem = null;
-        bool minimizedForStart = false;
-        if (target.Kind == RecordingTargetKind.Region && !PlaceOutsideTarget())
+        await BeginRecordingAsync(new(RecordingOperation.Start, target, new((int)fps.SelectedItem, (int)size.SelectedItem, cursor.IsChecked == true)));
+    }
+    private async Task BeginRecordingAsync(RecordingRequest request)
+    {
+        bool minimizedForCapture = false;
+        if (target?.Kind == RecordingTargetKind.Region)
         {
-            hiddenForRecording = true; minimizedForStart = true; WindowState = WindowState.Minimized;
-            await Task.Delay(100);
+            if (!PlaceOutsideTarget())
+            {
+                hiddenForRecording = true; minimizedForCapture = true; WindowState = WindowState.Minimized;
+            }
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            if (suspended || closing || (minimizedForCapture && WindowState != WindowState.Minimized)) return;
+            Marshal.ThrowExceptionForHR(DwmFlush());
         }
         if (suspended || closing) return;
-        await CommandAsync(new(RecordingOperation.Start, target, new((int)fps.SelectedItem, (int)size.SelectedItem, cursor.IsChecked == true)));
-        if ((suspended || minimizedForStart && WindowState != WindowState.Minimized) && client is not null)
+        await CommandAsync(request);
+        if (suspended && client is not null)
         { await client.PauseForCoreCaptureAsync(); current = client.Status; Render(); }
+        else if (minimizedForCapture && WindowState != WindowState.Minimized && current.State == RecordingState.Recording)
+            await CommandAsync(new(RecordingOperation.Pause));
     }
-    private Task PollAsync() => client is null ? Task.CompletedTask : CommandAsync(new(RecordingOperation.Status));
+    private async Task PollAsync()
+    {
+        if (client is null) return;
+        polling = true;
+        try { await CommandAsync(new(RecordingOperation.Status)); }
+        finally { polling = false; }
+    }
     private async Task RefreshAsync()
     {
         await CommandAsync(new(RecordingOperation.List));
@@ -273,7 +300,14 @@ internal sealed class RecordingWindow : Window
     {
         if (target is null || target.Kind == RecordingTargetKind.Window) return true;
         var bounds = new PixelRect(target.Left, target.Top, target.Width, target.Height);
-        var dpi = VisualTreeHelper.GetDpi(this); int w = (int)Math.Ceiling(Width * dpi.DpiScaleX), h = (int)Math.Ceiling(Height * dpi.DpiScaleY);
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        if (!GetWindowRect(hwnd, out var actual)) return false;
+        bool IsClear(PanelRect rect) => rect.Right + 32 <= bounds.X || rect.Bottom + 32 <= bounds.Y ||
+            rect.Left >= bounds.Right + 32 || rect.Top >= bounds.Bottom + 32;
+        int w = actual.Right - actual.Left, h = actual.Bottom - actual.Top;
+        if (w <= 0 || h <= 0) return false;
+        if (IsClear(actual)) return true;
+        if (WindowState != WindowState.Normal) return false;
         foreach (var display in new DisplayGeometryService().GetDisplays())
         {
             PixelRect area = display.WorkingArea;
@@ -282,7 +316,8 @@ internal sealed class RecordingWindow : Window
                 if (w > area.Width || h > area.Height) continue;
                 bool separated = p.X + w + 32 <= bounds.X || p.Y + h + 32 <= bounds.Y || p.X >= bounds.Right + 32 || p.Y >= bounds.Bottom + 32;
                 if (!separated) continue;
-                Left = p.X / dpi.DpiScaleX; Top = p.Y / dpi.DpiScaleY; return true;
+                if (SetWindowPos(hwnd, 0, p.X, p.Y, 0, 0, 0x0015) &&
+                    GetWindowRect(hwnd, out actual) && IsClear(actual)) return true;
             }
         }
         return false;
@@ -337,4 +372,8 @@ internal sealed class RecordingWindow : Window
         $"{(Job.Warning == "INVALID_MANIFEST" ? "清单损坏" : "上次删除未完成")} · 可选择后删除" :
         $"{Job.CreatedAtUtc.LocalDateTime:MM-dd HH:mm:ss} · {Job.Width}×{Job.Height} · {Job.FrameCount} 帧{(Job.Active ? " · 使用中" : Job.Warning is null ? "" : " · 可恢复")}"; }
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint window, uint attribute, ref int value, int size);
+    [DllImport("dwmapi.dll")] private static extern int DwmFlush();
+    [StructLayout(LayoutKind.Sequential)] private struct PanelRect { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GetWindowRect(nint window, out PanelRect rect);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 }

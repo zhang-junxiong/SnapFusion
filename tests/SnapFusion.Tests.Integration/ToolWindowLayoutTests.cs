@@ -122,9 +122,14 @@ public sealed partial class HistoryWindowTests
         }
         if (kind is "compare" or "scroll")
         {
-            var preview = Descendants<Image>(window).Single();
-            var border = kind == "compare" ? (Border)VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(preview)) : (Border)VisualTreeHelper.GetParent(preview);
+            string previewName = kind == "scroll" ? "已接受的长截图预览" : "实际图片对比预览";
+            var preview = Descendants<Image>(window).Single(image => AutomationProperties.GetName(image) == previewName);
+            DependencyObject? ancestor = VisualTreeHelper.GetParent(preview);
+            while (ancestor is not null and not Border) ancestor = VisualTreeHelper.GetParent(ancestor);
+            var border = Assert.IsType<Border>(ancestor);
             Assert.InRange(border.ActualHeight, 80, height); AssertSecondaryVisible(border, window);
+            AssertSecondaryVisible(preview, window);
+            if (kind == "scroll") Assert.InRange(preview.ActualHeight, 80, height);
         }
         await ToolButtonsVisible(window, kind switch
         {
@@ -132,7 +137,7 @@ public sealed partial class HistoryWindowTests
             "compare" => ["打开 A…", "打开 B…", "取消计算", "保存差异 PNG…", "应用偏移"],
             "attachment" => ["导出上述附件…", "取消导出"],
             "recording" => ["开始录制", "暂停", "停止录制", "取消编码", "另存为…", "刷新列表", "删除所选暂存"],
-            _ => ["应用设置并开始", "重新取首帧并清空进度", "手动添加当前画面", "暂停", "完成回编辑器", "取消并丢弃"]
+            _ => ["应用设置并开始", "重新取首帧并清空进度", "手动添加当前画面", "自动滚动", "跟随我的滚动", "撤回最后一段", "暂停", "保存已接部分…", "完成回编辑器", "取消并丢弃"]
         });
     });
 

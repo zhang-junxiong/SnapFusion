@@ -62,6 +62,29 @@ public partial class App : Application
             catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
             Shutdown(exit); return;
         }
+        if (e.Args.Length == 2 && e.Args[0] is "--display-conversion" or "--clipboard-png-compare")
+        {
+            int exit;
+            try { exit = e.Args[0] == "--display-conversion" ? DisplayConversionProbe.Run(Path.GetFullPath(e.Args[1])) : ClipboardPngProbe.Run(Path.GetFullPath(e.Args[1])); }
+            catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
+            Shutdown(exit); return;
+        }
+        if (e.Args.Length == 2 && e.Args[0] is "--desktop-timing" or "--desktop-timing-scene" or "--desktop-warm" or "--desktop-warm-scene")
+        {
+            int exit;
+            try
+            {
+                string directory = Path.GetFullPath(e.Args[1]);
+                exit = e.Args[0] switch
+                {
+                    "--desktop-timing" => await DesktopTimingProbe.RunAsync(directory),
+                    "--desktop-warm" => await DesktopTimingProbe.RunAsync(directory, warmSeries: true),
+                    _ => await DesktopTimingProbe.SceneAsync(directory, e.Args[0] == "--desktop-warm-scene")
+                };
+            }
+            catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
+            Shutdown(exit); return;
+        }
         if (e.Args.Length == 2 && e.Args[0] == "--capture-path")
         {
             int exit;

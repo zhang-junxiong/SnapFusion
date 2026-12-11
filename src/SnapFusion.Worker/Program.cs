@@ -37,7 +37,9 @@ internal static class Program
                     }
                     break;
                 case WorkerOperation.DecodeQr:
-                    response = new(true, QrTexts: QrProvider.Decode(packet.Pixels, request.Width, request.Height));
+                    var codes = QrProvider.DecodeLocated(packet.Pixels, request.Width, request.Height)
+                        .Select(code => new QrCodeItem(code.Text, code.Bounds is { } b ? new(b.X, b.Y, b.Width, b.Height) : null)).ToArray();
+                    response = new(true, QrTexts: codes.Select(c => c.Text).Distinct(StringComparer.Ordinal).ToArray(), QrCodes: codes);
                     break;
                 case WorkerOperation.GenerateQr:
                     var image = QrProvider.Generate(request.Text ?? "");
@@ -75,18 +77,23 @@ internal static class Program
         {
             var packet = await WorkerWire.ReadAsync<WorkerRequest>(input);
             request = packet.Message;
-            if (request.Operation == WorkerOperation.ScrollFinish)
+            if (request.Operation is WorkerOperation.ScrollFinish or WorkerOperation.ScrollSnapshot)
             {
                 var result = stitcher.Export();
                 await WorkerWire.WriteAsync(output, new WorkerResponse(true, Width: result.Width, Height: result.Height, Scroll: current), result.Bgra32);
-                return 0;
+                if (request.Operation == WorkerOperation.ScrollFinish) return 0;
+                continue;
             }
-            if (request.Operation != WorkerOperation.ScrollAppend) throw new InvalidDataException("INVALID_SCROLL_OPERATION");
-            var appended = stitcher.Append(new(packet.Pixels, request.Width, request.Height));
+            var appended = request.Operation switch
+            {
+                WorkerOperation.ScrollAppend => stitcher.Append(new(packet.Pixels, request.Width, request.Height)),
+                WorkerOperation.ScrollUndo => stitcher.UndoLastAppend(),
+                _ => throw new InvalidDataException("INVALID_SCROLL_OPERATION")
+            };
             current = new ScrollUpdate(appended.Status == ScrollAppendStatus.Appended,
                 appended.Status != ScrollAppendStatus.LimitExceeded, appended.Width, appended.Height, appended.AcceptedFrames,
                 appended.AddedRows, appended.HeaderRows, appended.FooterRows, appended.Status.ToString(),
-                appended.MeanAbsoluteError, appended.ChangedPixelFraction);
+                appended.MeanAbsoluteError, appended.ChangedPixelFraction, stitcher.CanUndo);
             await SendPreviewAsync(stitcher, current, output);
         }
     }

@@ -210,6 +210,7 @@ public sealed class AnnotationRenderer
     {
         var area = ToRect(annotation.Bounds);
         var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(annotation.Color));
+        if (annotation.Kind == AnnotationKind.Highlighter) brush.Opacity = .40;
         var pen = new Pen(brush, annotation.StrokeWidth)
         { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
         if (annotation.Kind is AnnotationKind.Mosaic or AnnotationKind.Blur)
@@ -234,6 +235,7 @@ public sealed class AnnotationRenderer
                 if (annotation.Kind == AnnotationKind.Arrow) DrawArrowHead(context, brush, start, end, annotation.StrokeWidth);
                 break;
             case AnnotationKind.Pen:
+            case AnnotationKind.Highlighter:
             case AnnotationKind.Smudge:
                 var path = new StreamGeometry();
                 using (var drawing = path.Open())
@@ -351,17 +353,13 @@ public sealed class AnnotationRenderer
 
     private static void DrawArrowHead(DrawingContext context, Brush brush, Point start, Point end, double thickness)
     {
-        var direction = end - start;
-        if (direction.Length < .001) return;
-        var length = Math.Min(direction.Length * .5, Math.Max(10, thickness * 4));
-        direction.Normalize();
-        var perpendicular = new Vector(-direction.Y, direction.X);
+        if (!AnnotationHitGeometry.TryArrowHead(start, end, thickness, out var left, out var right)) return;
         var path = new StreamGeometry();
         using (var drawing = path.Open())
         {
             drawing.BeginFigure(end, true, true);
-            drawing.LineTo(end - direction * length + perpendicular * length * .45, true, false);
-            drawing.LineTo(end - direction * length - perpendicular * length * .45, true, false);
+            drawing.LineTo(left, true, false);
+            drawing.LineTo(right, true, false);
         }
         path.Freeze();
         context.DrawGeometry(brush, null, path);
@@ -373,5 +371,5 @@ public sealed class AnnotationRenderer
 
     internal static Rect ToRect(AnnotationRect bounds) => new(bounds.X, bounds.Y, bounds.Width, bounds.Height);
     private static Point PointAt(AnnotationObject annotation, AnnotationPoint point) =>
-        new(annotation.Bounds.X + annotation.Bounds.Width * point.X, annotation.Bounds.Y + annotation.Bounds.Height * point.Y);
+        AnnotationHitGeometry.PointAt(annotation, point);
 }

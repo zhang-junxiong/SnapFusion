@@ -22,6 +22,12 @@ public sealed partial class AsyncOutputTests
         AssertFits(window);
         foreach (string label in new[] { "区域 / 窗口截图", "打开图片…", "复制  Ctrl+C", "保存…  Ctrl+S", "贴出当前图", "取消当前操作  Esc" })
             AssertVisibleWithin(Buttons(window).Single(b => Equals(b.Content, label)), (FrameworkElement)window.Content);
+        foreach (string label in new[] { "选择 / 移动", "马赛克", "取消当前操作  Esc" })
+        {
+            var button = Buttons(window.Editor!).Single(b => Equals(b.Content, label));
+            button.BringIntoView(); await LayoutIdle();
+            AssertVisibleWithin(button, (FrameworkElement)window.Content);
+        }
         Assert.False(LayoutChildren<Expander>(window).Single(e => e.Header is string header && header.StartsWith("截图选项")).IsExpanded);
     });
 
@@ -111,6 +117,13 @@ public sealed partial class AsyncOutputTests
     }
     private static void AssertVisibleWithin(FrameworkElement control, FrameworkElement root)
     {
+        for (DependencyObject? parent = VisualTreeHelper.GetParent(control); parent is not null && parent != root; parent = VisualTreeHelper.GetParent(parent))
+            if (parent is ScrollContentPresenter presenter)
+            {
+                Rect clipped = control.TransformToAncestor(presenter).TransformBounds(new Rect(control.RenderSize));
+                Assert.True(clipped.Left >= -.5 && clipped.Top >= -.5 && clipped.Right <= presenter.ActualWidth + .5 && clipped.Bottom <= presenter.ActualHeight + .5,
+                    $"{control.GetType().Name} {clipped} outside scroll viewport {presenter.ActualWidth}x{presenter.ActualHeight}");
+            }
         Assert.True(control.IsVisible); Rect rect = control.TransformToAncestor(root).TransformBounds(new Rect(control.RenderSize));
         Assert.True(rect.Left >= -.5 && rect.Top >= -.5 && rect.Right <= root.ActualWidth + .5 && rect.Bottom <= root.ActualHeight + .5,
             $"{control.GetType().Name} {rect} outside {root.ActualWidth}x{root.ActualHeight}");

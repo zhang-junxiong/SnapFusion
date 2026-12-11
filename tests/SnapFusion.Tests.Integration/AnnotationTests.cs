@@ -167,7 +167,7 @@ public sealed class AnnotationTests
         var json = document.ToJson();
         using (var parsed = JsonDocument.Parse(json))
         {
-            Assert.Equal(2, parsed.RootElement.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(AnnotationDocument.CurrentSchemaVersion, parsed.RootElement.GetProperty("schemaVersion").GetInt32());
             Assert.False(parsed.RootElement.TryGetProperty("pixels", out _));
         }
         var restored = AnnotationDocument.FromJson(json);
@@ -175,7 +175,7 @@ public sealed class AnnotationTests
         Assert.Equal(document.Items.Select(x => x.Id), restored.Items.Select(x => x.Id));
         Assert.Equal("SnapFusion 中文", restored.Items.Single(x => x.Kind == AnnotationKind.Text).Text);
         Assert.Equal(Pixels(new AnnotationRenderer(original).Render(document)), Pixels(new AnnotationRenderer(original).Render(restored)));
-        Assert.Throws<JsonException>(() => AnnotationDocument.FromJson(json.Replace("\"schemaVersion\":2", "\"schemaVersion\":999", StringComparison.Ordinal)));
+        Assert.Throws<JsonException>(() => AnnotationDocument.FromJson(json.Replace("\"schemaVersion\":3", "\"schemaVersion\":999", StringComparison.Ordinal)));
     });
 
     [Fact]
@@ -322,7 +322,7 @@ public sealed class AnnotationTests
     private static AnnotationObject Shape(AnnotationKind kind, AnnotationRect bounds) => new()
     {
         Kind = kind, Bounds = bounds, StrokeWidth = 3, FontSize = 18, Text = "SnapFusion 中文", Number = 7,
-        Points = kind is AnnotationKind.Pen or AnnotationKind.Smudge
+        Points = kind is AnnotationKind.Pen or AnnotationKind.Highlighter or AnnotationKind.Smudge
             ? [new AnnotationPoint(0, .8), new AnnotationPoint(.3, .1), new AnnotationPoint(.65, .9), new AnnotationPoint(1, .2)]
             : Array.Empty<AnnotationPoint>()
     };

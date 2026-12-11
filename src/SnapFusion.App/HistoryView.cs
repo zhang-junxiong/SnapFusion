@@ -33,12 +33,23 @@ internal sealed class HistoryView : UserControl
     private readonly CheckBox includeRemoved = new() { Content = "显示已移除项目", Margin = new Thickness(0, 8, 16, 8) };
     private readonly CheckBox favoritesOnly = new() { Content = "仅收藏", Margin = new Thickness(0, 8, 16, 8) };
     private readonly TextBox search = new() { Width = 260, Height = 34, Padding = new Thickness(8, 3, 8, 3), MaxLength = 128, Margin = new Thickness(0, 4, 8, 4), VerticalAlignment = VerticalAlignment.Center, ToolTip = "搜索标签或来源程序名" };
+    private readonly TextBlock searchHint = UiLayout.Caption("搜索标签或来源程序");
+    private readonly Button retryOcr;
     private readonly TextBox tags = new() { AcceptsReturn = true, Height = 56, MaxLength = 1100, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Grid results = new();
     private readonly StackPanel emptyState = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 400 };
     private readonly TextBlock emptyTitle = UiLayout.Text("还没有历史图片", 20);
     private readonly TextBlock tagFeedback = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
     private readonly StackPanel filters = new();
+    private readonly CheckBox selectPage = new() { Content = "全选本页", Margin = new Thickness(0, 8, 12, 8), IsEnabled = false };
+    private readonly TextBlock selectionSummary = new() { Text = "已选 0 条", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+    private readonly TextBlock batchFeedback = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 4) };
+    private readonly Button clearChecked;
+    private readonly Button deleteChecked;
+    private readonly Dictionary<Guid, HistoryEntry> checkedEntries = [];
+    private readonly Dictionary<Guid, CheckBox> selectionBoxes = [];
+    private (bool Removed, bool Favorite, string Query, bool TextSearch)? appliedFilters;
+    private bool updatingChecks;
     private readonly StackPanel commands = new();
     private readonly Button previous;
     private readonly Button next;
@@ -66,13 +77,15 @@ internal sealed class HistoryView : UserControl
         AutomationProperties.SetName(tags, "历史标签，每行一个");
         AutomationProperties.SetLiveSetting(tagFeedback, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(previewFeedback, AutomationLiveSetting.Polite);
+        AutomationProperties.SetLiveSetting(selectionSummary, AutomationLiveSetting.Polite);
+        AutomationProperties.SetLiveSetting(batchFeedback, AutomationLiveSetting.Polite);
         var root = new DockPanel { Margin = new Thickness(24) };
         var header = new StackPanel();
         header.Children.Add(new TextBlock { Text = "历史记录", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
         if (toolbar is not null) header.Children.Add(toolbar);
         var searchBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
         var searchField = new Grid(); searchField.Children.Add(search);
-        var searchHint = UiLayout.Caption("搜索标签或来源程序"); searchHint.IsHitTestVisible = false;
+        searchHint.IsHitTestVisible = false;
         searchHint.Margin = new Thickness(12, 0, 20, 0); searchHint.VerticalAlignment = VerticalAlignment.Center;
         searchField.Children.Add(searchHint); searchBar.Children.Add(searchField);
         search.TextChanged += (_, _) => searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -94,15 +107,35 @@ internal sealed class HistoryView : UserControl
         previous = AddButton(navigation, "上一页", async () => { offset = Math.Max(0, offset - 50); await RefreshAsync(); });
         next = AddButton(navigation, "下一页", async () => { offset += 50; await RefreshAsync(); });
         AddButton(navigation, "刷新", RefreshAsync);
+        retryOcr = AddButton(navigation, "补建文字索引", async () => { service.RequestOcrBackfill(); await RefreshAsync(); });
+        retryOcr.Visibility = service.TextSearchEnabled ? Visibility.Visible : Visibility.Collapsed;
         AddButton(navigation, "重建索引", async () =>
         {
             if (MessageBox.Show(Window.GetWindow(this), "将根据内部图片和清单重建历史索引。仅检查 SnapFusion 管理的历史目录，不读取其他图片目录。", "重建历史索引", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             await service.ReadAsync(repository => repository.Repair(lifetime.Token), lifetime.Token);
+            service.RequestOcrBackfill();
             offset = 0; await RefreshAsync(); status.Text = "索引检查和重建已完成。无法验证的条目不会列为有效历史。";
         });
         navigation.Children.Add(includeRemoved);
         includeRemoved.Click += async (_, _) => await GuardAsync(async () => { offset = 0; await RefreshAsync(); });
-        filters.Children.Add(navigation); header.Children.Add(filters);
+        filters.Children.Add(navigation);
+        var batchActions = new WrapPanel();
+        selectPage.Click += (_, _) =>
+        {
+            bool select = entries.Count > 0 && !entries.Keys.All(checkedEntries.ContainsKey);
+            foreach (var entry in entries.Values)
+                if (select) checkedEntries[entry.Id] = entry; else checkedEntries.Remove(entry.Id);
+            SetBatchFeedback(string.Empty); UpdateBatchSelection();
+        };
+        batchActions.Children.Add(selectPage); batchActions.Children.Add(selectionSummary);
+        clearChecked = AddButton(batchActions, "清空选择", () =>
+        {
+            checkedEntries.Clear(); SetBatchFeedback(string.Empty); UpdateBatchSelection(); return Task.CompletedTask;
+        });
+        deleteChecked = AddButton(batchActions, "批量删除…", () => DeleteCheckedCoreAsync(ConfirmBatchDeletion));
+        deleteChecked.ToolTip = "永久删除勾选的历史记录及内部图片副本；可跨页勾选。";
+        filters.Children.Add(batchActions); filters.Children.Add(batchFeedback);
+        UpdateBatchSelection(); header.Children.Add(filters);
         var headerScroll = new ScrollViewer { Content = header, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(headerScroll, Dock.Top); root.Children.Add(headerScroll);
         var footer = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
@@ -138,13 +171,13 @@ internal sealed class HistoryView : UserControl
         {
             if (Selected is not { } selected) return;
             if (MessageBox.Show(Window.GetWindow(this), "从默认列表隐藏此记录，内部图片仍占用容量，也仍可在“显示已移除项目”中找到。\n不会删除曾导出到其他位置的文件。", "移除历史记录", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
-            await service.RemoveAsync(selected.Id, permanently: false, lifetime.Token); await RefreshAsync();
+            await service.RemoveAsync(selected.Id, permanently: false, lifetime.Token); checkedEntries.Remove(selected.Id); await RefreshAsync();
         });
         AddButton(footer, "永久删除内部副本", async () =>
         {
             if (Selected is not { } selected) return;
             if (MessageBox.Show(Window.GetWindow(this), "永久删除该条历史及 SnapFusion 内部图片、可编辑原图和标注副本，无法通过历史重建恢复。\n不删除外部导出文件、剪贴板或独立贴图；这不是磁盘安全擦除。", "永久删除历史副本？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
-            await service.RemoveAsync(selected.Id, permanently: true, lifetime.Token); await RefreshAsync();
+            await service.RemoveAsync(selected.Id, permanently: true, lifetime.Token); checkedEntries.Remove(selected.Id); await RefreshAsync();
         });
         var tagEditor = new Grid { Margin = new Thickness(0, 8, 0, 2) };
         tagEditor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -199,11 +232,63 @@ internal sealed class HistoryView : UserControl
 
     internal Task RefreshPageAsync() => GuardAsync(RefreshAsync);
 
+    internal Task DeleteCheckedAsync(Func<IReadOnlyList<HistoryEntry>, bool> confirm) => GuardAsync(() => DeleteCheckedCoreAsync(confirm));
+
+    private bool ConfirmBatchDeletion(IReadOnlyList<HistoryEntry> selected)
+    {
+        int favorites = selected.Count(entry => entry.Favorite);
+        string favoriteNotice = favorites > 0 ? $"（其中 {favorites} 条已收藏）" : string.Empty;
+        return MessageBox.Show(Window.GetWindow(this),
+            $"将永久删除勾选的 {selected.Count} 条历史记录{favoriteNotice}，包括其他页的勾选项，以及对应的内部图片、可编辑原图和标注副本。删除后无法通过历史重建恢复。\n外部导出文件、剪贴板及独立贴图会保留。",
+            "批量删除历史记录？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+    }
+
+    private async Task DeleteCheckedCoreAsync(Func<IReadOnlyList<HistoryEntry>, bool> confirm)
+    {
+        var selected = checkedEntries.Values.ToArray();
+        if (selected.Length == 0 || !confirm(selected) || closed) return;
+        lifetime.Token.ThrowIfCancellationRequested();
+        SetBatchFeedback($"正在删除 {selected.Length} 条历史记录…");
+        var result = await service.RemoveManyAsync(selected.Select(entry => entry.Id), permanently: true, lifetime.Token);
+        if (closed) return;
+        foreach (Guid id in result.RemovedIds.Concat(result.MissingIds)) checkedEntries.Remove(id);
+        UpdateBatchSelection();
+        string message = $"已删除 {result.RemovedIds.Count} 条历史记录。";
+        if (result.MissingIds.Count > 0) message += $"{result.MissingIds.Count} 条已不存在。";
+        if (result.FailedIds.Count > 0) message += $"{result.FailedIds.Count} 条删除失败，已保留勾选，可重试。";
+        if (result.Canceled) message += "删除已取消，未完成的项目已保留勾选。";
+        SetBatchFeedback(message);
+        await RefreshAsync();
+    }
+
+    private void SetBatchFeedback(string message)
+    {
+        batchFeedback.Text = message;
+        batchFeedback.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateBatchSelection()
+    {
+        updatingChecks = true;
+        try
+        {
+            foreach (var (id, checkbox) in selectionBoxes) checkbox.IsChecked = checkedEntries.ContainsKey(id);
+            int pageCount = entries.Keys.Count(checkedEntries.ContainsKey);
+            selectPage.IsChecked = pageCount == 0 ? false : pageCount == entries.Count ? true : null;
+            selectPage.IsEnabled = !closed && entries.Count > 0;
+            int otherPages = checkedEntries.Count - pageCount;
+            selectionSummary.Text = $"已选 {checkedEntries.Count} 条" + (otherPages > 0 ? $"（其他页 {otherPages} 条）" : string.Empty);
+            clearChecked.IsEnabled = deleteChecked.IsEnabled = !closed && checkedEntries.Count > 0;
+        }
+        finally { updatingChecks = false; }
+    }
+
     internal void Close()
     {
         if (closed) return;
         closed = true; lifetime.Cancel(); pageLifetime?.Cancel(); pageLifetime?.Dispose(); pageLifetime = null;
-        SetPreview(null); list.Items.Clear(); entries.Clear();
+        SetPreview(null); list.Items.Clear(); entries.Clear(); selectionBoxes.Clear(); checkedEntries.Clear();
+        UpdateBatchSelection();
         CleanupTask = FinishClosedAsync();
     }
     private Button AddButton(Panel parent, string label, Func<Task> action)
@@ -282,6 +367,12 @@ internal sealed class HistoryView : UserControl
 
     private async Task RefreshAsync()
     {
+        bool textSearch = service.TextSearchEnabled;
+        searchHint.Text = textSearch ? "搜索标签、来源程序或图中文字" : "搜索标签或来源程序";
+        string searchLabel = textSearch ? searchHint.Text : "搜索标签或来源程序名";
+        search.ToolTip = searchLabel;
+        AutomationProperties.SetName(search, searchLabel);
+        retryOcr.Visibility = textSearch ? Visibility.Visible : Visibility.Collapsed;
         bool removed = includeRemoved.IsChecked == true;
         bool favorite = favoritesOnly.IsChecked == true;
         string query = search.Text;
@@ -297,25 +388,45 @@ internal sealed class HistoryView : UserControl
         var page = await service.ReadAsync(repository =>
         {
             int actualOffset = requestedOffset;
-            var items = repository.List(51, actualOffset, removed, query, favorite);
+            var items = repository.List(51, actualOffset, removed, query, favorite, textSearch && service.TextSearchEnabled);
             // Deleting/unfavoriting the last row can empty the current page. Keep a
             // reachable populated page instead of hiding pagination with the empty state.
             while (items.Count == 0 && actualOffset > 0)
             {
                 pageToken.ThrowIfCancellationRequested();
                 actualOffset = Math.Max(0, actualOffset - 50);
-                items = repository.List(51, actualOffset, removed, query, favorite);
+                items = repository.List(51, actualOffset, removed, query, favorite, textSearch && service.TextSearchEnabled);
             }
             return (Offset: actualOffset, HasMore: items.Count > 50, Rows: items.Take(50).ToArray());
         }, pageToken);
         if (closed || generation != pageGeneration || pageToken.IsCancellationRequested) return;
         offset = page.Offset;
         var rows = page.Rows;
-        list.Items.Clear(); entries.Clear(); SetPreview(null);
+        var currentFilters = (removed, favorite, query.Trim(), textSearch);
+        if (appliedFilters != currentFilters)
+        {
+            checkedEntries.Clear(); SetBatchFeedback(string.Empty);
+        }
+        appliedFilters = currentFilters;
+        list.Items.Clear(); entries.Clear(); selectionBoxes.Clear(); SetPreview(null);
         foreach (var entry in rows)
         {
             entries[entry.Id] = entry;
+            if (checkedEntries.ContainsKey(entry.Id)) checkedEntries[entry.Id] = entry;
             var row = new DockPanel { Margin = new Thickness(8) };
+            var checkbox = new CheckBox { Tag = entry.Id, IsChecked = checkedEntries.ContainsKey(entry.Id),
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "勾选后可批量删除" };
+            AutomationProperties.SetName(checkbox, $"选择历史记录 {entry.CapturedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
+            void SelectionChanged(object sender, RoutedEventArgs args)
+            {
+                if (updatingChecks || closed) return;
+                if (checkbox.IsChecked == true) checkedEntries[entry.Id] = entry; else checkedEntries.Remove(entry.Id);
+                SetBatchFeedback(string.Empty); UpdateBatchSelection();
+            }
+            checkbox.Checked += SelectionChanged; checkbox.Unchecked += SelectionChanged;
+            selectionBoxes[entry.Id] = checkbox;
+            DockPanel.SetDock(checkbox, Dock.Left); row.Children.Add(checkbox);
             var thumbnail = new Image { Width = 96, Height = 96, Stretch = Stretch.Uniform, IsHitTestVisible = false };
             var thumbnailStatus = new TextBlock { Text = "等待预览", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 88 };
@@ -334,12 +445,13 @@ internal sealed class HistoryView : UserControl
             row.Children.Add(body);
             list.Items.Add(new ListBoxItem { Tag = entry.Id, Content = row, MinHeight = 112 });
         }
+        UpdateBatchSelection();
         previous.IsEnabled = offset > 0; next.IsEnabled = page.HasMore;
         results.Visibility = rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         emptyState.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         emptyTitle.Text = string.IsNullOrWhiteSpace(search.Text) && favoritesOnly.IsChecked != true && includeRemoved.IsChecked != true
             ? "还没有历史图片" : "没有匹配的历史图片";
-        status.Text = rows.Length == 0 ? "本地历史 · 0 条" : $"第 {offset / 50 + 1} 页 · {rows.Length} 条。收藏项目不会被容量清理自动删除。";
+        status.Text = (rows.Length == 0 ? "本地历史 · 0 条" : $"第 {offset / 50 + 1} 页 · {rows.Length} 条。收藏项目不会被容量清理自动删除。") + service.OcrStatus;
         if (list.Items.Count > 0)
             list.SelectedItem = list.Items.Cast<ListBoxItem>().FirstOrDefault(item => item.Tag is Guid id && id == selectedId) ?? list.Items[0];
     }

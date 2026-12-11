@@ -1,6 +1,6 @@
 namespace SnapFusion.Editor;
 
-public enum AnnotationKind { Arrow, Line, Rectangle, Ellipse, Pen, Text, Number, Mosaic, Blur, Smudge, Magnify }
+public enum AnnotationKind { Arrow, Line, Rectangle, Ellipse, Pen, Text, Number, Mosaic, Blur, Smudge, Magnify, Highlighter }
 
 public readonly record struct AnnotationPoint(double X, double Y);
 

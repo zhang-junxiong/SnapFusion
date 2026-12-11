@@ -19,6 +19,39 @@ public sealed class PreparedCaptureOverlayTests
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task HiddenPreparationNeverReadsThePointerUntilTheFrameIsBound(bool pickColor) => Run(token =>
+    {
+        var bounds = new PixelRect(12, 20, 96, 64);
+        var actualPointer = new PixelPoint(bounds.X + 35, bounds.Y + 27);
+        bool mayRead = false;
+        int reads = 0;
+        PixelPoint ReadPointer()
+        {
+            Assert.True(mayRead, "The input desktop was queried while the shell was unbound.");
+            reads++;
+            return actualPointer;
+        }
+
+        var overlay = new CaptureOverlayWindow(bounds, pickColor: pickColor, readCursor: ReadPointer);
+        try
+        {
+            overlay.PrepareNativeSurface();
+            Assert.Equal(0, reads);
+            mayRead = true;
+            overlay.BindFrozenFrame(PatternFrame(bounds));
+            Assert.Equal(1, reads);
+            Assert.Equal(actualPointer, Field<PixelPoint>(overlay, "cursor"));
+            var selected = Field<SelectionModel>(overlay, "selection").Selection;
+            if (pickColor) Assert.Equal(new PixelRect(actualPointer.X, actualPointer.Y, 1, 1), selected);
+            else Assert.Null(selected);
+            return Task.CompletedTask;
+        }
+        finally { overlay.ReleasePreparedSurface(); }
+    });
+
     [Fact]
     public Task UnboundPreparationNeverShowsOrTakesFocusAndCloseReleasesItsHandle() => Run(async token =>
     {
@@ -232,6 +265,75 @@ public sealed partial class WorkbenchPersistenceTests
             if (capture is not null) await capture;
             await window.CloseSessionAsync();
         }
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task FirstRegionUsesIdleShellWithoutReadingPixelsUntilRequested(bool invalidateDisplay) => OnSta(async () =>
+    {
+        WriteIsolatedSettings();
+        var provider = new PreparedOverlayCapture();
+        var window = new WorkbenchWindow(false, directory, provider) { ShowActivated = false };
+        Task? capture = null;
+        try
+        {
+            await ShowReadyAsync(window);
+            await Dispatcher.Yield(DispatcherPriority.SystemIdle);
+            var idle = ExitField<CaptureOverlayWindow>(window, "idleCaptureOverlay");
+            Assert.NotNull(idle);
+            nint idleHandle = new WindowInteropHelper(idle).Handle;
+            Assert.True(G02TestSupport.IsWindow(idleHandle));
+            Assert.True(idle.PreparedBeforeCapture);
+            Assert.False(idle.IsVisible);
+            Assert.False(idle.IsFrameBound);
+            Assert.False(provider.Entered.Task.IsCompleted);
+
+            if (invalidateDisplay)
+            {
+                var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                idle.Closed += (_, _) => closed.TrySetResult();
+                Assert.True(G02TestSupport.PostMessage(idleHandle, 0x007E, 0, 0));
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            }
+            capture = window.CaptureAsync(true);
+            await provider.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            var active = ExitField<CaptureOverlayWindow>(window, "overlay");
+            if (invalidateDisplay) Assert.NotSame(idle, active);
+            else Assert.Same(idle, active);
+            Assert.Null(ExitField<CaptureOverlayWindow?>(window, "idleCaptureOverlay"));
+            Assert.False(active.IsVisible);
+            Assert.False(active.IsFrameBound);
+            ExitField<CancellationTokenSource>(window, "captureCancellation").Cancel();
+            await capture.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.False(G02TestSupport.IsWindow(idleHandle));
+        }
+        finally
+        {
+            ExitField<CancellationTokenSource?>(window, "captureCancellation")?.Cancel();
+            provider.Release.TrySetResult(ExitCaptureFrame());
+            if (capture is not null) await capture;
+            await window.CloseSessionAsync();
+        }
+    });
+
+    [Fact]
+    public Task ClosingWorkbenchReleasesUnusedIdleShellWithoutCapturing() => OnSta(async () =>
+    {
+        WriteIsolatedSettings();
+        var provider = new PreparedOverlayCapture();
+        var window = new WorkbenchWindow(false, directory, provider) { ShowActivated = false };
+        nint handle;
+        try
+        {
+            await ShowReadyAsync(window);
+            await Dispatcher.Yield(DispatcherPriority.SystemIdle);
+            handle = new WindowInteropHelper(ExitField<CaptureOverlayWindow>(window, "idleCaptureOverlay")).Handle;
+            Assert.True(G02TestSupport.IsWindow(handle));
+        }
+        finally { await window.CloseSessionAsync(); }
+        Assert.False(G02TestSupport.IsWindow(handle));
+        Assert.False(provider.Entered.Task.IsCompleted);
     });
 
     private sealed class PreparedOverlayCapture : ICaptureProvider

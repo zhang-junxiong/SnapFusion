@@ -62,6 +62,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeDrag(window, ImagePoint(window, 35, 25), ImagePoint(window, 95, 55));
             var original = Assert.Single(window.Session.Document.Items);
             await NativeClick(window, "选择/移动");
@@ -96,6 +97,7 @@ public sealed partial class InlineCaptureEditingTests
         try
         {
             _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "矩形");
             await NativeClick(window, "颜色 蓝 #2563EB");
             await NativeDrag(window, ImagePoint(window, 15, 15), ImagePoint(window, 65, 55));
             var original = Assert.Single(window.Session.Document.Items);
@@ -146,6 +148,7 @@ public sealed partial class InlineCaptureEditingTests
             _ = window.RunAsync(); await Ready(window);
             var original = window.Session.Selection;
             var bar = window.ToolbarBounds;
+            bool activeBeforeDrag = window.IsActive;
             var grip = Descendants<System.Windows.Controls.Primitives.Thumb>(window).Single();
             var start = grip.TranslatePoint(new Point(grip.ActualWidth / 2, grip.ActualHeight / 2), window);
             await NativeMouse(window, 0x0200, start, 0);
@@ -158,7 +161,13 @@ public sealed partial class InlineCaptureEditingTests
             Assert.Equal(original, window.Session.Selection);
             Assert.Empty(window.Session.Document.Items);
             Assert.True(window.InputBridgeBounds.IsEmpty); // A distant toolbar must not own a broad desktop corridor.
+            string keyRoute = "no PreviewKeyDown";
+            window.AddHandler(UIElement.PreviewKeyDownEvent, new System.Windows.Input.KeyEventHandler((_, args) =>
+                keyRoute = $"{args.Key} from {args.OriginalSource?.GetType().Name}, handled={args.Handled}"), true);
             NativeKey(window, 0x52);
+            TestContext.Current.TestOutputHelper?.WriteLine($"Range shortcut: active before drag={activeBeforeDrag}, " +
+                $"active after={window.IsActive}, focus={System.Windows.Input.Keyboard.FocusedElement?.GetType().Name}, " +
+                $"modifiers={System.Windows.Input.Keyboard.Modifiers}, routed={keyRoute}");
             Assert.StartsWith("调整范围：", window.StatusText);
             Assert.Equal(original, window.Session.Selection);
             Assert.False(grip.IsDragging);

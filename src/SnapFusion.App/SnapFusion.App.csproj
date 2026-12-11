@@ -1,11 +1,11 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/SnapFusion.ico</ApplicationIcon>
-    <Version>1.0.1-ux.5</Version>
+    <Version>1.0.2-ux.17</Version>
     <AssemblyName>SnapFusion</AssemblyName>
     <RootNamespace>SnapFusion.App</RootNamespace>
     <StartupObject>SnapFusion.App.Program</StartupObject>

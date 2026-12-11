@@ -6,7 +6,7 @@ using SnapFusion.Infrastructure;
 namespace SnapFusion.App.Services;
 
 /// <summary>A bounded, serial background writer. Policy changes invalidate queued work and await the current commit.</summary>
-internal sealed class HistoryService : IAsyncDisposable
+internal sealed partial class HistoryService : IAsyncDisposable
 {
     private const long MaximumQueuedPixels = 40_000_000;
     private readonly object gate = new();
@@ -30,7 +30,16 @@ internal sealed class HistoryService : IAsyncDisposable
     public HistoryService(string directory, SafeDiagnosticsLog log, Action<string> notice)
     { this.directory = directory; this.log = log; this.notice = notice; }
 
-    public async Task ConfigureAsync(bool allowWrites, long maximumBytes)
+    private readonly SemaphoreSlim configuration = new(1, 1);
+
+    public async Task ConfigureAsync(bool allowWrites, long maximumBytes, bool indexText = false)
+    {
+        await configuration.WaitAsync().ConfigureAwait(false);
+        try { await ConfigureCoreAsync(allowWrites, maximumBytes, indexText).ConfigureAwait(false); }
+        finally { configuration.Release(); }
+    }
+
+    private async Task ConfigureCoreAsync(bool allowWrites, long maximumBytes, bool indexText)
     {
         Task previous;
         CancellationTokenSource previousPolicy;
@@ -38,9 +47,11 @@ internal sealed class HistoryService : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             enabled = false;
+            textSearchEnabled = false;
+            ocrQueue.Clear(); scheduledOcr.Clear(); scanOcrBacklog = false;
             previousPolicy = policy; previousPolicy.Cancel();
             foreach (var entry in pending.Values) queuedPixels -= entry.Pixels;
-            pending.Clear(); order.Clear(); currentVersions.Clear(); previous = worker;
+            pending.Clear(); order.Clear(); currentVersions.Clear(); previous = Task.WhenAll(worker, ocrWorker);
         }
         // No screen data may be committed by an older policy after this method completes.
         await previous.ConfigureAwait(false);
@@ -48,7 +59,14 @@ internal sealed class HistoryService : IAsyncDisposable
         try
         {
             if (capacityBytes != maximumBytes) { repository?.Dispose(); repository = null; capacityBytes = maximumBytes; }
-            lock (gate) { policy = new CancellationTokenSource(); enabled = allowWrites; }
+            lock (gate)
+            {
+                policy = new CancellationTokenSource();
+                enabled = allowWrites;
+                textSearchEnabled = allowWrites && indexText;
+                indexingIssue = false;
+                if (textSearchEnabled) RequestOcrBackfill();
+            }
             previousPolicy.Dispose();
         }
         finally { storage.Release(); }
@@ -113,7 +131,15 @@ internal sealed class HistoryService : IAsyncDisposable
                     next.Token.ThrowIfCancellationRequested();
                     lock (gate) if (currentVersions.GetValueOrDefault(next.Id) != next.Version) continue;
                     repository ??= new HistoryRepository(directory, capacityBytes);
-                    repository.Save(png, new HistoryMetadata(Id: next.Id, SourceKind: next.SourceKind, SourceApp: next.SourceApp), next.Token, editable);
+                    var saved = repository.Save(png, new HistoryMetadata(Id: next.Id, SourceKind: next.SourceKind, SourceApp: next.SourceApp), next.Token, editable);
+                    lock (gate)
+                    {
+                        if (textSearchEnabled && !next.Token.IsCancellationRequested)
+                        {
+                            EnqueueOcr((saved.Id, saved.Sha256));
+                            StartOcrWorker();
+                        }
+                    }
                 }
                 finally { storage.Release(); }
             }
@@ -165,6 +191,60 @@ internal sealed class HistoryService : IAsyncDisposable
         finally { storage.Release(); }
     }
 
+    public async Task<HistoryRemovalResult> RemoveManyAsync(IEnumerable<Guid> ids, bool permanently, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        Guid[] selected = ids.Distinct().ToArray();
+        if (selected.Contains(Guid.Empty)) throw new ArgumentException("History IDs must not be empty.", nameof(ids));
+        List<Guid> removed = [], missing = [], failed = [];
+        HistoryRemovalResult Result(bool canceled = false) => new(removed.ToArray(), missing.ToArray(), failed.ToArray(), canceled);
+        if (selected.Length == 0) return Result();
+
+        Task barrier;
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (cancellationToken.IsCancellationRequested) return Result(canceled: true);
+            foreach (Guid id in selected) InvalidatePending(id);
+            // Invalidate the whole selection and queue its storage barrier before accepting later exports.
+            barrier = storage.WaitAsync(cancellationToken);
+        }
+        try { await barrier.ConfigureAwait(false); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return Result(canceled: true); }
+        try
+        {
+            // Cancellation is checked at item boundaries so completed work always appears in the result.
+            return await Task.Run(() =>
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                if (cancellationToken.IsCancellationRequested) return Result(canceled: true);
+                try { repository ??= new HistoryRepository(directory, capacityBytes); }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    log.Write(DiagnosticEventCode.HistoryWriteFailed, error);
+                    failed.AddRange(selected);
+                    return Result();
+                }
+                foreach (Guid id in selected)
+                {
+                    if (cancellationToken.IsCancellationRequested) return Result(canceled: true);
+                    try
+                    {
+                        bool found = permanently ? repository.DeletePermanently(id) : repository.RemoveFromHistory(id);
+                        (found ? removed : missing).Add(id);
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    {
+                        log.Write(DiagnosticEventCode.HistoryWriteFailed, error);
+                        failed.Add(id);
+                    }
+                }
+                return Result();
+            }).ConfigureAwait(false);
+        }
+        finally { storage.Release(); }
+    }
+
     internal Task DrainAsync() { lock (gate) return worker; }
 
     public async ValueTask DisposeAsync()
@@ -178,3 +258,6 @@ internal sealed class HistoryService : IAsyncDisposable
 
     private sealed record PendingImage(Guid Id, BitmapSource Image, string SourceKind, long Pixels, CancellationToken Token, long Version, string? SourceApp, BitmapSource? Original, string? AnnotationsJson);
 }
+
+internal sealed record HistoryRemovalResult(IReadOnlyList<Guid> RemovedIds, IReadOnlyList<Guid> MissingIds,
+    IReadOnlyList<Guid> FailedIds, bool Canceled);

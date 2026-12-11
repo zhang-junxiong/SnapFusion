@@ -53,7 +53,7 @@ public static class ToolWindowProbe
                     if (window is ComparisonWindow comparison)
                     {
                         await comparison.SetImageAsync(true, image); await comparison.SetImageAsync(false, image); await comparison.PendingOperation;
-                        checks["compare-real-worker-result"] = comparison.CurrentMetrics?.ChangedPixels == 0 && Children<Image>(window).Single().Source is not null;
+                        checks["compare-real-worker-result"] = comparison.CurrentMetrics?.ChangedPixels == 0 && MainPreview(window).Source is not null;
                     }
                     if (window is BugAttachmentWindow attachment)
                         checks["attachment-local-plan-default"] = attachment.CurrentPlan.Environment is null && attachment.CurrentPlan.Image.PixelWidth == 320;
@@ -63,7 +63,7 @@ public static class ToolWindowProbe
                         checks["recording-isolated-list-ready"] = recording.CurrentStatus.Success && recording.CurrentStatus.State == RecordingState.Ready && Children<ListBox>(window).Single().Items.Count == 0;
                     }
                     if (window is ScrollCaptureWindow scroll)
-                        checks["scroll-generated-first-frame"] = !scroll.IsProcessing && Children<Image>(window).Single().Source is BitmapSource;
+                        checks["scroll-generated-first-frame"] = !scroll.IsProcessing && MainPreview(window).Source is BitmapSource;
                     foreach (var size in new[] { (960, 516), (683, 360) })
                     {
                         window.Width = 1120; window.Height = 820; Sizing(window).Apply(new(0, 0, size.Item1, size.Item2), 1); await Idle();
@@ -91,9 +91,11 @@ public static class ToolWindowProbe
                         }
                         if (window is ComparisonWindow or ScrollCaptureWindow)
                         {
-                            var preview = Children<Image>(window).Single();
-                            var border = window is ComparisonWindow ? (Border)VisualTreeHelper.GetParent(VisualTreeHelper.GetParent(preview)) : (Border)VisualTreeHelper.GetParent(preview);
+                            var preview = MainPreview(window);
+                            var border = PreviewFrame(preview);
                             bodyHeight = border.ActualHeight; usable &= Visible(border, window) && preview.Source is not null;
+                            if (window is ScrollCaptureWindow)
+                                usable &= preview.IsVisible && preview.ActualHeight >= 80 && Visible(preview, window);
                             if (window is ComparisonWindow && preview.Source is BitmapSource bitmap)
                             {
                                 var line = Children<Border>(window).Single(b => AutomationProperties.GetName(b) == "对比图片分界线");
@@ -110,7 +112,8 @@ public static class ToolWindowProbe
                             "compare" => ["打开 A…", "打开 B…", "取消计算", "保存差异 PNG…", "应用偏移"],
                             "attachment" => ["导出上述附件…", "取消导出"],
                             "recording" => ["开始录制", "暂停", "停止录制", "取消编码", "另存为…", "刷新列表", "删除所选暂存"],
-                            _ => ["应用设置并开始", "重新取首帧并清空进度", "手动添加当前画面", "暂停", "完成回编辑器", "取消并丢弃"]
+                            _ => ["应用设置并开始", "重新取首帧并清空进度", "手动添加当前画面", "自动滚动", "跟随我的滚动", "撤回最后一段",
+                                "暂停", "保存已接部分…", "完成回编辑器", "取消并丢弃"]
                         });
                         checks[key + "-body-usable"] = usable && bodyHeight >= 80;
                         checks[key + "-commands-reachable"] = reachable;
@@ -136,6 +139,16 @@ public static class ToolWindowProbe
         { passed, failure, theme = theme.ToString(), checks, samples, scope = "Owned windows and generated images; real QR/comparison worker and isolated recording list. Scroll layout only, no capture/scroll invocation. No clipboard, physical input, settings change or user data export." }, new JsonSerializerOptions { WriteIndented = true }));
         return passed ? 0 : 1;
     }
+    private static Image MainPreview(Window window) => Children<Image>(window).Single(image => AutomationProperties.GetName(image) ==
+        (window is ScrollCaptureWindow ? "已接受的长截图预览" : "实际图片对比预览"));
+
+    private static Border PreviewFrame(Image preview)
+    {
+        for (var parent = VisualTreeHelper.GetParent(preview); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+            if (parent is Border border) return border;
+        throw new InvalidOperationException("PREVIEW_FRAME_MISSING");
+    }
+
     private static void Click(Window window, string label) => Children<Button>(window).Single(b => Equals(b.Content, label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static async Task<bool> Commands(Window window, string[] labels)
     {

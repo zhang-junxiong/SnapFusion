@@ -39,15 +39,25 @@ public static class OutputPerformanceProbe
             checks["save-acknowledges-version"] = window.ConfirmReplace(() => false);
             editor.Document.Replace(editor.Document.Items[0] with { StrokeWidth = 12 });
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); await editor.PreviewReady;
-            expected = Digest(ImageTransfer.EncodePng(editor.Export()));
+            var expectedCopy = editor.Export();
+            string expectedPixels = PixelDigest(expectedCopy);
             bool copied = false; int uiThread = Environment.CurrentManagedThreadId;
+            byte[]? copiedPng = null; BitmapSource? copiedBitmap = null;
             await Measure("copy", () => window.CopyCurrentAsync((bitmap, token) => ImageTransfer.CopyAsync(bitmap, (payload, persistent) =>
             {
                 var formats = (DataObject)payload;
-                copied = formats.GetData("PNG") is MemoryStream png && formats.GetData(DataFormats.Bitmap) is BitmapSource actual &&
-                    persistent && Environment.CurrentManagedThreadId == uiThread && Digest(png.ToArray()) == expected && actual.PixelWidth == 3840 && actual.PixelHeight == 2160;
+                if (formats.GetData("PNG") is MemoryStream png && formats.GetData(DataFormats.Bitmap) is BitmapSource actual)
+                {
+                    copiedPng = png.ToArray(); copiedBitmap = actual;
+                    copied = persistent && Environment.CurrentManagedThreadId == uiThread;
+                }
             }, token)));
-            checks["copy-dual-format-on-ui-thread"] = copied;
+            // Clipboard and file encoders can produce different lossless PNG bytes. Validate both
+            // clipboard representations against the rendered pixels, outside the timed copy path.
+            bool MatchesReference(BitmapSource image) => image.PixelWidth == expectedCopy.PixelWidth &&
+                image.PixelHeight == expectedCopy.PixelHeight && PixelDigest(image) == expectedPixels;
+            checks["copy-dual-format-on-ui-thread"] = copied && copiedPng is not null && copiedBitmap is not null &&
+                MatchesReference(ImageTransfer.LoadPng(copiedPng)) && MatchesReference(copiedBitmap);
             checks["copy-acknowledges-version"] = window.ConfirmReplace(() => false);
             int writes = 0;
             Task cancelled = window.CopyCurrentAsync(_ => { writes++; return Task.CompletedTask; });
@@ -137,6 +147,14 @@ public static class OutputPerformanceProbe
         }
     }
     private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+    private static string PixelDigest(BitmapSource image)
+    {
+        BitmapSource bgra = image.Format == PixelFormats.Bgra32 ? image : new FormatConvertedBitmap(image, PixelFormats.Bgra32, null, 0);
+        int stride = checked(image.PixelWidth * 4);
+        var pixels = new byte[checked(stride * image.PixelHeight)];
+        bgra.CopyPixels(pixels, stride, 0);
+        return Digest(pixels);
+    }
     private static BitmapSource Pattern(int width, int height)
     {
         var pixels = new byte[width * height * 4];

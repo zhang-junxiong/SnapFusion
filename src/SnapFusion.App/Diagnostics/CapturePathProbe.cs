@@ -45,6 +45,7 @@ public static class CapturePathProbe
         var window = new WorkbenchWindow(false, data, provider) { Topmost = true };
         var checks = new Dictionary<string, bool>(); var samples = new List<Sample>();
         string? failure = null; string stage = "setup"; PinManagementView? management = null;
+        object? quickEditorPreparation = null;
         CaptureOverlayWindow? activeOverlay = null;
         try
         {
@@ -68,24 +69,36 @@ public static class CapturePathProbe
             window.NavigateTo(WorkbenchPage.Home); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             provider.WindowsHidden = () => !window.IsVisible && !management.IsVisible;
             bool hidden = true, restored = true, preserved = true, released = true;
+            long clickQpc = 0, contentRenderedQpc = 0, applicationIdleQpc = 0, flushStartedQpc = 0, flushCompletedQpc = 0;
 
             async Task<CaptureOverlayWindow> BeginAsync(string label = "区域 / 窗口截图")
             {
+                clickQpc = contentRenderedQpc = applicationIdleQpc = flushStartedQpc = flushCompletedQpc = 0;
                 var rendered = new TaskCompletionSource<CaptureOverlayWindow>(TaskCreationOptions.RunContinuationsAsynchronously);
                 observeLoaded = overlay =>
                 {
                     activeOverlay = overlay;
                     overlay.ContentRendered += (_, _) =>
-                    { if (overlay.IsReadyForInitialPresentation) rendered.TrySetResult(overlay); };
+                    {
+                        if (overlay.IsReadyForInitialPresentation && !rendered.Task.IsCompleted)
+                        {
+                            contentRenderedQpc = Stopwatch.GetTimestamp();
+                            rendered.TrySetResult(overlay);
+                        }
+                    };
                 };
                 window.NavigateTo(label.StartsWith("录制") ? WorkbenchPage.Recording : label == "屏幕取色" ? WorkbenchPage.Tools : WorkbenchPage.Home);
                 if (label is "长截图…")
                     Descendants<Expander>(window).Single(e => Equals(e.Header, "截图选项")).IsExpanded = true;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                clickQpc = Stopwatch.GetTimestamp();
                 Click(window, label);
                 var selected = await rendered.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                applicationIdleQpc = Stopwatch.GetTimestamp();
+                flushStartedQpc = Stopwatch.GetTimestamp();
                 Marshal.ThrowExceptionForHR(DwmFlush());
+                flushCompletedQpc = Stopwatch.GetTimestamp();
                 return selected;
             }
 
@@ -93,9 +106,34 @@ public static class CapturePathProbe
             {
                 stage = "sample-" + i;
                 await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); Marshal.ThrowExceptionForHR(DwmFlush());
+                int gen0 = GC.CollectionCount(0), gen1 = GC.CollectionCount(1), gen2 = GC.CollectionCount(2);
+                long allocated = GC.GetTotalAllocatedBytes(precise: false);
                 var elapsed = Stopwatch.StartNew(); provider.Elapsed = elapsed;
+                long triggerQpc = Stopwatch.GetTimestamp() - elapsed.ElapsedTicks;
                 var overlay = await BeginAsync();
-                samples.Add(new(i, i == 0, provider.CapturedMs, elapsed.Elapsed.TotalMilliseconds));
+                double presentedMs = elapsed.Elapsed.TotalMilliseconds;
+                // Materialize evidence only after the original end-to-end timing endpoint.
+                int gen0Delta = GC.CollectionCount(0) - gen0, gen1Delta = GC.CollectionCount(1) - gen1, gen2Delta = GC.CollectionCount(2) - gen2;
+                long allocatedDelta = GC.GetTotalAllocatedBytes(precise: false) - allocated;
+                double? Milliseconds(long qpc) => qpc == 0 ? null : Stopwatch.GetElapsedTime(triggerQpc, qpc).TotalMilliseconds;
+                samples.Add(new(i, i == 0, provider.CapturedMs, presentedMs, new
+                {
+                    TriggerQpc = triggerQpc, ClickQpc = clickQpc, ContentRenderedQpc = contentRenderedQpc,
+                    ApplicationIdleQpc = applicationIdleQpc, FlushStartedQpc = flushStartedQpc, FlushCompletedQpc = flushCompletedQpc,
+                    provider.ReadbackStartedQpc, provider.ReadbackReturnedQpc, provider.VerificationCompletedQpc,
+                    ClickMs = Milliseconds(clickQpc), PreparationStartedMs = Milliseconds(window.CapturePreparationStartedQpc),
+                    WindowsHiddenMs = Milliseconds(window.CaptureWindowsHiddenQpc), DesktopReadyMs = Milliseconds(window.CaptureDesktopReadyQpc),
+                    BarriersCompletedMs = Milliseconds(window.CaptureBarriersCompletedQpc),
+                    ReadbackStartedMs = Milliseconds(provider.ReadbackStartedQpc), ReadbackReturnedMs = Milliseconds(provider.ReadbackReturnedQpc),
+                    VerificationCompletedMs = Milliseconds(provider.VerificationCompletedQpc),
+                    FirstBoundSurfaceRenderMs = Milliseconds(overlay.FirstBoundSurfaceRenderQpc), ContentRenderedMs = Milliseconds(contentRenderedQpc),
+                    ApplicationIdleMs = Milliseconds(applicationIdleQpc), FlushStartedMs = Milliseconds(flushStartedQpc), FlushCompletedMs = Milliseconds(flushCompletedQpc),
+                    QuickEditorPreparationStartedMs = Milliseconds(window.QuickEditorPreparationStartedQpc),
+                    QuickEditorPreparationCompletedMs = Milliseconds(window.QuickEditorPreparationCompletedQpc),
+                    Preparation = window.CapturePreparationDiagnostics, Overlay = overlay.StartupDiagnostics,
+                    overlay.FirstBoundSurfaceRenderQpc, Gen0Collections = gen0Delta, Gen1Collections = gen1Delta, Gen2Collections = gen2Delta,
+                    AllocatedBytes = allocatedDelta
+                }));
                 hidden &= !window.IsVisible && !management.IsVisible;
                 nint handle = new WindowInteropHelper(overlay).Handle;
                 SendKey(handle, 0x1B);
@@ -114,6 +152,17 @@ public static class CapturePathProbe
 
             stage = "confirm-selection";
             var acceptedOverlay = await BeginAsync(); nint acceptedHandle = new WindowInteropHelper(acceptedOverlay).Handle;
+            // Outside the 30-sample timing loop, also exercise the delayed prepared
+            // handoff and record its actual work rather than only the fallback path.
+            await UntilAsync(() => window.QuickEditorPreparationCompletedQpc != 0);
+            var preparedEditor = window.OwnedWindows.OfType<QuickEditWindow>().SingleOrDefault();
+            checks["delayed-editor-preparation-stays-hidden-with-one-pixel-seed"] = preparedEditor is not null &&
+                !preparedEditor.IsVisible && preparedEditor.Session.Source.Bgra32.Length == 4;
+            quickEditorPreparation = new
+            {
+                durationMs = Stopwatch.GetElapsedTime(window.QuickEditorPreparationStartedQpc, window.QuickEditorPreparationCompletedQpc).TotalMilliseconds,
+                startup = preparedEditor?.StartupDiagnostics
+            };
             SendKey(acceptedHandle, 0x27);
             await UntilAsync(() => acceptedOverlay.SelectedBounds is { IsEmpty: false });
             var selection = acceptedOverlay.SelectedBounds!.Value;
@@ -165,13 +214,13 @@ public static class CapturePathProbe
         double Percentile(Func<Sample, double> value, double percentile) => warm.Length == 0 ? 0 : warm.Select(value).Order().ElementAt((int)Math.Ceiling(warm.Length * percentile) - 1);
         await File.WriteAllTextAsync(Path.Combine(directory, "report.json"), JsonSerializer.Serialize(new
         {
-            timestampUtc = DateTimeOffset.UtcNow, stage, failure, provider.VerifiedFrames, provider.FirstMismatchOffset, provider.AllWindowsHidden, width = bounds.Width, height = bounds.Height, checks,
+            timestampUtc = DateTimeOffset.UtcNow, qpcFrequency = Stopwatch.Frequency, stage, failure, provider.VerifiedFrames, provider.FirstMismatchOffset, provider.AllWindowsHidden, width = bounds.Width, height = bounds.Height, checks,
             warmSamples = warm.Length, triggerToCaptureP95Ms = Percentile(x => x.TriggerToCaptureMs, .95),
             triggerToOverlayP50Ms = Percentile(x => x.TriggerToOverlayMs, .5), triggerToOverlayP95Ms = Percentile(x => x.TriggerToOverlayMs, .95),
             measuredButtonPathWithin200Ms = failure is null && warm.Length == 30 && Percentile(x => x.TriggerToOverlayMs, .95) <= 200,
-            samples, limitations = new[]
+            samples, quickEditorPreparation, limitations = new[]
             {
-                "Real button handler, Workbench/tool hiding, 80ms preparation, GDI readback, overlay ContentRendered, ApplicationIdle and DwmFlush; includes full fixture pixel verification overhead.",
+                "Real button handler, Workbench/tool hiding, desktop-ready barrier, GDI readback, overlay ContentRendered, ApplicationIdle and DwmFlush; includes full fixture pixel verification overhead.",
                 "Probe provider restricts actual GDI capture to the owned monitor fixture; not multi-monitor capture acceptance. Images are not written to disk.",
                 "Native keys target only owned overlay HWNDs; no physical input, global hotkey delivery, active recording/scroll suspension or clipboard delivery is measured.",
                 "One local Windows session and solid fixture, not a complex desktop, HDR, mixed DPI or current-candidate long soak."
@@ -186,6 +235,9 @@ public static class CapturePathProbe
         public Action? Prepare { get; set; }
         public Stopwatch? Elapsed { get; set; }
         public double CapturedMs { get; private set; }
+        public long ReadbackStartedQpc { get; private set; }
+        public long ReadbackReturnedQpc { get; private set; }
+        public long VerificationCompletedQpc { get; private set; }
         public bool AllWindowsHidden { get; private set; } = true;
         public bool FailNext { get; set; }
         public int VerifiedFrames { get; private set; }
@@ -195,15 +247,18 @@ public static class CapturePathProbe
             AllWindowsHidden &= WindowsHidden();
             if (FailNext) { FailNext = false; throw new IOException("OWNED_CAPTURE_FAILURE"); }
             Prepare?.Invoke();
+            ReadbackStartedQpc = Stopwatch.GetTimestamp();
             var frame = await new GdiCaptureProvider().CaptureAsync(new CaptureRequest(bounds), cancellationToken);
+            ReadbackReturnedQpc = Stopwatch.GetTimestamp();
             CapturedMs = Elapsed?.Elapsed.TotalMilliseconds ?? 0;
             for (int i = 0; i < frame.Bgra32.Length; i += 4)
                 if (frame.Bgra32[i] != 172 || frame.Bgra32[i + 1] != 104 || frame.Bgra32[i + 2] != 36 || frame.Bgra32[i + 3] != 255)
                     { FirstMismatchOffset = i; throw new InvalidOperationException("CAPTURE_PATH_FIXTURE_OCCLUDED"); }
+            VerificationCompletedQpc = Stopwatch.GetTimestamp();
             VerifiedFrames++; return frame;
         }
     }
-    private sealed record Sample(int Index, bool Cold, double TriggerToCaptureMs, double TriggerToOverlayMs);
+    private sealed record Sample(int Index, bool Cold, double TriggerToCaptureMs, double TriggerToOverlayMs, object Timing);
     private static T Field<T>(object target, string name) => (T)target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(target)!;
     private static void Click(DependencyObject root, string label) => Descendants<Button>(root).Single(b => Equals(b.Content, label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject

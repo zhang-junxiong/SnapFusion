@@ -53,6 +53,42 @@ public sealed class PreparedCaptureOverlayTests
     });
 
     [Fact]
+    public Task ReleasingBoundOverlayPreservesClosedStateAndSharedPixelsButDropsDrawingReferences() => Run(token =>
+    {
+        var frame = PatternFrame(new PixelRect(0, 0, 1024, 768));
+        byte[] expected = frame.Bgra32.ToArray();
+        var overlay = new CaptureOverlayWindow(frame);
+        var surface = Field<FrameworkElement>(overlay, "surface");
+        int closedEvents = 0;
+        bool boundDuringClosed = false, frameDuringClosed = false, bitmapDuringClosed = false;
+        overlay.Closed += (_, _) =>
+        {
+            closedEvents++;
+            boundDuringClosed = overlay.IsFrameBound;
+            frameDuringClosed = ReferenceEquals(frame, Field<CaptureFrame?>(overlay, "frozenFrame"));
+            bitmapDuringClosed = Field<BitmapSource?>(overlay, "frozenBitmap") is not null;
+        };
+        try
+        {
+            overlay.ReleasePreparedSurface();
+            Assert.Equal(1, closedEvents);
+            Assert.True(boundDuringClosed); Assert.True(frameDuringClosed); Assert.True(bitmapDuringClosed);
+            Assert.False(overlay.IsFrameBound);
+            Assert.Null(Field<CaptureFrame?>(overlay, "frozenFrame"));
+            Assert.Null(Field<BitmapSource?>(overlay, "frozenBitmap"));
+            Assert.Null(Field<BitmapSource?>(overlay, "sampleBitmap"));
+            Assert.Null(Field<byte[]?>(overlay, "samplePixels"));
+            Assert.Null(Field<FrameworkElement?>(overlay, "surface"));
+            Assert.Null(VisualTreeHelper.GetParent(surface));
+            Assert.Equal(expected, frame.Bgra32);
+            overlay.ReleasePreparedSurface();
+            Assert.Equal(1, closedEvents);
+            return Task.CompletedTask;
+        }
+        finally { overlay.ReleasePreparedSurface(); }
+    });
+
+    [Fact]
     public Task UnboundPreparationNeverShowsOrTakesFocusAndCloseReleasesItsHandle() => Run(async token =>
     {
         var input = new TextBox { Text = "owned focus fixture" };

@@ -22,7 +22,7 @@ public static class M6Probe
     {
         Directory.CreateDirectory(directory); var checks = new Dictionary<string,bool>(); var observations = new Dictionary<string,object?>();
         string root=Path.Combine(directory,"jobs"); string stage="startup"; string? failure=null;
-        var fixture=new Window { Title="SnapFusion owned M6 fixture",Width=640,Height=360,Left=60,Top=60,WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Background=new SolidColorBrush(Color.FromRgb(220,40,60)) };
+        var fixture=new Window { Title="SnapFusion owned M6 fixture",Width=640,Height=360,Left=60,Top=60,WindowStyle=WindowStyle.None,ResizeMode=ResizeMode.NoResize,Topmost=true,ShowInTaskbar=false,Background=new SolidColorBrush(Color.FromRgb(220,40,60)) };
         void Check(string name,bool value){checks[name]=value;if(!value)throw new InvalidOperationException(name);}
         // Deterministic owned source; this does not change rendering or settings of user applications.
         fixture.SourceInitialized += (_, _) => ((HwndSource)PresentationSource.FromVisual(fixture)).CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
@@ -115,11 +115,13 @@ public static class M6Probe
             var area=new DisplayGeometryService().GetDisplays().Single(x=>x.IsPrimary).WorkingArea;
             if(!GetWindowRect(fixtureHandle,out var beforeMove))throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
             int physicalWidth=beforeMove.Right-beforeMove.Left,physicalHeight=beforeMove.Bottom-beforeMove.Top;
-            if(!SetWindowPos(fixtureHandle,0,Math.Max(area.X,area.Right-physicalWidth-20),Math.Max(area.Y,area.Bottom-physicalHeight-20),0,0,0x15))
+            // Re-raise only our generated source after the recovery controls close.
+            if(!SetWindowPos(fixtureHandle,new nint(-1),Math.Max(area.X,area.Right-physicalWidth-20),Math.Max(area.Y,area.Bottom-physicalHeight-20),0,0,0x11))
                 throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
             await Task.Delay(200);
             if(!GetWindowRect(fixtureHandle,out var nativeBounds))throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError());
             var sample=new PixelPoint((nativeBounds.Left+nativeBounds.Right)/2,(nativeBounds.Top+nativeBounds.Bottom)/2);
+            observations["core-source-state-at-sample"]=new { fixture.IsVisible, fixture.WindowState, fixture.Topmost, NativeVisible=IsWindowVisible(fixtureHandle) };
             GetWindowThreadProcessId(WindowFromPoint(new NativePoint(sample.X,sample.Y)),out uint sampleOwner);
             observations["core-sample-hit-process"]=sampleOwner;
             Check("core-source-is-visible-at-sample",sampleOwner==Environment.ProcessId);
@@ -172,6 +174,7 @@ public static class M6Probe
     }
     [StructLayout(LayoutKind.Sequential)] private readonly record struct NativePoint(int X,int Y);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(NativePoint point);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window,out uint processId);
     [StructLayout(LayoutKind.Sequential)] private struct NativeRectangle { public int Left,Top,Right,Bottom; }
     [DllImport("user32.dll",SetLastError=true)] private static extern bool GetWindowRect(nint window,out NativeRectangle rectangle);

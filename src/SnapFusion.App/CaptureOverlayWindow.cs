@@ -50,7 +50,7 @@ public sealed partial class CaptureOverlayWindow : Window
     private readonly TaskCompletionSource<PixelRect?> regionCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly bool regionOnly;
     private readonly DispatcherTimer pointerTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(60) };
-    private readonly OverlaySurface surface;
+    private OverlaySurface surface;
     private readonly Canvas chrome = new();
     private readonly Border toolbar;
     private readonly TextBlock selectionText;
@@ -335,6 +335,27 @@ public sealed partial class CaptureOverlayWindow : Window
             completion.TrySetResult(null);
             regionCompletion.TrySetResult(null);
             regionSelected = null;
+        }
+        finally
+        {
+            if (closed)
+            {
+                // Closed subscribers still need to distinguish a bound capture from a
+                // shell lost before readback. Release pixels only after they have run.
+                // The frame can be shared with the successor editor; never erase it.
+                frozenFrame = null!;
+                frozenBitmap = null!;
+                sampleBitmap = null;
+                samplePixels = null;
+                if (surface is not null)
+                {
+                    // Its retained drawing also references the bitmap. Detach it and
+                    // drop our reference even if a completed task retains this window.
+                    if (VisualTreeHelper.GetParent(surface) is Panel parent) parent.Children.Remove(surface);
+                    surface = null!;
+                }
+                source = null;
+            }
         }
     }
 

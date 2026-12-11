@@ -93,6 +93,8 @@ public sealed partial class WorkbenchWindow : Window
     internal long CaptureWindowsHiddenQpc { get; private set; }
     internal long CaptureDesktopReadyQpc { get; private set; }
     internal long CaptureBarriersCompletedQpc { get; private set; }
+    internal long QuickEditorPreparationStartedQpc { get; private set; }
+    internal long QuickEditorPreparationCompletedQpc { get; private set; }
     internal object? LastCaptureFailure { get; private set; }
     internal object CapturePreparationDiagnostics => new
     {
@@ -640,6 +642,7 @@ public sealed partial class WorkbenchWindow : Window
         }
         CapturePreparationStartedQpc = Stopwatch.GetTimestamp();
         CaptureWindowsHiddenQpc = CaptureDesktopReadyQpc = CaptureBarriersCompletedQpc = 0;
+        QuickEditorPreparationStartedQpc = QuickEditorPreparationCompletedQpc = 0;
         LastCaptureFailure = null;
         try
         {
@@ -732,26 +735,33 @@ public sealed partial class WorkbenchWindow : Window
                 CaptureOverlayWindow? selecting = preparedCapture ?? throw new InvalidOperationException("The capture overlay was not prepared.");
                 Task<InlineEditOutcome>? editing = null;
                 QuickEditWindow? prepared = null;
-                System.Windows.Threading.DispatcherOperation? preparation = null;
-                // Warm the editor only after the overlay's first render and only
-                // if there is idle time before the user starts selecting. HWND
-                // creation is synchronous and would interrupt a drag in progress.
+                var preparation = new System.Windows.Threading.DispatcherTimer(
+                    System.Windows.Threading.DispatcherPriority.SystemIdle, Dispatcher)
+                    { Interval = TimeSpan.FromMilliseconds(150) };
+                // A SystemIdle operation can run between ContentRendered and the
+                // next presentation/input turn. Give the first frame and an initial
+                // drag a quiet interval before doing synchronous HWND preparation.
+                void PrepareEditor(object? sender, EventArgs args)
+                {
+                    preparation.Stop();
+                    if (token.IsCancellationRequested || exiting || selecting?.CanPrepareQuickEditor != true) return;
+                    QuickEditorPreparationStartedQpc = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        var candidate = PrepareInlineEditor(frame);
+                        if (token.IsCancellationRequested || exiting || editing is not null || selecting?.IsVisible != true)
+                            candidate.CancelSession();
+                        else prepared = candidate;
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException)
+                    { prepared = null; } // Fall back to ordinary initialization on release.
+                    finally { QuickEditorPreparationCompletedQpc = Stopwatch.GetTimestamp(); }
+                }
+                preparation.Tick += PrepareEditor;
                 void SchedulePreparation(object? sender, EventArgs args)
                 {
                     if (sender is CaptureOverlayWindow rendered) rendered.ContentRendered -= SchedulePreparation;
-                    preparation = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.SystemIdle, new Action(() =>
-                    {
-                        if (token.IsCancellationRequested || exiting || selecting?.CanPrepareQuickEditor != true) return;
-                        try
-                        {
-                            var candidate = PrepareInlineEditor(frame);
-                            if (token.IsCancellationRequested || exiting || editing is not null || selecting?.IsVisible != true)
-                                candidate.CancelSession();
-                            else prepared = candidate;
-                        }
-                        catch (Exception error) when (error is not OutOfMemoryException)
-                        { prepared = null; } // Fall back to ordinary initialization on release.
-                    }));
+                    preparation.Start();
                 }
                 if (previousRegion is { } previousBounds) selecting.OfferLastRegion(previousBounds);
                 else if (repeatLastRegion) selecting.LastRegionHint = repeatRegion is null
@@ -773,7 +783,8 @@ public sealed partial class WorkbenchWindow : Window
                 finally
                 {
                     selecting.ContentRendered -= SchedulePreparation;
-                    preparation?.Abort();
+                    preparation.Stop();
+                    preparation.Tick -= PrepareEditor;
                     if (prepared is not null) { prepared.CancelSession(); await prepared.CleanupTask; }
                     selecting.ReleasePreparedSurface();
                     if (ReferenceEquals(overlay, selecting)) overlay = null;

@@ -79,7 +79,11 @@ public sealed partial class WorkbenchWindow
 
     private QuickEditWindow PrepareInlineEditor(CaptureFrame frame)
     {
-        var seed = new CaptureSession(frame, new PixelRect(frame.Bounds.X, frame.Bounds.Y, 1, 1));
+        // The hidden shell needs control/layout preparation, not a full desktop
+        // background tiled around a one-pixel selection. BindPreparedSession replaces
+        // this private seed with the actual frozen frame before the editor is shown.
+        var seedFrame = frame.Crop(new PixelRect(frame.Bounds.X, frame.Bounds.Y, 1, 1));
+        var seed = new CaptureSession(seedFrame, seedFrame.Bounds);
         QuickEditWindow? prepared = null;
         try
         {

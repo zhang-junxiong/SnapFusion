@@ -11,13 +11,13 @@ public sealed class ScrollStitcherTests
         var first = Slice(page, 0, 100);
         var stitcher = new ScrollStitcher(first, new ScrollOptions { FixedHeaderRows = 0, FixedFooterRows = 0 });
         Assert.False(stitcher.CanUndo);
-        Assert.Equal(ScrollAppendStatus.Appended, stitcher.Append(Slice(page, 40, 100)).Status);
-        Assert.NotEqual(ScrollAppendStatus.Appended, stitcher.Append(Slice(page, 198, 100)).Status);
+        Assert.Equal(ScrollAppendStatus.Appended, Append(stitcher, Slice(page, 40, 100)).Status);
+        Assert.NotEqual(ScrollAppendStatus.Appended, Append(stitcher, Slice(page, 198, 100)).Status);
         Assert.True(stitcher.CanUndo);
         Assert.Equal(ScrollAppendStatus.Reverted, stitcher.UndoLastAppend().Status);
         Assert.False(stitcher.CanUndo);
         AssertFrame(first, stitcher.Export());
-        Assert.Equal(ScrollAppendStatus.Appended, stitcher.Append(Slice(page, 24, 100)).Status);
+        Assert.Equal(ScrollAppendStatus.Appended, Append(stitcher, Slice(page, 24, 100)).Status);
         AssertFrame(Slice(page, 0, 124), stitcher.Export());
     }
 

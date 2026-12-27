@@ -43,6 +43,7 @@ internal sealed class OpenAiSettingsDialog : Window
         AutomationProperties.SetLiveSetting(feedback, AutomationLiveSetting.Polite); panel.Children.Add(feedback);
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
         var remove = new Button { Content = "移除密钥", IsEnabled = store.IsConfigured, Margin = new(0, 4, 6, 4) };
+        remove.SetResourceReference(ForegroundProperty, "DangerBrush");
         var cancel = new Button { Content = "取消", IsCancel = true, Margin = new(0, 4, 6, 4) };
         var save = new Button { Content = "保存 AI 配置", IsDefault = true, Style = UiTheme.Style("PrimaryButton"), Margin = new(0, 4, 0, 4) };
         actions.Children.Add(remove); actions.Children.Add(cancel); actions.Children.Add(save); panel.Children.Add(actions);

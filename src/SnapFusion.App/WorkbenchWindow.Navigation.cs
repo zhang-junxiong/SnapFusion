@@ -69,9 +69,9 @@ public sealed partial class WorkbenchWindow
 
     private FrameworkElement BuildToolbox(WrapPanel tools)
     {
-        var content = new StackPanel { Margin = new Thickness(28) };
-        content.Children.Add(new TextBlock { Text = "工具箱", FontSize = 26, FontWeight = FontWeights.SemiBold });
-        tools.Margin = new Thickness(0, 20, 0, 0);
+        var content = new StackPanel { Margin = new Thickness(20, 16, 8, 12) };
+        content.Children.Add(UiLayout.PageTitle("工具箱"));
+        PrepareTiles(tools);
         content.Children.Add(tools);
         var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -80,27 +80,43 @@ public sealed partial class WorkbenchWindow
 
     private FrameworkElement BuildRecordingPage()
     {
-        var body = new StackPanel { Margin = new Thickness(28) };
-        body.Children.Add(new TextBlock { Text = "屏幕录制", FontSize = 26, FontWeight = FontWeights.SemiBold });
-        var hint = new TextBlock { Text = "选择录制范围，再设置格式与帧率。截图快捷键仍可独立使用。",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 24) };
-        hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); body.Children.Add(hint);
+        var body = new StackPanel { Margin = new Thickness(20, 16, 8, 12) };
+        body.Children.Add(UiLayout.PageTitle("屏幕录制"));
+        var hint = UiLayout.Caption("选择录制范围，再设置帧率和尺寸。录制期间仍可截图。");
+        hint.Margin = new Thickness(0, 6, 0, 0);
+        body.Children.Add(hint);
         var choices = new WrapPanel();
+        PrepareTiles(choices);
         AddToolCard(choices, "录制区域…", "录制区域", "拖动选择桌面上的一块区域", "capture", () => StartRecordingAsync(false));
-        AddToolCard(choices, "录制窗口…", "录制窗口", "选择一个窗口作为录制目标", "video", () => StartRecordingAsync(true));
+        AddToolCard(choices, "录制窗口…", "录制窗口", "选择一个窗口作为录制目标", "window", () => StartRecordingAsync(true));
         body.Children.Add(choices);
-        var recovery = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var recovery = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
         AddButton(recovery, "录制恢复…", () => { OpenRecording(null); return Task.CompletedTask; });
+        var recoverHint = UiLayout.Caption("查看本机暂存的录制，继续导出 GIF 或 MP4。");
+        recoverHint.VerticalAlignment = VerticalAlignment.Center;
+        recoverHint.Margin = new Thickness(4, 0, 0, 4);
+        recovery.Children.Add(recoverHint);
         body.Children.Add(recovery);
         return new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
+    private static void PrepareTiles(WrapPanel group)
+    {
+        group.Margin = new Thickness(0, 16, 0, 0);
+        group.SizeChanged += (_, e) =>
+        {
+            if (!e.WidthChanged || e.NewSize.Width < 1) return;
+            group.ItemWidth = Math.Min(448, Math.Floor(e.NewSize.Width / (e.NewSize.Width >= 506 ? 2 : 1)));
+        };
+    }
+
     private Button AddToolCard(Panel panel, string command, string title, string description, string icon, Func<Task> action)
     {
-        var button = AddButton(panel, command, action);
-        button.Width = 250; button.MinHeight = 112; button.Margin = new Thickness(0, 0, 16, 16);
-        button.Padding = new Thickness(18); button.HorizontalContentAlignment = HorizontalAlignment.Left;
+        var button = AddButton(panel, command, action, "ToolCard");
+        button.MinHeight = 94; button.Margin = new Thickness(0, 0, 12, 12);
+        button.Padding = new Thickness(14, 10, 14, 10);
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         UiTheme.SetButtonIcon(button, icon);
         var stack = new FrameworkElementFactory(typeof(StackPanel));
         var heading = new FrameworkElementFactory(typeof(TextBlock));
@@ -108,10 +124,11 @@ public sealed partial class WorkbenchWindow
         heading.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold); stack.AppendChild(heading);
         var caption = new FrameworkElementFactory(typeof(TextBlock));
         caption.SetValue(TextBlock.TextProperty, description); caption.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap);
-        caption.SetValue(FrameworkElement.WidthProperty, 174d);
-        caption.SetValue(TextBlock.FontSizeProperty, 12d); caption.SetValue(TextBlock.MarginProperty, new Thickness(0, 8, 0, 0));
+        caption.SetValue(TextBlock.FontSizeProperty, 12d); caption.SetValue(TextBlock.MarginProperty, new Thickness(0, 5, 0, 0));
         caption.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); stack.AppendChild(caption);
         button.ContentTemplate = new DataTemplate { VisualTree = stack };
+        AutomationProperties.SetName(button, title);
+        AutomationProperties.SetHelpText(button, description);
         button.ToolTip = description; return button;
     }
 }

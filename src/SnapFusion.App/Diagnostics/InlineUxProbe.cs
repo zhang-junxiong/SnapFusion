@@ -124,11 +124,14 @@ public static class InlineUxProbe
                     workbench.Hide(); BringToFront(scene);
                     (QuickEditWindow quick, Task pending, _) = await OpenFromDragAsync(workbench, scene,
                         provider, roi, pointer, "visual", 0, timeout.Token,
-                        overlay => ShotAsync(overlay, "selection-drag-before-release", theme), nativeDiagnostics.Add);
+                        overlay => ShotAsync(overlay, "selection-drag-before-release", theme), nativeDiagnostics.Add,
+                        async editor =>
+                        {
+                            Check(theme + "-move-selected-by-default",
+                                AutomationProperties.GetItemStatus(QuickButton(editor, "选择/移动")) == "已选择");
+                            await ShotAsync(editor, "selection-ready", theme);
+                        });
                     capture = pending;
-                    Check(theme + "-move-selected-by-default",
-                        AutomationProperties.GetItemStatus(QuickButton(quick, "选择/移动")) == "已选择");
-                    await ShotAsync(quick, "selection-ready", theme);
                     await ClickAsync(quick, QuickButton(quick, "矩形"), timeout.Token);
                     var customColor = QuickButton(quick, "自定义颜色");
                     var color = Descendants<TextBox>(quick).Single(item => AutomationProperties.GetName(item) == "颜色值");
@@ -195,7 +198,10 @@ public static class InlineUxProbe
                         chooseFile: _ => lockedPath)) { Owner = workbench };
                     Task<InlineEditOutcome> saving = customQuick.RunAsync(timeout.Token);
                     await ReadyQuickAsync(customQuick, timeout.Token);
+                    await ClickAsync(customQuick, QuickButton(customQuick, "矩形"), timeout.Token);
                     await DragImageAsync(customQuick, new(100, 90), new(450, 280), timeout.Token);
+                    Check(theme + "-edit-before-save", session.Document.Items.Count == 1 &&
+                        session.Document.Items[0].Kind == AnnotationKind.Rectangle);
                     using (var locked = new FileStream(lockedPath, FileMode.Open, FileAccess.Read, FileShare.None))
                     {
                         await ClickAsync(customQuick, QuickButton(customQuick, "保存…"), timeout.Token);
@@ -231,16 +237,18 @@ public static class InlineUxProbe
                     PixelPoint expandedOrigin = new(roi.X - 64, roi.Y - 48);
                     var expandedBounds = new PixelRect(expandedOrigin.X, expandedOrigin.Y, roi.Width + 64, roi.Height + 48);
                     Check(theme + "-expanded-range-within-frozen-scene", source.Bounds.Contains(expandedBounds));
-                    // Deliver the first out-of-HWND move only to the HWND which already owns
+                    // Deliver the first out-of-selection move only to the HWND which already owns
                     // mouse capture. Never move the physical pointer onto an external window.
                     SendMouse(quick, 0x0200, quick.PointFromScreen(new(expandedOrigin.X, expandedOrigin.Y)), 1);
                     await UntilAsync(() => GetAncestor(WindowFromPoint(new(expandedOrigin.X, expandedOrigin.Y)), 2) == Handle(quick), timeout.Token);
                     await pointer.MoveAsync(expandedOrigin, Handle(quick), timeout.Token);
                     SendMouse(quick, 0x0200, quick.PointFromScreen(new(expandedOrigin.X, expandedOrigin.Y)), 1);
                     var pendingPixels = await ShotAsync(quick, "range-expansion-pending", theme,
-                        "Initial out-of-HWND move is an owned captured WM_MOUSEMOVE; physical pointer moves only after the expanded surface owns that point. New area stays opaque until release.");
+                        "During the drag, the added area must show the original frozen pixels, with no placeholder or background bleed.");
                     PixelPoint expansionPixel = new(expandedOrigin.X + 16, expandedOrigin.Y + 16);
-                    Check(theme + "-pending-expansion-native-pixel-is-opaque", pendingPixels.GetPixel(expansionPixel) == new PixelColor(47, 79, 79, 255));
+                    PixelPoint[] added = [expansionPixel, new(roi.X - 24, roi.Y + 80), new(roi.X + 80, roi.Y - 24)];
+                    Check(theme + "-pending-expansion-shows-frozen-pixels", added.All(point =>
+                        !roi.Contains(point) && pendingPixels.GetPixel(point) == source.GetPixel(point)));
                     Check(theme + "-pending-expansion-does-not-commit", quick.Session.Selection == roi && quick.Session.OutputBounds == roi && quick.Session.Revision == 0);
                     Check(theme + "-pending-expansion-keeps-capture", quick.IsMouseCaptured && GetCapture() == Handle(quick));
                     stage = theme + ":range-expansion-complete";
@@ -336,7 +344,9 @@ public static class InlineUxProbe
             while (true)
             {
                 await PresentAsync();
-                PixelRect currentBounds = window is QuickEditWindow inline ? inline.WindowBounds : ContentBounds(window);
+                // The transparent editor covers the virtual desktop. Only this monitor
+                // belongs to the generated scene, including pixels outside the selection.
+                PixelRect currentBounds = window is QuickEditWindow ? sceneBounds : ContentBounds(window);
                 EnsureOwnedSurface(currentBounds);
                 frame = await provider.CaptureAsync(new CaptureRequest(currentBounds), timeout.Token);
                 sampledFrames++;
@@ -386,7 +396,8 @@ public static class InlineUxProbe
 
     private static async Task<(QuickEditWindow Quick, Task Capture, LatencySample Sample)> OpenFromDragAsync(
         WorkbenchWindow workbench, Window scene, OwnedCaptureProvider provider, PixelRect roi, OwnedPointer pointer,
-        string phase, int index, CancellationToken token, Func<CaptureOverlayWindow, Task>? beforeRelease = null, Action<object>? observe = null)
+        string phase, int index, CancellationToken token, Func<CaptureOverlayWindow, Task>? beforeRelease = null,
+        Action<object>? observe = null, Func<QuickEditWindow, Task>? beforeToolClick = null)
     {
         ((Image)scene.Content).Visibility = Visibility.Visible;
         workbench.Hide(); BringToFront(scene); await PresentAsync();
@@ -446,6 +457,8 @@ public static class InlineUxProbe
             Button button = QuickButton(quick, "椭圆");
             Point point = await NativeTargetAsync(quick, () => Center(button, quick), token);
             PresentedFrame firstFrame = await WaitForInitialPresentedFrameAsync(quick, button, provider.Frame, scene, token);
+            // Visual runs inspect the default tool before the interaction check selects Ellipse.
+            if (beforeToolClick is not null) await beforeToolClick(quick);
             // Pixel verification can dispatch a final layout; target the current button.
             point = await NativeTargetAsync(quick, () => Center(button, quick), token);
             long native = Stopwatch.GetTimestamp(), clicked = 0;
@@ -549,7 +562,10 @@ public static class InlineUxProbe
             PixelPoint[] sceneCorners = [new(frozen.Bounds.X + 2, frozen.Bounds.Y + 2),
                 new(frozen.Bounds.Right - 3, frozen.Bounds.Y + 2), new(frozen.Bounds.X + 2, frozen.Bounds.Bottom - 3),
                 new(frozen.Bounds.Right - 3, frozen.Bounds.Bottom - 3)];
-            var exposed = sceneCorners.Where(point => !window.WindowBounds.Contains(point)).ToArray();
+            // A stationary transparent HWND covers the desktop throughout editing.
+            // Require the scene itself to own and display the marker through a clear area.
+            var exposed = sceneCorners.Where(point => !roi.Contains(point) &&
+                !window.ToolbarBounds.Contains(point) && !window.InputBridgeBounds.Contains(point)).ToArray();
             if (exposed.Length == 0) throw new InvalidOperationException("NO_OWNED_BACKGROUND_POINT_FOR_OVERLAY_RETIREMENT");
             // The predecessor must also be absent from the composited image: the
             // marker can only come from the owned scene behind the frozen overlay.

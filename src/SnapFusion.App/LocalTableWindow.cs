@@ -28,7 +28,8 @@ internal sealed class LocalTableWindow : Window
             hint.Text += " 中英文或数字混排时，词间空格可能需要手动补正。";
         DockPanel.SetDock(hint, Dock.Top); root.Children.Add(hint);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0,8,0,0) };
-        var copy = new Button { Content = "复制为 TSV" };
+        var copy = new Button { Content = "复制为 TSV", Style = UiTheme.Style("PrimaryButton") };
+        UiTheme.SetButtonIcon(copy, "copy");
         var close = new Button { Content = "关闭", Margin = new Thickness(8,0,0,0), IsCancel = true };
         actions.Children.Add(copy); actions.Children.Add(close);
         DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
@@ -43,10 +44,12 @@ internal sealed class LocalTableWindow : Window
         canvas.Children.Add(marker);
         split.Children.Add(new Viewbox { Child = canvas, Stretch = Stretch.Uniform });
         var divider = new GridSplitter { Height = 5, HorizontalAlignment = HorizontalAlignment.Stretch, ResizeDirection = GridResizeDirection.Rows };
+        divider.SetResourceReference(BackgroundProperty, "BorderStrongBrush");
         Grid.SetRow(divider, 1); split.Children.Add(divider);
         var grid = new DataGrid { AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false,
             CanUserSortColumns = false, CanUserReorderColumns = false, SelectionUnit = DataGridSelectionUnit.Cell,
             EnableColumnVirtualization = true, EnableRowVirtualization = true };
+        UiLayout.ApplyTableTheme(grid);
         var data = new DataTable { Locale = CultureInfo.InvariantCulture };
         for (int col = 0; col < layout.Cells.GetLength(1); col++)
         {

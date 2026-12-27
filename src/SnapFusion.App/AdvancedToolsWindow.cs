@@ -72,7 +72,7 @@ internal sealed partial class AdvancedToolsWindow : Window
 
         var root = new DockPanel { Margin = new Thickness(20) };
         var header = new StackPanel { Margin = new Thickness(0, 0, 0, 16) };
-        header.Children.Add(new TextBlock { Text = "离线文字与二维码", FontSize = 24, FontWeight = FontWeights.SemiBold });
+        header.Children.Add(UiLayout.PageTitle("离线文字与二维码"));
         var headerScroll = Scroll(header);
         DockPanel.SetDock(headerScroll, Dock.Top); root.Children.Add(headerScroll);
         var footer = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 12, 0, 0) };
@@ -213,7 +213,7 @@ internal sealed partial class AdvancedToolsWindow : Window
         ocrLanguage.SelectionChanged += (_, _) => { if (!busy) { ocrText.Clear(); status.Text = "语言包已切换，点击开始文字识别重新处理。"; } };
         heading.Children.Add(new Label { Content = "识别语言", Target = ocrLanguage }); heading.Children.Add(ocrLanguage);
         var buttons = new WrapPanel();
-        AddCommand(buttons, "开始文字识别", RecognizeAsync, usesSource: true);
+        AddCommand(buttons, "开始文字识别", RecognizeAsync, usesSource: true).Style = UiTheme.Style("PrimaryButton");
         copyOcr = AddCommand(buttons, "复制文字结果", token => CopyTextAsync(ocrText.Text, token), usesSource: true);
         heading.Children.Add(buttons); heading.Children.Add(new Label { Content = "识别结果（可编辑）", Target = ocrText });
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading); panel.Children.Add(ocrText);
@@ -227,7 +227,7 @@ internal sealed partial class AdvancedToolsWindow : Window
         heading.Children.Add(new TextBlock { Text = "识别当前图片内的二维码", FontWeight = FontWeights.SemiBold });
         heading.Children.Add(new TextBlock { Text = "结果仅显示为文本，不会自动打开。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 12) });
         var buttons = new WrapPanel();
-        AddCommand(buttons, "识别二维码", DecodeAsync, usesSource: true);
+        AddCommand(buttons, "识别二维码", DecodeAsync, usesSource: true).Style = UiTheme.Style("PrimaryButton");
         copyDecoded = AddCommand(buttons, "复制二维码文本", token => CopyTextAsync(decodedText.Text, token), usesSource: true);
         heading.Children.Add(buttons); heading.Children.Add(new Label { Content = "二维码文本", Target = decodedText });
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading); panel.Children.Add(decodedText);
@@ -239,7 +239,7 @@ internal sealed partial class AdvancedToolsWindow : Window
         var panel = new DockPanel { Margin = new Thickness(14) };
         var editor = new StackPanel();
         editor.Children.Add(new Label { Content = "二维码内容", Target = qrText }); editor.Children.Add(qrText); editor.Children.Add(byteCount);
-        var create = new WrapPanel(); AddCommand(create, "生成二维码", GenerateAsync); editor.Children.Add(create);
+        var create = new WrapPanel(); AddCommand(create, "生成二维码", GenerateAsync).Style = UiTheme.Style("PrimaryButton"); editor.Children.Add(create);
         DockPanel.SetDock(editor, Dock.Top); panel.Children.Add(editor);
         var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
         qrOutputCommands.Add(AddCommand(actions, "复制二维码图片", async token =>

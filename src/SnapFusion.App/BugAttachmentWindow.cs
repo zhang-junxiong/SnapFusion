@@ -41,7 +41,8 @@ internal sealed class BugAttachmentWindow:Window
         var root=new DockPanel{Margin=new(20)};
         var footer=new StackPanel{Margin=new(0,12,0,0)};DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
         var body=new StackPanel();root.Children.Add(new ScrollViewer{Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});Content=root;
-        body.Children.Add(new TextBlock{Text="导出问题附件",FontSize=24,FontWeight=FontWeights.SemiBold});
+        body.Children.Add(UiLayout.PageTitle("导出问题附件"));
+        UiTheme.SetButtonIcon(save, "export");
         body.Children.Add(new TextBlock{Text="确认截图与备注后导出 ZIP。",TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,8)});
         body.Children.Add(UiLayout.Card(preview,new Thickness(8)));
         refresh.Visibility = refreshSource is null ? Visibility.Collapsed : Visibility.Visible;

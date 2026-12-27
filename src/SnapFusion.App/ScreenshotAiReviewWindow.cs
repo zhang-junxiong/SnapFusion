@@ -38,7 +38,7 @@ internal sealed class ScreenshotAiReviewWindow : Window
         WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var root=new DockPanel { Margin=new(20), LastChildFill=true }; Content=root;
         var header=new StackPanel(); DockPanel.SetDock(header,Dock.Top);root.Children.Add(header);
-        var title=UiLayout.Text(TitleFor(kind),22);title.FontWeight=FontWeights.SemiBold;header.Children.Add(title);
+        header.Children.Add(UiLayout.PageTitle(TitleFor(kind)));
         header.Children.Add(UiLayout.Text(kind switch {
             ScreenshotAiTask.Compare=>"核对 A（之前）和 B（之后）。确认后仅发送下面的两张图片，不发送文件名或路径。",
             ScreenshotAiTask.Translate=>"确认后只发送下方文字，不发送截图。可先校正识别错误。",

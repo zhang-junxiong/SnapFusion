@@ -56,7 +56,7 @@ internal sealed class RecordingWindow : Window
         ShowActivated = false; UseLayoutRounding = true;
         var body = new StackPanel { Margin = new(22) };
         Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        body.Children.Add(new TextBlock { Text = "屏幕录制", FontSize = 24, FontWeight = FontWeights.SemiBold });
+        body.Children.Add(UiLayout.PageTitle("屏幕录制"));
         body.Children.Add(new TextBlock { Text = target is null ? "恢复先前的录制，或从工作台选择新的区域 / 窗口。" :
             $"{(target.Kind == RecordingTargetKind.Window ? "窗口" : "区域")} · {target.Width} × {target.Height} 像素", TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 14) });
         var setupSection = UiLayout.Section(body, "录制设置");
@@ -75,6 +75,7 @@ internal sealed class RecordingWindow : Window
             : CommandAsync(new(current.State == RecordingState.EncodingPaused ? RecordingOperation.Resume : RecordingOperation.Pause)));
         stop = AddButton(controls, "停止录制", () => CommandAsync(new(RecordingOperation.Stop)));
         start.Style = UiTheme.Style("PrimaryButton");
+        UiTheme.SetButtonIcon(start, "video");
         var exports = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) }; activeSection.Children.Add(exports);
         gif = AddButton(exports, "导出 GIF", () => EncodeAsync(RecordingFormat.Gif));
         mp4 = AddButton(exports, "导出 MP4", () => EncodeAsync(RecordingFormat.Mp4));
@@ -86,6 +87,7 @@ internal sealed class RecordingWindow : Window
         var recovery = new WrapPanel(); recoverySection.Children.Add(recovery);
         refresh = AddButton(recovery, "刷新列表", RefreshAsync);
         discard = AddButton(recovery, "删除所选暂存", DiscardAsync);
+        discard.SetResourceReference(ForegroundProperty, "DangerBrush");
         var recoveryHelp = new TextBlock { Text = "关闭窗口停止录制并保留暂存，可稍后恢复。取消编码不删除原始帧；删除请用“删除所选暂存”。", TextWrapping = TextWrapping.Wrap };
         recoveryHelp.FontSize=12; recoveryHelp.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); recoverySection.Children.Add(recoveryHelp);
         SourceInitialized += (_, _) => { int disabled = 1; _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 3, ref disabled, sizeof(int)); PlaceOutsideTarget(); };

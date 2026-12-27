@@ -2,6 +2,10 @@
 
 审查日期：2026-11-06；本地还原与核对更新：2026-11-07（Asia/Shanghai）。仅从官方 Microsoft / NuGet / xUnit / SQLite及对应开源仓库来源查询及获取依赖，不安装、调用或分析 REA 与商业截图软件。M0–M2应用没有第三方 NuGet 运行时包；测试包只用于开发验证，以 `PrivateAssets="all"` 隔离。M3 SQLite实际还原6包及Beta1运行/许可分发核对已完成；M4 OCR/二维码的引入前审计与代码引用已记录，统一产品测试/发布尚待验证。
 
+## 界面图标
+
+ux.18 使用 [Lucide 固定版本的 SVG 图形](https://github.com/lucide-icons/lucide/tree/d12716834ef2abe45c351e72f023ab69b6738fe2/icons)，转为 `UiTheme` 内的 WPF 路径并共用应用的描边、着色和缓存。使用的图形为 folder-open、copy、save、pin、trash、rotate-ccw、bookmark、scan-text、pipette、columns-2、paperclip、scroll-text、clipboard、image、eye、search、refresh-cw、panel-top、file-down、star、circle-play。原项目 ISC 及 Feather 衍生图形 MIT 声明见 [Lucide-LICENSE.txt](../third_party/licenses/Lucide-LICENSE.txt)，随应用分发。无需联网加载图标或安装额外的界面框架。
+
 ## 构建工具链
 
 | 组件 | 固定版本 | 用途 | 许可证与来源 | 审查状态 |

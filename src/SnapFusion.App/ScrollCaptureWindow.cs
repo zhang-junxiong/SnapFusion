@@ -117,19 +117,33 @@ internal sealed class ScrollCaptureWindow : Window
         save = AddButton(outputCommands, "保存已接部分…", () => RequestOutput(OutputRequest.Save));
         finish = AddButton(outputCommands, "完成回编辑器", () => RequestOutput(OutputRequest.Finish));
         cancel = AddButton(outputCommands, "取消并丢弃", Close);
+        UiTheme.SetButtonIcon(save, "save");
+        UiTheme.SetButtonIcon(finish, "edit");
+        cancel.Style = UiTheme.Style("GhostButton");
+        cancel.SetResourceReference(ForegroundProperty, "DangerBrush");
         DockPanel.SetDock(outputCommands, Dock.Bottom); root.Children.Add(outputCommands);
 
         var header = new StackPanel();
-        header.Children.Add(new TextBlock { Text = "长截图", FontSize = 24, FontWeight = FontWeights.SemiBold });
-        header.Children.Add(new TextBlock
+        var heading = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        heading.Children.Add(UiLayout.PageTitle("长截图"));
+        var hint = UiLayout.Caption("确认固定栏后开始。采集时此窗口会短暂隐藏。");
+        hint.VerticalAlignment = VerticalAlignment.Center;
+        heading.Children.Add(hint); header.Children.Add(heading);
+        var modes = new WrapPanel();
+        UiLayout.ShowCaption(horizontalMode, "横向长截图（向右）");
+        UiLayout.ShowCaption(manualMode, "手工拼接");
+        foreach (var mode in new[] { horizontalMode, manualMode })
         {
-            Text = "确认固定栏后开始。采集时此窗口会短暂隐藏。",
-            TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 6, 0, 12)
-        });
-        header.Children.Add(horizontalMode);
-        header.Children.Add(detectBands);
-        header.Children.Add(manualMode);
-        var bands = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            mode.SetBinding(ToolTipProperty, new System.Windows.Data.Binding(nameof(Content)) { Source = mode });
+            mode.SetBinding(AutomationProperties.HelpTextProperty, new System.Windows.Data.Binding(nameof(Content)) { Source = mode });
+        }
+        foreach (var mode in new[] { horizontalMode, detectBands, manualMode })
+        {
+            mode.Margin = new Thickness(0, 3, 14, 5);
+            modes.Children.Add(mode);
+        }
+        header.Children.Add(modes);
+        var bands = new WrapPanel { Margin = new Thickness(0, 6, 0, 6) };
         UiLayout.Field(bands, "顶部／左侧像素", headerRows); UiLayout.Field(bands, "底部／右侧像素", footerRows);
         header.Children.Add(bands);
         header.Children.Add(seamPanel);
@@ -162,10 +176,18 @@ internal sealed class ScrollCaptureWindow : Window
             // output buttons, including any wrapped rows, have taken their space.
             double panelBudget = Math.Max(0, root.ActualHeight - outputCommands.ActualHeight
                 - outputCommands.Margin.Top - outputCommands.Margin.Bottom - 100);
-            headerScroll.MaxHeight = Math.Min(root.ActualHeight * .36, panelBudget * .55);
-            footerScroll.MaxHeight = Math.Min(root.ActualHeight * .30, panelBudget * .45);
+            double headerSpace = Math.Min(root.ActualHeight * .36, panelBudget * .55);
+            if (root.ActualHeight < 360) headerSpace = Math.Min(headerSpace, 64);
+            headerScroll.MaxHeight = headerSpace;
+            double footerSpace = Math.Min(root.ActualHeight * .30, Math.Max(0, panelBudget - headerSpace));
+            // In a short work area show a complete setup row, without a sliver
+            // of the next row. Keep all subsequent commands in the same scroller.
+            if (root.ActualHeight < 360 && setup.ActualHeight > 0)
+                footerSpace = Math.Min(footerSpace, footer.Margin.Top + setup.Margin.Top + setup.ActualHeight);
+            footerScroll.MaxHeight = footerSpace;
         }
         root.SizeChanged += (_, _) => UpdatePanelHeights();
+        setup.SizeChanged += (_, _) => UpdatePanelHeights();
         outputCommands.SizeChanged += (_, _) => UpdatePanelHeights();
         previewArea.Children.Add(preview);
         previewArea.Children.Add(seamMark);
@@ -263,6 +285,7 @@ internal sealed class ScrollCaptureWindow : Window
             sessionBroken = false; finalImage = null; ApplyProgress(session.Progress);
             firstFrame = null;
             status.Text = "手工拼接已开始，可添加画面并用滑杆调整接缝。";
+            append.BringIntoView();
             return;
         }
         status.Text = "正在建立长截图会话…";
@@ -272,6 +295,7 @@ internal sealed class ScrollCaptureWindow : Window
         acceptedStrip = ScrollRecoveryStrip.FromAccepted(rows, session.Progress, Horizontal);
         firstFrame = null;
         status.Text = "已保留首帧。滚动目标后可手动添加，或尝试有限支持的自动滚动。";
+        append.BringIntoView();
     }
 
     private bool TryReadBands(int height, bool detect, out int top, out int bottom)

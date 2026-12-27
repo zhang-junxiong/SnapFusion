@@ -4,9 +4,9 @@
 
 SnapFusion 是面向 Windows 的本地截图与图像工具，使用 .NET 10、C#、WPF 和 Win32 开发。项目希望把日常截图、标注和贴图做得顺手，同时提供 OCR、长截图、录制等辅助能力。核心操作离线运行，图片与历史默认保存在本机。
 
-[使用指南](docs/USER_GUIDE.md) · [需求入口](docs/00_START_HERE.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [最新体验改进与验证](docs/reports/UX-Followup-2026-11-20.md) · [下载预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases)
+[使用指南](docs/USER_GUIDE.md) · [需求入口](docs/00_START_HERE.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [ux.18 界面与交互](docs/reports/ux18-ui.md) · [下载预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases)
 
-> 当前源码版本为 `1.0.2-ux.17` 预览版，修复截图移动时的残影、白边和闪动，加入历史记录批量删除，并改善小窗口下的长截图与工作台布局。参见[本版变更](docs/reports/ux17-release-notes.md)和[操作入口](docs/PUBLIC_USER_GUIDE.md)。Windows 10/11 x64 是产品目标；已执行的本机 Windows 11 验证不代表所有显示配置均已通过。此仓库保存源码、文档和必要资产，不包含本地安装包与原始测试产物。
+> 当前源码为 `1.0.2-ux.18` 预览版，更新了快捷标注、历史列表与缩略图、工作台、工具箱、贴图管理和深浅色主题。参见[操作入口](docs/PUBLIC_USER_GUIDE.md)和[本版变更与已知限制](docs/reports/ux18-release-notes.md)。Windows 10/11 x64 是产品目标，已执行的本机 Windows 11 验证不代表所有显示配置均已通过。此仓库保存源码、文档和必要资产，不包含本地安装包与原始测试产物。
 
 ## 界面预览
 
@@ -73,7 +73,7 @@ cd SnapFusion
 ./scripts/Run.ps1
 ```
 
-私有仓库的克隆需要你的 GitHub 账户具有访问权限。`Bootstrap.ps1` 从微软官方元数据获取 SDK，核验 SHA512 后安装到项目的 `.tools/dotnet`；SDK、NuGet 包与 CLI 缓存保存在项目内，不修改系统 PATH。完整保留仓库里的 `third_party`，其中包含构建所需模型和许可文件。
+`Bootstrap.ps1` 从微软官方元数据获取 SDK，核验 SHA512 后安装到项目的 `.tools/dotnet`。SDK、NuGet 包与 CLI 缓存保存在项目内，不修改系统 PATH。请完整保留仓库里的 `third_party`，其中包含构建所需模型和许可文件。
 
 修改源码后可运行 `./scripts/Run.ps1 -Build`。使用脚本或生成的 `SnapFusion.exe` 启动，保证应用 DPI 声明生效。
 
@@ -153,4 +153,4 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 
 ## 许可证
 
-项目自身尚未指定开源许可证；上传到私有仓库不代表授予开源使用许可。第三方组件和模型仍按各自许可证使用与分发，详见[依赖审查](docs/DEPENDENCIES.md)与 [third_party/licenses](third_party/licenses/)。
+项目自身尚未指定开源许可证。公开源码不代表授予开源使用许可。第三方组件和模型仍按各自许可证使用与分发，详见[依赖审查](docs/DEPENDENCIES.md)与 [third_party/licenses](third_party/licenses/)。

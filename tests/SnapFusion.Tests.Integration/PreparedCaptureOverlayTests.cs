@@ -343,6 +343,18 @@ public sealed partial class WorkbenchPersistenceTests
             ExitField<CancellationTokenSource>(window, "captureCancellation").Cancel();
             await capture.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.False(G02TestSupport.IsWindow(idleHandle));
+            await Dispatcher.Yield(DispatcherPriority.SystemIdle);
+            var replacement = ExitField<CaptureOverlayWindow>(window, "idleCaptureOverlay");
+            Assert.NotNull(replacement);
+            Assert.NotSame(active, replacement);
+            Assert.True(replacement.PreparedBeforeCapture);
+            Assert.False(replacement.IsFrameBound);
+            Assert.False(replacement.IsVisible);
+            Assert.Equal(1, provider.Calls);
+            nint nextHandle = new WindowInteropHelper(replacement).Handle;
+            Assert.True(G02TestSupport.IsWindow(nextHandle));
+            await window.CloseSessionAsync();
+            Assert.False(G02TestSupport.IsWindow(nextHandle));
         }
         finally
         {
@@ -374,9 +386,10 @@ public sealed partial class WorkbenchPersistenceTests
 
     private sealed class PreparedOverlayCapture : ICaptureProvider
     {
+        internal int Calls { get; private set; }
         internal TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource<CaptureFrame> Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task<CaptureFrame> CaptureAsync(CaptureRequest request, CancellationToken cancellationToken = default)
-        { Entered.TrySetResult(); return Release.Task; }
+        { Calls++; Entered.TrySetResult(); return Release.Task; }
     }
 }

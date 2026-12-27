@@ -22,7 +22,7 @@ public sealed class HistoryBatchRemovalTests
         {
             repository.Save(png, new HistoryMetadata(Favorite: true), editableData: new(png, new AnnotationDocument(8, 8).ToJson())),
             repository.Save(png), repository.Save(png, new HistoryMetadata(Favorite: true))
-        });
+        }, TestContext.Current.CancellationToken);
         string export = Path.Combine(directory.Path, "user-export.png");
         File.WriteAllBytes(export, png);
         Guid missing = Guid.NewGuid();
@@ -33,8 +33,8 @@ public sealed class HistoryBatchRemovalTests
         Assert.Equal([entries[0].Id, entries[1].Id], result.RemovedIds);
         Assert.Equal([missing], result.MissingIds);
         Assert.Empty(result.FailedIds); Assert.False(result.Canceled);
-        Assert.Equal(entries[2].Id, Assert.Single(await service.ReadAsync(repository => repository.List())).Id);
-        var all = await service.ReadAsync(repository => repository.List(includeRemoved: true));
+        Assert.Equal(entries[2].Id, Assert.Single(await service.ReadAsync(repository => repository.List(), TestContext.Current.CancellationToken)).Id);
+        var all = await service.ReadAsync(repository => repository.List(includeRemoved: true), TestContext.Current.CancellationToken);
         Assert.Equal(permanently ? 1 : 3, all.Count);
         Assert.Equal(png, File.ReadAllBytes(export));
         foreach (var entry in entries.Take(2))
@@ -44,7 +44,7 @@ public sealed class HistoryBatchRemovalTests
             if (!permanently) Assert.NotNull(all.Single(item => item.Id == entry.Id).RemovedAtUtc);
         }
         Assert.Equal(!permanently, File.Exists(OwnedPath(directory, "editables", entries[0].Id, ".edit")));
-        Assert.True(Assert.Single(all.Where(item => item.Id == entries[2].Id)).Favorite);
+        Assert.True(Assert.Single(all, item => item.Id == entries[2].Id).Favorite);
     }
 
     [Fact]
@@ -56,7 +56,7 @@ public sealed class HistoryBatchRemovalTests
         var entries = await service.ReadAsync(repository => new[]
         {
             repository.Save(png, editableData: new(png, new AnnotationDocument(8, 8).ToJson())), repository.Save(png)
-        });
+        }, TestContext.Current.CancellationToken);
         Guid locked = entries[0].Id;
         using (var block = new FileStream(OwnedPath(directory, "images", locked, ".png"), FileMode.Open, FileAccess.Read, FileShare.Read))
         {
@@ -64,7 +64,7 @@ public sealed class HistoryBatchRemovalTests
             Assert.Equal([entries[1].Id], first.RemovedIds);
             Assert.Equal([locked], first.FailedIds);
             Assert.Empty(first.MissingIds); Assert.False(first.Canceled);
-            Assert.Empty(await service.ReadAsync(repository => repository.List(includeRemoved: true)));
+            Assert.Empty(await service.ReadAsync(repository => repository.List(includeRemoved: true), TestContext.Current.CancellationToken));
             Assert.True(File.Exists(OwnedPath(directory, "images", locked, ".png")));
             Assert.True(File.Exists(OwnedPath(directory, "editables", locked, ".edit")));
             Assert.True(File.Exists(OwnedPath(directory, "manifests", locked, ".json")));
@@ -88,7 +88,7 @@ public sealed class HistoryBatchRemovalTests
         await using var service = CreateService(directory);
         await service.ConfigureAsync(true, 8 * 1024 * 1024);
         var image = Fixture(); byte[] png = ImageTransfer.EncodePng(image);
-        var ids = await service.ReadAsync(repository => new[] { repository.Save(png).Id, repository.Save(png).Id });
+        var ids = await service.ReadAsync(repository => new[] { repository.Save(png).Id, repository.Save(png).Id }, TestContext.Current.CancellationToken);
         using var release = new ManualResetEventSlim();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Task blocker = service.ReadAsync(_ =>
@@ -96,7 +96,7 @@ public sealed class HistoryBatchRemovalTests
             entered.SetResult();
             Assert.True(release.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
             return 0;
-        });
+        }, TestContext.Current.CancellationToken);
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
@@ -105,8 +105,8 @@ public sealed class HistoryBatchRemovalTests
             release.Set(); await blocker;
             var result = await removal; await service.DrainAsync();
             Assert.Equal(ids, result.RemovedIds); Assert.Empty(result.FailedIds);
-            Assert.Empty(await service.ReadAsync(repository => repository.List()));
-            var all = await service.ReadAsync(repository => repository.List(includeRemoved: true));
+            Assert.Empty(await service.ReadAsync(repository => repository.List(), TestContext.Current.CancellationToken));
+            var all = await service.ReadAsync(repository => repository.List(includeRemoved: true), TestContext.Current.CancellationToken);
             Assert.Equal(permanently ? 0 : ids.Length, all.Count);
             Assert.All(all, entry => Assert.NotNull(entry.RemovedAtUtc));
         }
@@ -119,7 +119,7 @@ public sealed class HistoryBatchRemovalTests
         using var directory = new TestDirectory();
         await using var service = CreateService(directory);
         byte[] png = ImageTransfer.EncodePng(Fixture());
-        var id = await service.ReadAsync(repository => repository.Save(png).Id);
+        var id = await service.ReadAsync(repository => repository.Save(png).Id, TestContext.Current.CancellationToken);
         using var release = new ManualResetEventSlim();
         using var cancellation = new CancellationTokenSource();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -128,7 +128,7 @@ public sealed class HistoryBatchRemovalTests
             entered.SetResult();
             Assert.True(release.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
             return 0;
-        });
+        }, TestContext.Current.CancellationToken);
         try
         {
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
@@ -139,7 +139,7 @@ public sealed class HistoryBatchRemovalTests
             Assert.Empty(result.RemovedIds); Assert.Empty(result.MissingIds); Assert.Empty(result.FailedIds);
         }
         finally { release.Set(); await blocker; }
-        Assert.Equal(id, Assert.Single(await service.ReadAsync(repository => repository.List())).Id);
+        Assert.Equal(id, Assert.Single(await service.ReadAsync(repository => repository.List(), TestContext.Current.CancellationToken)).Id);
     }
 
     [Fact]

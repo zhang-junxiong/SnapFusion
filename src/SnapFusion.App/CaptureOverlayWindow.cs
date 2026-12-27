@@ -315,6 +315,9 @@ public sealed partial class CaptureOverlayWindow : Window
         if (pickColor) selection.Select(new PixelRect(cursor.X, cursor.Y, 1, 1));
         frozenFrame = frame;
         frozenBitmap = bitmap;
+        // Include the first pixel sample in the initial layout. A stationary pointer
+        // then needs no second full-screen invalidation from StartInteraction.
+        UpdateMagnifier();
         bitmapReadyQpc = Stopwatch.GetTimestamp();
         RefreshSelectionVisuals();
         if (handle != 0) ApplyPhysicalBounds();
@@ -363,9 +366,8 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         if (interactionStarted || !started || !IsFrameBound || !IsVisible || closed || closing) return;
         interactionStarted = true;
-        Activate();
-        surface.Focus();
-        Keyboard.Focus(surface);
+        if (!IsActive) Activate();
+        if (!surface.Focus()) Keyboard.Focus(surface);
         RefreshPointer();
         if (!closed && !closing) pointerTimer.Start();
     }

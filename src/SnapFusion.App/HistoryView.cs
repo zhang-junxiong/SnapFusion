@@ -34,7 +34,13 @@ internal sealed class HistoryView : UserControl
     private readonly CheckBox favoritesOnly = new() { Content = "仅收藏", Margin = new Thickness(0, 8, 16, 8) };
     private readonly TextBox search = new() { Width = 260, Height = 34, Padding = new Thickness(8, 3, 8, 3), MaxLength = 128, Margin = new Thickness(0, 4, 8, 4), VerticalAlignment = VerticalAlignment.Center, ToolTip = "搜索标签或来源程序名" };
     private readonly TextBlock searchHint = UiLayout.Caption("搜索标签或来源程序");
-    private readonly Button retryOcr;
+    private readonly MenuItem retryOcr;
+    private readonly Button favoriteButton;
+    private readonly TextBlock previewState = UiLayout.Caption("");
+    private readonly DockPanel batchBar = new();
+    private readonly Button switchView = new() { Content = "缩略图", Padding = new Thickness(7, 3, 7, 3), Margin = new Thickness(8, 0, 0, 0) };
+    private readonly List<Action> refreshRowLayout = [];
+    private bool gallery;
     private readonly TextBox tags = new() { AcceptsReturn = true, Height = 56, MaxLength = 1100, VerticalContentAlignment = VerticalAlignment.Top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly Grid results = new();
     private readonly StackPanel emptyState = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 400 };
@@ -42,7 +48,7 @@ internal sealed class HistoryView : UserControl
     private readonly TextBlock tagFeedback = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4) };
     private readonly StackPanel filters = new();
     private readonly CheckBox selectPage = new() { Content = "全选本页", Margin = new Thickness(0, 8, 12, 8), IsEnabled = false };
-    private readonly TextBlock selectionSummary = new() { Text = "已选 0 条", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+    private readonly TextBlock selectionSummary = new() { VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 10, 0) };
     private readonly TextBlock batchFeedback = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 4, 0, 4) };
     private readonly Button clearChecked;
     private readonly Button deleteChecked;
@@ -80,46 +86,70 @@ internal sealed class HistoryView : UserControl
         AutomationProperties.SetLiveSetting(selectionSummary, AutomationLiveSetting.Polite);
         AutomationProperties.SetLiveSetting(batchFeedback, AutomationLiveSetting.Polite);
         var root = new DockPanel { Margin = new Thickness(24) };
-        var header = new StackPanel();
-        header.Children.Add(new TextBlock { Text = "历史记录", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
-        if (toolbar is not null) header.Children.Add(toolbar);
-        var searchBar = new WrapPanel { Margin = new Thickness(0, 4, 0, 4) };
+        var heading = new DockPanel { LastChildFill = false };
+        var title = UiLayout.PageTitle("历史记录");
+        heading.Children.Add(title);
+        if (toolbar is not null) { DockPanel.SetDock(toolbar, Dock.Right); heading.Children.Add(toolbar); }
+        DockPanel.SetDock(heading, Dock.Top); root.Children.Add(heading);
+        var searchBar = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var searchField = new Grid(); searchField.Children.Add(search);
         searchHint.IsHitTestVisible = false;
         searchHint.Margin = new Thickness(12, 0, 20, 0); searchHint.VerticalAlignment = VerticalAlignment.Center;
         searchField.Children.Add(searchHint); searchBar.Children.Add(searchField);
         search.TextChanged += (_, _) => searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        AddButton(searchBar, "搜索", ApplySearchAsync);
-        AddButton(searchBar, "清空条件", async () =>
+        var find = AddButton(searchBar, "搜索", ApplySearchAsync);
+        UiTheme.SetButtonIcon(find, "search");
+        var clearFilters = AddButton(searchBar, "清空条件", async () =>
         {
             search.Clear(); favoritesOnly.IsChecked = false; includeRemoved.IsChecked = false;
             offset = 0; await RefreshAsync();
         });
+        clearFilters.Style = UiTheme.Style("GhostButton");
         searchBar.Children.Add(favoritesOnly);
+        searchBar.Children.Add(includeRemoved);
         search.KeyDown += async (_, args) =>
         {
             if (args.Key != Key.Enter) return;
             args.Handled = true; await GuardAsync(ApplySearchAsync);
         };
         favoritesOnly.Click += async (_, _) => await GuardAsync(ApplySearchAsync);
-        filters.Children.Add(searchBar);
-        var navigation = new WrapPanel();
-        previous = AddButton(navigation, "上一页", async () => { offset = Math.Max(0, offset - 50); await RefreshAsync(); });
-        next = AddButton(navigation, "下一页", async () => { offset += 50; await RefreshAsync(); });
-        AddButton(navigation, "刷新", RefreshAsync);
-        retryOcr = AddButton(navigation, "补建文字索引", async () => { service.RequestOcrBackfill(); await RefreshAsync(); });
+        var paging = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        previous = AddButton(paging, "上一页", async () => { offset = Math.Max(0, offset - 50); await RefreshAsync(); });
+        next = AddButton(paging, "下一页", async () => { offset += 50; await RefreshAsync(); });
+        var refresh = AddButton(searchBar, "刷新", RefreshAsync);
+        UiTheme.SetButtonIcon(refresh, "refresh");
+        var maintenance = new Button { Content = "索引维护 ▾", ToolTip = "重建索引或补建文字索引", Style = UiTheme.Style("GhostButton") };
+        AutomationProperties.SetName(maintenance, "索引维护");
+        maintenance.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = filters });
+        var menu = new ContextMenu { PlacementTarget = maintenance, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        maintenance.ContextMenu = menu;
+        maintenance.Click += (_, _) => menu.IsOpen = true;
+        DockPanel.SetDock(maintenance, Dock.Right);
+        heading.Children.Add(maintenance);
+        retryOcr = new MenuItem { Header = "补建文字索引" };
+        retryOcr.Click += async (_, _) => await GuardAsync(async () => { service.RequestOcrBackfill(); await RefreshAsync(); });
         retryOcr.Visibility = service.TextSearchEnabled ? Visibility.Visible : Visibility.Collapsed;
-        AddButton(navigation, "重建索引", async () =>
+        menu.Items.Add(retryOcr);
+        var rebuild = new MenuItem { Header = "重建索引" };
+        menu.Items.Add(rebuild);
+        rebuild.Click += async (_, _) => await GuardAsync(async () =>
         {
             if (MessageBox.Show(Window.GetWindow(this), "将根据内部图片和清单重建历史索引。仅检查 SnapFusion 管理的历史目录，不读取其他图片目录。", "重建历史索引", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             await service.ReadAsync(repository => repository.Repair(lifetime.Token), lifetime.Token);
             service.RequestOcrBackfill();
             offset = 0; await RefreshAsync(); status.Text = "索引检查和重建已完成。无法验证的条目不会列为有效历史。";
         });
-        navigation.Children.Add(includeRemoved);
         includeRemoved.Click += async (_, _) => await GuardAsync(async () => { offset = 0; await RefreshAsync(); });
-        filters.Children.Add(navigation);
-        var batchActions = new WrapPanel();
+        foreach (var button in searchBar.Children.OfType<Button>())
+        {
+            button.Padding = new Thickness(7, 3, 7, 3);
+            button.Margin = new Thickness(0, 4, 4, 4);
+        }
+        favoritesOnly.Margin = includeRemoved.Margin = new Thickness(4, 10, 8, 8);
+        var filterScroll = new ScrollViewer { Content = searchBar, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        filters.Children.Add(filterScroll);
+        var batchActions = new StackPanel { Orientation = Orientation.Horizontal };
         selectPage.Click += (_, _) =>
         {
             bool select = entries.Count > 0 && !entries.Keys.All(checkedEntries.ContainsKey);
@@ -134,14 +164,34 @@ internal sealed class HistoryView : UserControl
         });
         deleteChecked = AddButton(batchActions, "批量删除…", () => DeleteCheckedCoreAsync(ConfirmBatchDeletion));
         deleteChecked.ToolTip = "永久删除勾选的历史记录及内部图片副本；可跨页勾选。";
-        filters.Children.Add(batchActions); filters.Children.Add(batchFeedback);
-        UpdateBatchSelection(); header.Children.Add(filters);
-        var headerScroll = new ScrollViewer { Content = header, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        DockPanel.SetDock(headerScroll, Dock.Top); root.Children.Add(headerScroll);
-        var footer = new WrapPanel { Margin = new Thickness(0, 8, 0, 4) };
+        UiTheme.SetButtonIcon(deleteChecked, "trash");
+        deleteChecked.Style = UiTheme.Style("DangerButton");
+        clearChecked.Style = UiTheme.Style("GhostButton");
+        UiLayout.ShowCaption(clearChecked, "清空勾选");
+        foreach (var button in new[] { clearChecked, deleteChecked })
+        {
+            button.Margin = new Thickness(0, 0, 6, 0);
+            button.Padding = new Thickness(8, 3, 8, 3);
+        }
+        previewState.VerticalAlignment = VerticalAlignment.Center;
+        previewState.HorizontalAlignment = HorizontalAlignment.Right;
+        previewState.TextWrapping = TextWrapping.NoWrap;
+        previewState.TextTrimming = TextTrimming.CharacterEllipsis;
+        AutomationProperties.SetLiveSetting(previewState, AutomationLiveSetting.Polite);
+        UiTheme.SetButtonIcon(switchView, "grid");
+        switchView.ToolTip = "切换到缩略图，快速勾选多张图片";
+        DockPanel.SetDock(switchView, Dock.Right);
+        batchBar.Children.Add(switchView);
+        batchBar.Children.Add(batchActions); batchBar.Children.Add(previewState);
+        batchBar.Margin = new Thickness(0, 2, 0, 6);
+        filters.Children.Add(batchBar); filters.Children.Add(batchFeedback);
+        UpdateBatchSelection();
+        DockPanel.SetDock(filters, Dock.Top); root.Children.Add(filters);
+        var footer = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var itemActions = new WrapPanel();
         imageActions.Add(AddButton(footer, "打开编辑", async () => { var selected = Selected; if (selected is not null && await SelectedImageAsync() is { } image) Deliver(() => open(selected, image)); }));
         imageActions[0].Style = UiTheme.Style("PrimaryButton");
-        restoreEditable = AddButton(footer, "恢复原图和标注", async () =>
+        restoreEditable = AddButton(itemActions, "恢复原图和标注", async () =>
         {
             if (Selected is not { HasEditableData: true } selected || restore is null) return;
             var loaded = await service.ReadAsync(repository =>
@@ -160,26 +210,35 @@ internal sealed class HistoryView : UserControl
         restoreEditable.IsEnabled = false;
         imageActions.Add(AddButton(footer, "贴图", async () => { if (await SelectedImageAsync() is { } image) Deliver(() => pin(image)); }));
         imageActions.Add(AddButton(footer, "导出…", ExportAsync));
+        UiTheme.SetButtonIcon(imageActions[1], "pin");
+        UiTheme.SetButtonIcon(imageActions[2], "export");
         foreach (var action in imageActions) action.IsEnabled = false;
-        AddButton(footer, "切换收藏", async () =>
+        favoriteButton = AddButton(footer, "切换收藏", async () =>
         {
             if (Selected is not { } selected) return;
             await service.ReadAsync(repository => { repository.UpdateMetadata(selected.Id, !selected.Favorite, selected.Tags); return true; }, lifetime.Token);
             await RefreshAsync();
         });
-        AddButton(footer, "从列表移除", async () =>
+        UiTheme.SetButtonIcon(favoriteButton, "favorite");
+        var hide = AddButton(itemActions, "从列表移除", async () =>
         {
             if (Selected is not { } selected) return;
             if (MessageBox.Show(Window.GetWindow(this), "从默认列表隐藏此记录，内部图片仍占用容量，也仍可在“显示已移除项目”中找到。\n不会删除曾导出到其他位置的文件。", "移除历史记录", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             await service.RemoveAsync(selected.Id, permanently: false, lifetime.Token); checkedEntries.Remove(selected.Id); await RefreshAsync();
         });
-        AddButton(footer, "永久删除内部副本", async () =>
+        hide.ToolTip = "仅隐藏当前预览的记录，可在“显示已移除项目”中查看";
+        var remove = AddButton(itemActions, "永久删除内部副本", async () =>
         {
             if (Selected is not { } selected) return;
             if (MessageBox.Show(Window.GetWindow(this), "永久删除该条历史及 SnapFusion 内部图片、可编辑原图和标注副本，无法通过历史重建恢复。\n不删除外部导出文件、剪贴板或独立贴图；这不是磁盘安全擦除。", "永久删除历史副本？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             await service.RemoveAsync(selected.Id, permanently: true, lifetime.Token); checkedEntries.Remove(selected.Id); await RefreshAsync();
         });
-        var tagEditor = new Grid { Margin = new Thickness(0, 8, 0, 2) };
+        remove.ToolTip = "仅删除当前预览的记录及内部副本，已导出的文件会保留";
+        foreach (var action in footer.Children.OfType<Button>().Concat(itemActions.Children.OfType<Button>()))
+            action.Padding = new Thickness(7, 3, 7, 3);
+        foreach (var action in itemActions.Children.OfType<Button>()) action.Style = UiTheme.Style("GhostButton");
+        remove.SetResourceReference(ForegroundProperty, "DangerBrush");
+        var tagEditor = new Grid { Margin = new Thickness(0, 6, 0, 2) };
         tagEditor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         tagEditor.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var tagFields = new StackPanel();
@@ -188,43 +247,89 @@ internal sealed class HistoryView : UserControl
         tagFields.Children.Add(tags); tagFields.Children.Add(tagFeedback); tagEditor.Children.Add(tagFields);
         var saveTags = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
         AddButton(saveTags, "保存标签", SaveTagsAsync); Grid.SetColumn(saveTags, 1); tagEditor.Children.Add(saveTags);
-        commands.Children.Add(footer); commands.Children.Add(tagEditor);
+        commands.Children.Add(footer); commands.Children.Add(itemActions); commands.Children.Add(tagEditor);
         var commandScroll = new ScrollViewer { Content = commands, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(commandScroll, Dock.Bottom);
-        root.SizeChanged += (_, e) =>
-        {
-            bool compact = e.NewSize.Height < 400;
-            root.Margin = new Thickness(compact ? 12 : 24);
-            headerScroll.MaxHeight = compact ? e.NewSize.Height * .36 : Math.Min(240, e.NewSize.Height * .40);
-        };
         tags.TextChanged += (_, _) =>
         {
             if (!loadingTags && Selected is not null) { tagFeedback.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundBrush"); tagFeedback.Text = "标签有修改，保存后用于搜索。"; }
         };
-        results.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36, GridUnitType.Star) }); results.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(64, GridUnitType.Star) });
+        results.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(37, GridUnitType.Star), MinWidth = 205, MaxWidth = 380 });
+        results.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(63, GridUnitType.Star) });
         var listPanel = new DockPanel();
-        var paging = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        navigation.Children.Remove(previous); navigation.Children.Remove(next);
-        paging.Children.Add(previous); paging.Children.Add(next);
         DockPanel.SetDock(paging, Dock.Bottom); listPanel.Children.Add(paging);
         listPanel.Children.Add(list); results.Children.Add(listPanel);
         var detail = new DockPanel(); detail.Children.Add(commandScroll);
         // Reserve preview space from the actual detail area. Using the whole page
         // height here let commands consume the preview in short windows.
-        detail.SizeChanged += (_, e) => commandScroll.MaxHeight = Math.Min(root.ActualHeight * .42, Math.Max(0, e.NewSize.Height - 80));
+        detail.SizeChanged += (_, e) =>
+        {
+            double available = Math.Max(0, e.NewSize.Height - 80);
+            commandScroll.MaxHeight = Math.Min(available, e.NewSize.Height < 165 ? 42 : root.ActualHeight * .42);
+        };
         var previewPanel = new Grid(); previewPanel.Children.Add(preview); previewPanel.Children.Add(previewFeedback);
         var frame = new Border { Child = previewPanel, CornerRadius = new CornerRadius(8), Padding = new Thickness(12), MinHeight = 80 };
         frame.SetResourceReference(Border.BackgroundProperty, "SurfaceAltBrush");
         detail.Children.Add(frame);
-        var detailCard = UiLayout.Card(detail, new Thickness(12)); detailCard.Margin = new Thickness(16, 0, 0, 0);
+        var detailCard = UiLayout.Card(detail, new Thickness(12));
+        SizeChanged += (_, e) =>
+        {
+            bool compact = e.NewSize.Height < 410;
+            bool narrow = e.NewSize.Width < 730;
+            root.Margin = compact ? new Thickness(12, 6, 12, 4) : new Thickness(20, 16, 20, 10);
+            title.FontSize = compact ? 18 : 22;
+            heading.Margin = new Thickness(0, 0, 0, compact ? 0 : 6);
+            search.Width = Math.Clamp(e.NewSize.Width - (narrow ? 477 : 506), 144, 328);
+            filterScroll.MaxHeight = compact ? 44 : 92;
+            detailCard.Margin = new Thickness(narrow ? 8 : 14, 0, 0, 0);
+            detailCard.Padding = new Thickness(compact ? 5 : 10);
+            frame.Padding = new Thickness(compact ? 5 : 12);
+            status.Margin = new Thickness(0, compact ? 3 : 8, 0, 0);
+        };
         Grid.SetColumn(detailCard, 1); results.Children.Add(detailCard);
+        var listLayout = list.ItemsPanel;
+        var tiles = new FrameworkElementFactory(typeof(WrapPanel));
+        tiles.SetValue(WrapPanel.ItemWidthProperty, 164d);
+        var gridLayout = new ItemsPanelTemplate(tiles);
+        void ChangeView(bool showGallery)
+        {
+            if (busy || closed || gallery == showGallery) return;
+            gallery = showGallery;
+            Grid.SetColumnSpan(listPanel, gallery ? 2 : 1);
+            detailCard.Visibility = gallery ? Visibility.Collapsed : Visibility.Visible;
+            list.ItemsPanel = gallery ? gridLayout : listLayout;
+            switchView.Content = gallery ? "列表与预览" : "缩略图";
+            switchView.ToolTip = gallery ? "返回双栏预览，也可双击缩略图或按 Enter" : "切换到缩略图，快速勾选多张图片";
+            UiTheme.SetButtonIcon(switchView, gallery ? "compare" : "grid");
+            foreach (var refresh in refreshRowLayout) refresh();
+            UpdatePreviewState();
+            if (list.SelectedItem is { } current) list.ScrollIntoView(current);
+        }
+        switchView.Click += (_, _) => ChangeView(!gallery);
+        list.MouseDoubleClick += (_, e) =>
+        {
+            if (!gallery || e.ChangedButton != MouseButton.Left) return;
+            for (var hit = e.OriginalSource as Visual; hit is not null; hit = VisualTreeHelper.GetParent(hit) as Visual)
+            {
+                if (hit is CheckBox || hit == list) return;
+                if (hit is not ListBoxItem { IsSelected: true }) continue;
+                e.Handled = true; ChangeView(false); return;
+            }
+        };
+        list.KeyDown += (_, e) =>
+        {
+            if (!gallery || e.Key != Key.Enter || Selected is null || e.OriginalSource is CheckBox) return;
+            e.Handled = true; ChangeView(false);
+        };
         emptyTitle.FontWeight = FontWeights.SemiBold; emptyTitle.TextAlignment = TextAlignment.Center;
         emptyState.Children.Add(emptyTitle);
         var emptyHint = UiLayout.Caption("截图后复制、保存或贴图，就会出现在这里。\n已有记录可尝试清空筛选条件。"); emptyHint.TextAlignment = TextAlignment.Center; emptyHint.Margin = new Thickness(0, 12, 0, 0); emptyState.Children.Add(emptyHint);
         AutomationProperties.SetName(emptyState, "历史空状态");
         var body = new Grid(); body.Children.Add(results); body.Children.Add(emptyState);
         status.FontSize = 12; status.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush");
-        DockPanel.SetDock(status, Dock.Bottom); root.Children.Add(status); root.Children.Add(body); Content = root;
+        var statusScroll = new ScrollViewer { Content = status, MaxHeight = 42, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        DockPanel.SetDock(statusScroll, Dock.Bottom); root.Children.Add(statusScroll); root.Children.Add(body); Content = root;
 
         list.SelectionChanged += async (_, _) => await UpdatePreviewAsync();
         Loaded += async (_, _) => await GuardAsync(RefreshAsync);
@@ -277,17 +382,27 @@ internal sealed class HistoryView : UserControl
             selectPage.IsChecked = pageCount == 0 ? false : pageCount == entries.Count ? true : null;
             selectPage.IsEnabled = !closed && entries.Count > 0;
             int otherPages = checkedEntries.Count - pageCount;
-            selectionSummary.Text = $"已选 {checkedEntries.Count} 条" + (otherPages > 0 ? $"（其他页 {otherPages} 条）" : string.Empty);
+            selectionSummary.Text = $"已勾选 {checkedEntries.Count} 条" + (otherPages > 0 ? $"（其他页 {otherPages} 条）" : string.Empty);
+            selectionSummary.SetResourceReference(TextBlock.ForegroundProperty, checkedEntries.Count > 0 ? "PrimaryBrush" : "MutedForegroundBrush");
+            batchBar.Visibility = entries.Count + checkedEntries.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            switchView.IsEnabled = entries.Count > 0;
+            UpdatePreviewState();
             clearChecked.IsEnabled = deleteChecked.IsEnabled = !closed && checkedEntries.Count > 0;
         }
         finally { updatingChecks = false; }
+    }
+
+    private void UpdatePreviewState()
+    {
+        previewState.Text = !gallery && Selected is { } entry
+            ? $"正在预览 · {(checkedEntries.ContainsKey(entry.Id) ? "已勾选" : "未勾选")}" : "";
     }
 
     internal void Close()
     {
         if (closed) return;
         closed = true; lifetime.Cancel(); pageLifetime?.Cancel(); pageLifetime?.Dispose(); pageLifetime = null;
-        SetPreview(null); list.Items.Clear(); entries.Clear(); selectionBoxes.Clear(); checkedEntries.Clear();
+        SetPreview(null); list.Items.Clear(); refreshRowLayout.Clear(); entries.Clear(); selectionBoxes.Clear(); checkedEntries.Clear();
         UpdateBatchSelection();
         CleanupTask = FinishClosedAsync();
     }
@@ -408,14 +523,14 @@ internal sealed class HistoryView : UserControl
             checkedEntries.Clear(); SetBatchFeedback(string.Empty);
         }
         appliedFilters = currentFilters;
-        list.Items.Clear(); entries.Clear(); selectionBoxes.Clear(); SetPreview(null);
+        list.Items.Clear(); refreshRowLayout.Clear(); entries.Clear(); selectionBoxes.Clear(); SetPreview(null);
         foreach (var entry in rows)
         {
             entries[entry.Id] = entry;
             if (checkedEntries.ContainsKey(entry.Id)) checkedEntries[entry.Id] = entry;
-            var row = new DockPanel { Margin = new Thickness(8) };
+            var row = new DockPanel();
             var checkbox = new CheckBox { Tag = entry.Id, IsChecked = checkedEntries.ContainsKey(entry.Id),
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0),
                 ToolTip = "勾选后可批量删除" };
             AutomationProperties.SetName(checkbox, $"选择历史记录 {entry.CapturedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}");
             void SelectionChanged(object sender, RoutedEventArgs args)
@@ -427,23 +542,60 @@ internal sealed class HistoryView : UserControl
             checkbox.Checked += SelectionChanged; checkbox.Unchecked += SelectionChanged;
             selectionBoxes[entry.Id] = checkbox;
             DockPanel.SetDock(checkbox, Dock.Left); row.Children.Add(checkbox);
-            var thumbnail = new Image { Width = 96, Height = 96, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            var thumbnail = new Image { Width = 80, Height = 64, Stretch = Stretch.Uniform, IsHitTestVisible = false };
             var thumbnailStatus = new TextBlock { Text = "等待预览", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 88 };
-            var thumbnailFrame = new Grid { Width = 96, Height = 96, Margin = new Thickness(0, 0, 10, 0), Background = Brushes.WhiteSmoke };
+            var thumbnailFrame = new Grid { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            thumbnailFrame.SetResourceReference(Panel.BackgroundProperty, "SurfaceAltBrush");
             thumbnailFrame.Children.Add(thumbnail); thumbnailFrame.Children.Add(thumbnailStatus);
             DockPanel.SetDock(thumbnailFrame, Dock.Left); row.Children.Add(thumbnailFrame);
             thumbnail.Loaded += async (_, _) => await LoadThumbnailAsync(entry, thumbnail, thumbnailStatus, generation, pageToken);
             var body = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            body.Children.Add(new TextBlock { Text = $"{(entry.Favorite ? "★ " : "")}{entry.CapturedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm:ss}", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            var dimensions = new TextBlock { Text = $"{entry.Width} × {entry.Height}  ·  {entry.PngBytes / 1024d:N0} KiB{(entry.RemovedAtUtc is null ? "" : " · 已移除")}", Margin = new Thickness(0, 5, 0, 0), TextWrapping = TextWrapping.Wrap };
-            dimensions.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); body.Children.Add(dimensions);
-            body.Children.Add(new TextBlock { Text = entry.SourceApp is null ? "未记录来源程序" : $"来源：{entry.SourceApp}",
-                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260, ToolTip = entry.SourceApp, Margin = new Thickness(0, 5, 0, 0) });
-            string tagSummary = entry.Tags.Count == 0 ? "无标签" : "标签：" + string.Join(" · ", entry.Tags);
-            body.Children.Add(new TextBlock { Text = tagSummary, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 260, ToolTip = tagSummary, Margin = new Thickness(0, 5, 0, 0) });
+            var local = entry.CapturedAtUtc.ToLocalTime();
+            string time = $"{local:yyyy-MM-dd HH:mm:ss}";
+            string starred = entry.Favorite ? "★ " : "";
+            var date = new TextBlock { Text = starred + time, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+            body.Children.Add(date);
+            string size = $"{entry.Width} × {entry.Height}";
+            string summary = $"{size}  ·  {entry.PngBytes / 1024d:N0} KiB";
+            var dimensions = UiLayout.Caption(summary);
+            dimensions.TextWrapping = TextWrapping.NoWrap;
+            dimensions.TextTrimming = TextTrimming.CharacterEllipsis;
+            dimensions.Margin = new Thickness(0, 3, 0, 0);
+            body.Children.Add(dimensions);
+            string metadata = string.Join(" · ", new[] { entry.SourceApp }.Concat(entry.Tags).Where(value => !string.IsNullOrWhiteSpace(value)));
+            if (entry.RemovedAtUtc is not null) metadata = ("已移除 · " + metadata).TrimEnd(' ', '·');
+            TextBlock? info = null;
+            if (metadata.Length > 0)
+            {
+                info = UiLayout.Caption(metadata);
+                info.TextWrapping = TextWrapping.NoWrap;
+                info.TextTrimming = TextTrimming.CharacterEllipsis;
+                info.Margin = new Thickness(0, 3, 0, 0);
+                body.Children.Add(info);
+            }
+            body.ToolTip = $"{starred}{time}\n{summary}" + (metadata.Length > 0 ? "\n" + metadata : "");
+            void ArrangeRow()
+            {
+                bool narrow = row.ActualWidth < 278;
+                DockPanel.SetDock(thumbnailFrame, gallery ? Dock.Top : Dock.Left);
+                checkbox.VerticalAlignment = gallery ? VerticalAlignment.Top : VerticalAlignment.Center;
+                thumbnailFrame.Margin = gallery ? new Thickness(0, 0, 0, 4) : new Thickness(0, 0, 8, 0);
+                thumbnail.Width = gallery ? 96 : narrow ? 52 : 80;
+                thumbnail.Height = gallery ? 66 : narrow ? 48 : 64;
+                thumbnailStatus.MaxWidth = thumbnail.Width;
+                date.Text = gallery ? $"{starred}{local:MM-dd HH:mm}" :
+                    narrow ? $"{starred}{local:yyyy-MM-dd}\n{local:HH:mm:ss}" : starred + time;
+                dimensions.Text = narrow ? size : summary;
+                dimensions.Visibility = gallery ? Visibility.Collapsed : Visibility.Visible;
+                if (info is not null) info.Visibility = gallery ? Visibility.Collapsed : Visibility.Visible;
+            }
+            refreshRowLayout.Add(ArrangeRow);
+            row.SizeChanged += (_, e) => { if (e.WidthChanged) ArrangeRow(); };
             row.Children.Add(body);
-            list.Items.Add(new ListBoxItem { Tag = entry.Id, Content = row, MinHeight = 112 });
+            ArrangeRow();
+            list.Items.Add(new ListBoxItem { Tag = entry.Id, Content = row, Padding = new Thickness(7, 6, 7, 6),
+                HorizontalContentAlignment = HorizontalAlignment.Stretch, MinHeight = 68 });
         }
         UpdateBatchSelection();
         previous.IsEnabled = offset > 0; next.IsEnabled = page.HasMore;
@@ -512,6 +664,8 @@ internal sealed class HistoryView : UserControl
     private async Task UpdatePreviewAsync()
     {
         long generation = ++previewGeneration;
+        UpdatePreviewState();
+        UiLayout.ShowCaption(favoriteButton, Selected?.Favorite == true ? "取消收藏" : "收藏");
         loadingTags = true;
         tags.Text = Selected is { } current ? string.Join(Environment.NewLine, current.Tags) : string.Empty;
         loadingTags = false; tagFeedback.Text = string.Empty;

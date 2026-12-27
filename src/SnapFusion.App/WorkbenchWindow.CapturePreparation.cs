@@ -26,14 +26,16 @@ public sealed partial class WorkbenchWindow
         pickColor || settings.SensitiveMode || settingsStore.IsReadOnly ? null :
             detectionRules ??= new WindowDetectionRules(persistenceEnabled ? dataDirectory : null));
 
-    private void ScheduleFirstCapturePreparation()
+    private void ScheduleCapturePreparation()
     {
+        if (idleCaptureOverlay is not null || idleCapturePreparation is not null ||
+            exiting || lifetime.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
         // One idle operation, no screen readback or polling. Do not steal time from an
         // early capture; it can use the ordinary on-demand path without waiting here.
         idleCapturePreparation = Dispatcher.BeginInvoke(DispatcherPriority.SystemIdle, new Action(() =>
         {
             idleCapturePreparation = null;
-            if (capturing || exiting || Dispatcher.HasShutdownStarted) return;
+            if (capturing || exiting || lifetime.IsCancellationRequested || Dispatcher.HasShutdownStarted) return;
             try
             {
                 idleCapturePlan = CaptureOverlayPlan(geometry.GetVirtualBounds(), false);

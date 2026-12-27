@@ -29,7 +29,7 @@
 
       <ControlTemplate x:Key="ComboToggleTemplate" TargetType="ToggleButton">
         <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" SnapsToDevicePixels="True" />
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" SnapsToDevicePixels="True" />
       </ControlTemplate>
 
       <ControlTemplate x:Key="ComboEditableTextTemplate" TargetType="TextBox">
@@ -50,7 +50,7 @@
           <Setter.Value>
             <ControlTemplate TargetType="ComboBox">
               <Grid>
-                <Border x:Name="ring" Background="Transparent" BorderBrush="Transparent" BorderThickness="2" CornerRadius="10">
+                <Border x:Name="ring" Background="Transparent" BorderBrush="Transparent" BorderThickness="2" CornerRadius="8">
                   <ToggleButton x:Name="toggle" Focusable="False" IsTabStop="False" ClickMode="Press"
                                 Template="{StaticResource ComboToggleTemplate}"
                                 Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"

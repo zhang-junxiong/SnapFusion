@@ -54,6 +54,7 @@ internal static class NavigationProbe
                                 && !Children<CheckBox>(window).Any(c => c.IsVisible && c.Content is string s && s.StartsWith("下次输出"));
                         if (page == WorkbenchPage.Tools)
                         {
+                            checks[key + "-all-tool-entries-in-view"] = Children<Button>(content).Where(b => b.IsVisible).All(b => Visible(b, window));
                             checks[key + "-tools-only"] = Children<Button>(content).Count(b => b.IsVisible) == 4
                                 && !Children<Button>(content).Any(b => Equals(b.Content, "当前屏幕") || Equals(b.Content, "文件贴图…") || Equals(b.Content, "退出"));
                         }
@@ -63,9 +64,37 @@ internal static class NavigationProbe
                         checks[key + "-navigation-reachable"] = navigationTargets.Length == 7 && navigationTargets.All(b => Visible(b, window));
                         if (page == WorkbenchPage.Home)
                         {
+                            checks[key + "-capture-and-output-in-view"] = new[] { "区域 / 窗口截图", "重截上次区域", "复制  Ctrl+C", "保存…  Ctrl+S", "贴出当前图" }
+                                .All(label => Visible(Children<Button>(content).Single(b => Equals(b.Content, label)), window));
                             var rectangles = navigationTargets.Select(b => b.TransformToAncestor(window).TransformBounds(new Rect(b.RenderSize)))
                                 .OrderBy(r => r.Top).ToArray();
                             checks[key + "-navigation-does-not-overlap"] = rectangles.Zip(rectangles.Skip(1), (a, b) => a.Bottom <= b.Top + .5).All(clear => clear);
+                        }
+                        if (page == WorkbenchPage.History)
+                        {
+                            var deadline = DateTime.UtcNow.AddSeconds(5);
+                            while (Children<ListBox>(content).Single().Items.Count == 0 && DateTime.UtcNow < deadline) await Idle();
+                            await Idle();
+                            var commands = Children<Button>(content).ToArray();
+                            checks[key + "-search-and-batch-in-view"] = new[] { "搜索", "刷新", "批量删除…", "清空选择" }
+                                .All(label => Visible(commands.Single(b => Equals(b.Content, label)), window))
+                                && Visible(Children<CheckBox>(content).Single(c => Equals(c.Content, "全选本页")), window);
+                            var box = Children<CheckBox>(content).Single(c => c.Tag is Guid);
+                            var delete = commands.Single(b => Equals(b.Content, "批量删除…"));
+                            bool separate = !delete.IsEnabled && !box.IsChecked.GetValueOrDefault() &&
+                                Children<TextBlock>(content).Any(t => t.Text == "正在预览 · 未勾选" && Visible(t, window));
+                            box.IsChecked = true; await Idle();
+                            checks[key + "-explicit-check-controls-deletion"] = separate && delete.IsEnabled &&
+                                Children<TextBlock>(content).Any(t => t.Text == "正在预览 · 已勾选" && Visible(t, window));
+                            Snapshot(window, Path.Combine(directory, key + "-checked.png"));
+                            var switchView = commands.Single(b => Equals(b.Content, "缩略图"));
+                            switchView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Idle();
+                            bool inGallery = Equals(switchView.Content, "列表与预览") && Visible(box, window) && box.IsChecked == true;
+                            Snapshot(window, Path.Combine(directory, key + "-gallery.png"));
+                            switchView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Idle();
+                            checks[key + "-view-switch-preserves-check"] = inGallery && box.IsChecked == true && delete.IsEnabled &&
+                                Visible(switchView, window) && Equals(switchView.Content, "缩略图");
+                            box.IsChecked = false; await Idle();
                         }
                         if (page == WorkbenchPage.Settings)
                         {
@@ -90,7 +119,7 @@ internal static class NavigationProbe
             finally { await window.CloseSessionAsync(); }
             if (failure is not null) break;
         }
-        bool passed = failure is null && checks.Count == 276 && checks.Values.All(v => v);
+        bool passed = failure is null && checks.Count == 306 && checks.Values.All(v => v);
         await File.WriteAllTextAsync(Path.Combine(directory, "report.json"), JsonSerializer.Serialize(new
         { passed, failure, checks, shots, scope = "Real sidebar commands, same main HWND, generated history/pin images, isolated local data; two themes and three sizes. No user profile or clipboard." }, new JsonSerializerOptions { WriteIndented = true }));
         return passed ? 0 : 1;

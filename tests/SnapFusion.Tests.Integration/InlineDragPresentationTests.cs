@@ -15,11 +15,13 @@ namespace SnapFusion.Tests.Integration;
 public sealed partial class InlineCaptureEditingTests
 {
     [Theory]
-    [InlineData(false, 16)]
-    [InlineData(true, 16)]
-    [InlineData(false, 8)]
-    [InlineData(true, 8)]
-    public Task RangeDragFramesKeepFrozenPixelsAnchoredAcrossDirectionChanges(bool diagonal, int intervalMs) => OnSta(async () =>
+    [InlineData(false, 16, 24)]
+    [InlineData(true, 16, 24)]
+    [InlineData(false, 8, 24)]
+    [InlineData(true, 8, 24)]
+    [InlineData(false, 8, 72)]
+    [InlineData(true, 16, 72)]
+    public Task RangeDragFramesKeepFrozenPixelsAnchoredAcrossDirectionChanges(bool diagonal, int intervalMs, int stepPixels) => OnSta(async () =>
     {
         var work = new DisplayGeometryService().GetDisplays().First(display => display.IsPrimary).WorkingArea;
         int width = work.Width, height = work.Height;
@@ -83,10 +85,11 @@ public sealed partial class InlineCaptureEditingTests
             Assert.True(window.IsMouseCaptured);
             await Task.Delay(35, cancellationToken);
 
-            int steps = Math.Min(15, (width - initial.Width - 32) / 48);
-            var offsets = Enumerable.Range(1, steps).Select(step => step * 24)
-                .Concat(Enumerable.Range(1, steps * 2).Select(step => (steps - step) * 24))
-                .Concat(Enumerable.Range(1, steps + 4).Select(step => (step - steps) * 24)).ToArray();
+            int steps = Math.Min(15, (width - initial.Width - 32) / (stepPixels * 2));
+            int finalSteps = Math.Min(4, steps);
+            var offsets = Enumerable.Range(1, steps).Select(step => step * stepPixels)
+                .Concat(Enumerable.Range(1, steps * 2).Select(step => (steps - step) * stepPixels))
+                .Concat(Enumerable.Range(1, steps + finalSteps).Select(step => (step - steps) * stepPixels)).ToArray();
             var elapsed = Stopwatch.StartNew();
             for (int index = 0; index < offsets.Length; index++)
             {
@@ -122,7 +125,7 @@ public sealed partial class InlineCaptureEditingTests
                 while (last >= first && IsDesktop(sample.Frame, last)) last--;
                 if (last - first + 1 < initial.Width - 4 || last - first + 1 > initial.Width + 4)
                 {
-                    failures.Add($"{sample.Stage}: frozen width {last - first + 1}, expected {initial.Width}.");
+                    failures.Add($"{sample.Stage}: x={first}..{last}, frozen width {last - first + 1}, expected {initial.Width}.");
                     continue;
                 }
                 for (int x = first + 3; x <= last - 3; x++)
@@ -137,14 +140,14 @@ public sealed partial class InlineCaptureEditingTests
                     break;
                 }
             }
-            var report = new { diagonal, intervalMs, samples = samples.Count, placementsBefore, placements, boundsBefore, bounds,
+            var report = new { diagonal, intervalMs, stepPixels, samples = samples.Count, placementsBefore, placements, boundsBefore, bounds,
                 incorrectFrames = failures.Count, examples = failures.Take(12).ToArray() };
             string json = System.Text.Json.JsonSerializer.Serialize(report);
             TestContext.Current.TestOutputHelper?.WriteLine(json);
             string? evidence = Environment.GetEnvironmentVariable("SNAPFUSION_DRAG_PRESENTATION_EVIDENCE");
             if (!string.IsNullOrWhiteSpace(evidence))
             {
-                string suffix = $"-{(diagonal ? "diagonal" : "horizontal")}-{intervalMs}ms";
+                string suffix = $"-{(diagonal ? "diagonal" : "horizontal")}-{stepPixels}px-{intervalMs}ms";
                 string filename = System.IO.Path.GetFileNameWithoutExtension(evidence) + suffix + System.IO.Path.GetExtension(evidence);
                 string path = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(evidence) ?? "", filename);
                 await System.IO.File.WriteAllTextAsync(path, json, cancellationToken);
@@ -165,7 +168,7 @@ public sealed partial class InlineCaptureEditingTests
                 bounds.Add(window.WindowBounds);
             }
 
-            int VerticalOffset(int dx) => diagonal ? (int)Math.Round(dx * 12d / (steps * 24)) : 0;
+            int VerticalOffset(int dx) => diagonal ? (int)Math.Round(dx * 12d / (steps * stepPixels)) : 0;
         }
         finally
         {

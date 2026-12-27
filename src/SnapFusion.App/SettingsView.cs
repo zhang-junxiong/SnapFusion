@@ -25,7 +25,8 @@ public sealed class SettingsView : UserControl
         HorizontalContentAlignment = HorizontalAlignment.Stretch; VerticalContentAlignment = VerticalAlignment.Stretch;
 
         var layout = new DockPanel { Margin = new Thickness(24) };
-        var heading = new TextBlock { Text = "偏好设置", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) };
+        var heading = UiLayout.PageTitle("偏好设置");
+        heading.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(heading, Dock.Top); layout.Children.Add(heading);
         var bottom = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(bottom, Dock.Bottom); layout.Children.Add(bottom);
@@ -78,7 +79,9 @@ public sealed class SettingsView : UserControl
         autoNumber.ToolTip = "文件名末尾添加递增序号，例如 SnapFusion-20261112-093000-0001.png。取消保存可能留下空号。";
         capture.Children.Add(autoNumber);
         var scale = new ComboBox { ItemsSource = Enumerable.Range(2, 15), SelectedItem = current.MagnifierScale, Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-        capture.Children.Add(new Label { Content = "放大镜倍率(_M)", Target = scale }); capture.Children.Add(scale);
+        var selectionFields = new WrapPanel();
+        UiLayout.Field(selectionFields, "放大镜倍率(_M)", scale);
+        capture.Children.Add(selectionFields);
         var aspectChoices = new[] { new AspectChoice("1:1 · 正方形", 1, 1), new AspectChoice("4:3", 4, 3), new AspectChoice("16:9", 16, 9), new AspectChoice("自定义", 0, 0) };
         var aspect = new ComboBox { ItemsSource = aspectChoices, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(aspect, "Shift 拖动固定比例");
@@ -87,6 +90,7 @@ public sealed class SettingsView : UserControl
         AutomationProperties.SetName(aspectWidth, "固定比例宽");
         AutomationProperties.SetName(aspectHeight, "固定比例高");
         var customAspect = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var aspectHint = Help("自定义比例的宽、高均为 1–1000。");
         customAspect.Children.Add(new Label { Content = "宽", Target = aspectWidth }); customAspect.Children.Add(aspectWidth);
         customAspect.Children.Add(new Label { Content = "高", Target = aspectHeight }); customAspect.Children.Add(aspectHeight);
         void UpdateAspect()
@@ -94,6 +98,7 @@ public sealed class SettingsView : UserControl
             if (aspect.SelectedItem is not AspectChoice selected) return;
             bool custom = selected.Width == 0;
             customAspect.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            aspectHint.Visibility = customAspect.Visibility;
             if (!custom)
             {
                 aspectWidth.Text = selected.Width.ToString(CultureInfo.InvariantCulture);
@@ -102,8 +107,9 @@ public sealed class SettingsView : UserControl
         }
         aspect.SelectionChanged += (_, _) => UpdateAspect();
         aspect.SelectedItem = aspectChoices.FirstOrDefault(choice => choice.Width == current.CaptureAspectWidth && choice.Height == current.CaptureAspectHeight) ?? aspectChoices[^1];
-        capture.Children.Add(new Label { Content = "Shift 拖动固定比例", Target = aspect }); capture.Children.Add(aspect); capture.Children.Add(customAspect);
-        capture.Children.Add(Help("自定义比例：宽、高均为 1–1000。"));
+        UiLayout.Field(selectionFields, "Shift 拖动固定比例", aspect);
+        capture.Children.Add(customAspect);
+        capture.Children.Add(aspectHint);
 
         var hotkeys = Page("快捷键");
         hotkeys.Children.Add(Help("点击“录制”后按下组合键，Esc 取消。F12 不可用。"));
@@ -139,8 +145,9 @@ public sealed class SettingsView : UserControl
         history.Children.Add(Help("暂停新增历史和贴图快照；手动保存不受影响，已有历史不会删除。"));
         history.Children.Add(historyEnabled);
         history.Children.Add(sourceApp);
-        history.Children.Add(indexOcr);
         history.Children.Add(Help("仅记录程序名，不记录路径或窗口标题。关闭后不再新增，已有记录需单独删除。"));
+        history.Children.Add(indexOcr);
+        history.Children.Add(Help("仅识别本机历史中的合成图片。关闭后清除文字索引。"));
         history.Children.Add(Help("默认只保存合成图。选择“下次输出保留可编辑原图”会同时保存原图和标注，裁剪、遮挡前内容可恢复。历史保存在本机。"));
         history.Children.Add(new Label { Content = "历史容量上限（MiB，128–10240）(_H)", Target = limit }); history.Children.Add(limit);
 
@@ -161,12 +168,25 @@ public sealed class SettingsView : UserControl
         var themeChoices = new[] { new ThemeChoice("浅色", "Light"), new ThemeChoice("深色", "Dark"), new ThemeChoice("跟随系统", "System") };
         var theme = new ComboBox
         {
-            ItemsSource = themeChoices, DisplayMemberPath = "Label", Width = 220, HorizontalAlignment = HorizontalAlignment.Left,
+            ItemsSource = themeChoices, DisplayMemberPath = "Label", Width = 156, HorizontalAlignment = HorizontalAlignment.Left,
             SelectedItem = themeChoices.First(choice => choice.Value == UiTheme.ToSetting(UiTheme.Parse(current.Theme)))
         };
-        appearance.Children.Add(new Label { Content = "主题", Target = theme });
-        appearance.Children.Add(theme);
+        var themeRow = new WrapPanel();
+        UiLayout.Field(themeRow, "颜色模式", theme);
+        appearance.Children.Add(themeRow);
+        AutomationProperties.SetName(theme, "颜色模式");
         theme.ToolTip = "保存后应用到所有窗口；“跟随系统”使用 Windows 的应用主题。";
+        appearance.Children.Add(Help("保存后应用到所有窗口。选择“跟随系统”时，颜色会随 Windows 的应用模式变化。"));
+        var sample = ThemeSample();
+        themeRow.Children.Add(sample);
+        void PreviewTheme()
+        {
+            if (!sample.IsLoaded || theme.SelectedItem is not ThemeChoice choice) return;
+            // Scope the actual brushes to this sample until the user saves settings.
+            sample.Resources = UiTheme.CreatePalette(UiTheme.Parse(choice.Value));
+        }
+        theme.SelectionChanged += (_, _) => PreviewTheme();
+        sample.Loaded += (_, _) => PreviewTheme();
 
         // Keep related controls in compact sections instead of one long, unstructured sheet.
         void Group(StackPanel page, params (UIElement Start, string Title)[] groups)
@@ -181,14 +201,14 @@ public sealed class SettingsView : UserControl
             }
         }
         UIElement Before(StackPanel page, UIElement item) => page.Children[page.Children.IndexOf(item) - 1];
-        Group(capture, (border, "窗口选取"), (autoNumber, "文件命名"), (Before(capture, scale), "选区辅助"));
+        Group(capture, (border, "窗口选取"), (autoNumber, "文件命名"), (selectionFields, "选区辅助"));
         var windowOptions = new Expander { Header = "高级：窗口边缘与阴影", Margin = new Thickness(0, 0, 0, 12) };
         var edges = capture.Children[0]; capture.Children.RemoveAt(0); windowOptions.Content = edges;
         var selectionOptions = capture.Children[1]; capture.Children.RemoveAt(1); capture.Children.Insert(0, selectionOptions);
         capture.Children.Add(windowOptions);
         Group(history, (sensitive, "隐私保护"), (historyEnabled, "本地历史"), (Before(history, limit), "存储容量"));
         Group(pins, (restore, "贴图恢复")); Group(general, (startup, "启动与诊断"));
-        Group(appearance, (Before(appearance, theme), "界面主题"));
+        Group(appearance, (themeRow, "界面主题"));
         var aiStore = dataDirectory is null ? OpenAiConfigurationStore.ForCurrentUser() : new OpenAiConfigurationStore(dataDirectory);
         var aiSection = UiLayout.Section(general, "OpenAI 截图助手");
         var aiStatus = Help(""); aiSection.Children.Add(aiStatus);
@@ -287,13 +307,37 @@ public sealed class SettingsView : UserControl
         SizeChanged += (_, _) =>
         {
             bool compact = ActualHeight < 450;
-            layout.Margin = new Thickness(compact ? 12 : 24);
+            layout.Margin = compact ? new Thickness(12, 8, 12, 4) : new Thickness(20, 16, 20, 10);
             heading.FontSize = compact ? 18 : 22;
             bottom.Margin = new Thickness(0, compact ? 6 : 16, 0, 0);
             feedback.MaxHeight = compact ? 32 : 52;
             tabs.TabStripPlacement = compact ? Dock.Top : Dock.Left;
             if (compact) tabs.ClearValue(StyleProperty); else tabs.Style = UiTheme.Style("SettingsTabs");
         };
+    }
+
+    private static Border ThemeSample()
+    {
+        var content = new StackPanel();
+        var title = UiLayout.Caption("快捷工具栏预览");
+        title.Margin = new Thickness(0, 0, 0, 4);
+        content.Children.Add(title);
+        var tools = new WrapPanel();
+        foreach (string key in new[] { "move", "rectangle", "arrow", "pen", "mosaic", "copy", "pin", "save" })
+        {
+            var glyph = new System.Windows.Shapes.Path { Data = UiTheme.GeometryFor(key), Width = 17, Height = 17, Stretch = Stretch.Uniform };
+            glyph.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, key is "move" or "copy" ? "PrimaryBrush" : "ForegroundBrush");
+            var tile = new Border { Child = glyph, CornerRadius = new CornerRadius(6), Width = 32, Height = 32 };
+            if (key == "move") tile.SetResourceReference(Border.BackgroundProperty, "SelectionBrush");
+            tools.Children.Add(tile);
+        }
+        var bar = UiLayout.Card(tools, new Thickness(6)); bar.HorizontalAlignment = HorizontalAlignment.Left;
+        content.Children.Add(bar);
+        var sample = UiLayout.Card(content, new Thickness(8));
+        sample.SetResourceReference(Border.BackgroundProperty, "BackgroundBrush");
+        sample.IsHitTestVisible = false;
+        AutomationProperties.SetName(sample, "快捷工具栏主题预览");
+        return sample;
     }
 
     private static TextBlock Help(string text)

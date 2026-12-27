@@ -40,6 +40,8 @@ internal sealed class RegionLibraryWindow : Window
 
         var capture = new WrapPanel { Margin = new(0, 8, 0, 4) }; body.Children.Add(capture);
         recapture = Add(capture, "重截此位置", () => Choose(RegionLibraryAction.Recapture));
+        recapture.Style = UiTheme.Style("PrimaryButton");
+        UiTheme.SetButtonIcon(recapture, "retake");
         Add(capture, "重新框选…", () => Choose(RegionLibraryAction.SelectNew));
         Add(capture, "查看历史图片", () => Choose(RegionLibraryAction.History));
 
@@ -47,6 +49,7 @@ internal sealed class RegionLibraryWindow : Window
         var presets = new WrapPanel(); body.Children.Add(presets); presets.Children.Add(name);
         save = Add(presets, "保存名称", SaveName);
         remove = Add(presets, "移除常用选区", RemoveName);
+        remove.SetResourceReference(ForegroundProperty, "DangerBrush");
 
         var comparison = new WrapPanel { Margin = new(0, 8, 0, 0) }; body.Children.Add(comparison);
         before = Add(comparison, "拍摄前图 A", () => Choose(RegionLibraryAction.CaptureBefore));

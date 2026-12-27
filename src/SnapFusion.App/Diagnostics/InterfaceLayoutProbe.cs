@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
 using SnapFusion.Infrastructure;
 using static SnapFusion.App.Diagnostics.SecondaryWindowProbe;
 
@@ -47,6 +48,24 @@ internal static class InterfaceLayoutProbe
                                 reachable &= Visible(input, window) && input.ActualHeight >= 28 && input.ActualHeight <= 38;
                             }
                             checks[key + "-input-size-and-reach"] = reachable;
+                            if (tab == tabs.Items.Count - 1)
+                            {
+                                var choice = Children<ComboBox>(pageContent).Single(c => AutomationProperties.GetName(c) == "颜色模式");
+                                var sample = Children<Border>(pageContent).Single(c => AutomationProperties.GetName(c) == "快捷工具栏主题预览");
+                                var original = choice.SelectedItem;
+                                var appBrush = Application.Current.FindResource("BackgroundBrush");
+                                bool isolated = true;
+                                foreach (string name in new[] { "深色", "浅色", "跟随系统" })
+                                {
+                                    choice.SelectedItem = choice.Items.Cast<object>().Single(item => item.ToString() == name);
+                                    await Idle();
+                                    isolated &= ReferenceEquals(appBrush, Application.Current.FindResource("BackgroundBrush"))
+                                        && sample.Background is SolidColorBrush brush && ReferenceEquals(brush, sample.Resources["BackgroundBrush"])
+                                        && (name == "跟随系统" || (brush.Color.R < 128) == (name == "深色"));
+                                }
+                                choice.SelectedItem = original; await Idle();
+                                checks[key + "-isolated-theme-preview"] = isolated && Visible(choice, window) && Visible(sample, window);
+                            }
                             foreach (var scroll in Children<ScrollViewer>(tabs)) scroll.ScrollToTop();
                             await Idle(); Snapshot(window, Path.Combine(directory, key + ".png"));
                         }
@@ -89,7 +108,7 @@ internal static class InterfaceLayoutProbe
             }
         }
         catch (Exception error) { failure = error.ToString(); }
-        bool passed = failure is null && checks.Count == 96 && checks.Values.All(v => v);
+        bool passed = failure is null && checks.Count == 100 && checks.Values.All(v => v);
         await File.WriteAllTextAsync(Path.Combine(directory, "report.json"), JsonSerializer.Serialize(new
         { passed, failure, checks, scope = "Six settings categories, empty history and local extensions including long selected metadata; two themes/two sizes; isolated data, no system settings changes or physical input." }, new JsonSerializerOptions { WriteIndented = true }));
         return passed ? 0 : 1;

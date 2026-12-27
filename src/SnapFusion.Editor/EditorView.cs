@@ -86,7 +86,7 @@ public sealed class EditorView : UserControl
 
         // Canvas-first layout: a narrow tool column on the left, the image in the middle,
         // contextual properties on the right and one compact command line at the bottom.
-        var toolColumn = new StackPanel { Margin = new Thickness(4, 6, 4, 6) };
+        var toolColumn = new StackPanel { Margin = new Thickness(2, 6, 2, 6) };
         var toolGrid = new UniformGrid { Columns = 1 };
         toolColumn.Children.Add(toolGrid);
         selectTool = ColumnButton("选择 / 移动", () => SetTool(null));
@@ -126,7 +126,8 @@ public sealed class EditorView : UserControl
             Content = railContent, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        var toolBorder = new Border { Width = 56, BorderThickness = new Thickness(0, 0, 1, 0) };
+        // Reserve the vertical scrollbar, including at fractional system scales.
+        var toolBorder = new Border { Width = 60, BorderThickness = new Thickness(0, 0, 1, 0) };
         toolBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         toolBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
         toolBorder.Child = toolScroll;
@@ -588,7 +589,7 @@ public sealed class EditorView : UserControl
     private static Button ColumnButton(string text, Action action)
     {
         var button = new Button { Content = text, ContentTemplate = ToolContentTemplate(text), MinHeight = 34,
-            Padding = new Thickness(3), Margin = new Thickness(2, 0, 2, 2), FontSize = 11,
+            Padding = new Thickness(0), Margin = new Thickness(2, 0, 2, 2), FontSize = 11,
             ToolTip = text, HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTipService.SetInitialShowDelay(button, 350);
         if (Application.Current?.TryFindResource("GhostButton") is Style style) button.Style = style;
@@ -608,13 +609,14 @@ public sealed class EditorView : UserControl
 
     private static DataTemplate ToolContentTemplate(string text)
     {
-        string icon = text switch
+        string? icon = text switch
         {
             "选择 / 移动" => "cursor", "箭头" => "arrow", "直线" => "line", "矩形" => "rectangle",
             "椭圆" => "ellipse", "画笔" => "pen", "文字" => "text", "编号" => "number",
-            "马赛克" => "mosaic", "模糊" => "blur", "涂抹" => "palette", "图像调整" => "crop", _ => "zoom"
+            "荧光笔" => "highlighter", "局部放大 2×" => "zoom", "马赛克" => "mosaic",
+            "模糊" => "blur", "涂抹" => "palette", "图像调整" => "crop", _ => null
         };
-        if (Application.Current?.TryFindResource("Icon." + icon) is not Geometry geometry) return WrappingTextTemplate();
+        if (icon is null || Application.Current?.TryFindResource("Icon." + icon) is not Geometry geometry) return WrappingTextTemplate();
         var glyph = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
         glyph.SetValue(System.Windows.Shapes.Path.DataProperty, geometry);
         glyph.SetValue(FrameworkElement.WidthProperty, 17d); glyph.SetValue(FrameworkElement.HeightProperty, 17d);

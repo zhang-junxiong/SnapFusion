@@ -20,12 +20,35 @@ public sealed partial class HistoryWindowTests
     {
         Assert.NotNull(Field<ListBox>(window, "list").SelectedItem);
         Assert.Empty(BatchChecked(window));
+        Assert.Equal("已勾选 0 条", Field<TextBlock>(window, "selectionSummary").Text);
+        Assert.Contains("未勾选", Field<TextBlock>(window, "previewState").Text);
         Assert.False(Field<Button>(window, "deleteChecked").IsEnabled);
         Assert.All(BatchBoxes(window).Values, box => Assert.False(box.IsChecked));
         bool asked = false;
         await window.View.DeleteCheckedAsync(_ => { asked = true; return true; });
         Assert.False(asked);
         Assert.Equal(3, await service.ReadAsync(repository => repository.List(includeRemoved: true).Count));
+    });
+
+    [Fact]
+    public Task SwitchingHistoryLayoutPreservesChecksPreviewAndUnsavedTags() => WithBatchHistory(5, async (window, _, ids) =>
+    {
+        var list = Field<ListBox>(window, "list");
+        var selected = list.SelectedItem;
+        var tags = Field<TextBox>(window, "tags");
+        tags.Text = "尚未保存";
+        SetBatchCheck(BatchBoxes(window)[ids[1]], true);
+        BatchButton(window, "缩略图").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await BatchLayoutIdle();
+        Assert.False(Field<Image>(window, "preview").IsVisible);
+        Assert.True(BatchBoxes(window)[ids[1]].IsChecked);
+        SetBatchCheck(BatchBoxes(window)[ids[2]], true);
+        BatchButton(window, "列表与预览").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await BatchLayoutIdle();
+        Assert.True(Field<Image>(window, "preview").IsVisible);
+        Assert.Same(selected, list.SelectedItem);
+        Assert.Equal("尚未保存", tags.Text);
+        Assert.True(BatchChecked(window).Keys.ToHashSet().SetEquals([ids[1], ids[2]]));
     });
 
     [Fact]
@@ -176,6 +199,13 @@ public sealed partial class HistoryWindowTests
         var checkbox = BatchBoxes(window)[Assert.IsType<Guid>(row.Tag)];
         Assert.False(string.IsNullOrWhiteSpace(AutomationProperties.GetName(checkbox)));
         SetBatchCheck(checkbox, true);
+        await BatchLayoutIdle();
+        Assert.Contains("· 已勾选", Field<TextBlock>(window, "previewState").Text);
+        AssertBatchVisible(Field<Button>(window, "deleteChecked"), window);
+        AssertBatchVisible(Field<TextBlock>(window, "selectionSummary"), window);
+        AssertBatchVisible(Field<TextBox>(window, "search"), window);
+        var thumbnail = Descendants<Image>(row).Single();
+        if (width < 700) Assert.InRange(thumbnail.ActualWidth, 40, 56);
         foreach (FrameworkElement control in new FrameworkElement[]
         {
             checkbox, Field<CheckBox>(window, "selectPage"), Field<Button>(window, "deleteChecked"), Field<TextBlock>(window, "selectionSummary")

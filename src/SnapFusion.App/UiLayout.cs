@@ -6,6 +6,21 @@ namespace SnapFusion.App;
 /// <summary>Shared spacing and form composition for full pages and utility windows.</summary>
 internal static class UiLayout
 {
+    internal static TextBlock PageTitle(string title) => new()
+    {
+        Text = title, FontSize = 22, FontWeight = FontWeights.SemiBold,
+        VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0)
+    };
+
+    // Keep the stable command name for accessibility and keyboard automation.
+    internal static void ShowCaption(ContentControl control, string label)
+    {
+        var text = new FrameworkElementFactory(typeof(TextBlock));
+        text.SetValue(TextBlock.TextProperty, label);
+        control.ContentTemplate = new DataTemplate { VisualTree = text };
+        System.Windows.Automation.AutomationProperties.SetName(control, label);
+    }
+
     internal static TextBlock Caption(string text) => Text(text, 12, "MutedForegroundBrush");
     internal static TextBlock Text(string text, double size = 14, string brush = "ForegroundBrush")
     {
@@ -21,6 +36,33 @@ internal static class UiLayout
         card.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         card.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
         return card;
+    }
+
+    internal static void ApplyTableTheme(DataGrid table)
+    {
+        table.SetResourceReference(Control.BackgroundProperty, "SurfaceAltBrush");
+        table.SetResourceReference(Control.ForegroundProperty, "ForegroundBrush");
+        table.SetResourceReference(DataGrid.RowBackgroundProperty, "SurfaceBrush");
+        table.SetResourceReference(Control.BorderBrushProperty, "BorderBrush");
+        table.SetResourceReference(DataGrid.HorizontalGridLinesBrushProperty, "BorderBrush");
+        table.GridLinesVisibility = DataGridGridLinesVisibility.Horizontal;
+        var row = new Style(typeof(DataGridRow));
+        row.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("ForegroundBrush")));
+        table.RowStyle = row;
+        var cell = new Style(typeof(DataGridCell));
+        cell.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("ForegroundBrush")));
+        cell.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
+        var selected = new Trigger { Property = DataGridCell.IsSelectedProperty, Value = true };
+        selected.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension("SelectionBrush")));
+        selected.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("ForegroundBrush")));
+        cell.Triggers.Add(selected); table.CellStyle = cell;
+        var heading = new Style(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader));
+        heading.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension("SurfaceAltBrush")));
+        heading.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("MutedForegroundBrush")));
+        heading.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 7, 8, 7)));
+        heading.Setters.Add(new Setter(Control.BorderBrushProperty, new DynamicResourceExtension("BorderBrush")));
+        heading.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 0, 1)));
+        table.ColumnHeaderStyle = heading;
     }
 
     internal static StackPanel Section(Panel parent, string title)

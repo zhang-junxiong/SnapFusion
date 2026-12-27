@@ -130,6 +130,7 @@ public sealed partial class QuickEditWindow : Window
     };
     private readonly Canvas imageLayer = new();
     private readonly RectangleGeometry imageClip = new();
+    private readonly RangeDamageSurface rangeDamage = new() { IsHitTestVisible = false };
     private readonly FrozenRangePreview rangeExpansion = new();
     private readonly Rectangle[] cropHandles = new Rectangle[8];
     private readonly Rectangle[] selectionHandles = new Rectangle[4];
@@ -322,9 +323,12 @@ public sealed partial class QuickEditWindow : Window
         redoButton = ToolbarButton("重做", "redo", Redo);
         historyTools.Children.Add(undoButton);
         historyTools.Children.Add(redoButton);
-        deleteButton = ToolbarButton("删除对象", "close", () => DeleteSelected());
+        deleteButton = ToolbarButton("删除对象", "trash", () => DeleteSelected());
+        deleteButton.ToolTip = "删除选中的标注（Delete）";
+        UiTheme.SetThemeBrush(deleteButton, Control.ForegroundProperty, "DangerBrush", Colors.Firebrick);
         var pinButton = ToolbarButton("贴图", "pin", () => _ = PinAsync());
         var copyButton = ToolbarButton("复制", "copy", () => _ = CopyAsync());
+        UiTheme.SetThemeBrush(copyButton, Control.ForegroundProperty, "PrimaryBrush", Colors.DodgerBlue);
         var saveButton = ToolbarButton("保存…", "save", () => _ = SaveAsync());
         var advancedButton = ToolbarButton("高级编辑", "edit", () => _ = OpenAdvancedAsync());
         var closeButton = ToolbarButton("关闭", "close", CancelSession);
@@ -506,6 +510,7 @@ public sealed partial class QuickEditWindow : Window
         var root = new Canvas();
         UiTheme.SetThemeBrush(inputBridge, Shape.FillProperty, "SurfaceBrush", Color.FromRgb(38, 40, 47));
         imageLayer.Clip = imageClip;
+        root.Children.Add(rangeDamage);
         root.Children.Add(imageLayer);
         root.Children.Add(inputBridge);
         imageLayer.Children.Add(rangeExpansion);
@@ -634,6 +639,12 @@ public sealed partial class QuickEditWindow : Window
     }
 
     internal bool PreparedBeforeSelection { get; private set; }
+
+    internal bool CanBindPlaceholder(CaptureFrame frame, string? color, double? width, string? pinnedTools) =>
+        PreparedBeforeSelection && !started && !finished && !IsVisible &&
+        session.Source.Origin == frame.Origin && session.Source.Warnings.SequenceEqual(frame.Warnings) &&
+        services.InitialAnnotationColor == color && services.InitialAnnotationWidth == width &&
+        services.InitialPinnedTools == pinnedTools;
 
     internal void PrepareNativeSurface()
     {
@@ -871,13 +882,15 @@ public sealed partial class QuickEditWindow : Window
             if (toolStylesInitialized && (previousTool == kind || (candidate != previousTool && candidate != kind))) continue;
             if (candidate == kind)
             {
-                UiTheme.SetThemeBrush(button, Control.BackgroundProperty, "SurfaceAltBrush", Color.FromRgb(53, 58, 69));
-                UiTheme.SetThemeBrush(button, Control.BorderBrushProperty, "BorderStrongBrush", Color.FromRgb(98, 109, 128));
+                UiTheme.SetThemeBrush(button, Control.BackgroundProperty, "SelectionBrush", Color.FromRgb(41, 62, 93));
+                UiTheme.SetThemeBrush(button, Control.BorderBrushProperty, "PrimaryBrush", Colors.DodgerBlue);
+                UiTheme.SetThemeBrush(button, Control.ForegroundProperty, "PrimaryBrush", Colors.LightSkyBlue);
             }
             else
             {
                 button.Background = Brushes.Transparent;
                 button.BorderBrush = Brushes.Transparent;
+                UiTheme.SetThemeBrush(button, Control.ForegroundProperty, "ForegroundBrush", Colors.White);
             }
         }
         toolStylesInitialized = true;
@@ -1162,6 +1175,7 @@ public sealed partial class QuickEditWindow : Window
         // in the same rendered frame, without resampling the source during a drag.
         var pixels = session.Source.Bounds;
         imageClip.Rect = new Rect(left, top, width, height);
+        rangeDamage.SetRange(imageClip.Rect, pendingCrop is not null);
         previewWaitLabel.Width = Math.Max(1, width - 24);
         Canvas.SetLeft(previewWaitLabel, left + 12);
         Canvas.SetTop(previewWaitLabel, top + Math.Max(8, (height - 44) / 2));
@@ -1173,8 +1187,13 @@ public sealed partial class QuickEditWindow : Window
         Canvas.SetTop(inputBridge, (bridge.Y - windowBounds.Y) / scale);
         inputBridge.Width = bridge.Width / scale;
         inputBridge.Height = bridge.Height / scale;
+        // Initially the annotation bitmap covers every visible pixel. Once a range
+        // gesture begins, keep the whole frozen background in one retained drawing:
+        // swapping tiles during fast reversals can briefly leave part of the clip blank.
         bool expanding = !session.Selection.Contains(pixels);
-        if (expanding) rangeExpansion.ShowRange(session.Source, pixels, session.Selection, windowBounds.Origin, scale, fullResolution: true);
+        if (expanding && (pendingCrop is not null || rangeExpansion.Visibility == Visibility.Visible ||
+            !session.Selection.Contains(VisibleRange)))
+            rangeExpansion.ShowRange(session.Source, pixels, session.Selection, windowBounds.Origin, scale, fullResolution: true);
         else rangeExpansion.ClearRange();
         if (cropped || tool == InlineTool.Range || pendingCrop is not null)
         {
@@ -1199,6 +1218,36 @@ public sealed partial class QuickEditWindow : Window
             cropHandles[index].Visibility = Visibility.Visible;
             Canvas.SetLeft(cropHandles[index], handleX[index] - HandleSize / 2);
             Canvas.SetTop(cropHandles[index], handleY[index] - HandleSize / 2);
+        }
+    }
+
+    // Keep the vacated and newly exposed strips in one WPF dirty region. On a
+    // layered window a partial present can otherwise stop at the old handle edge.
+    private sealed class RangeDamageSurface : FrameworkElement
+    {
+        private Rect presented = Rect.Empty, pending = Rect.Empty;
+        private bool dragging;
+        internal void SetRange(Rect value, bool active)
+        {
+            if (pending == value && dragging == active) return;
+            pending = value;
+            dragging = active;
+            InvalidateVisual();
+        }
+        protected override void OnRender(DrawingContext context)
+        {
+            if (dragging)
+            {
+                var area = Rect.Union(presented, pending);
+                // Windows can present the previous damage before processing the next
+                // strip. Cover two more steps on either side, including reversals.
+                // Bound the extra work even if the pointer jumps across monitors.
+                double dx = presented.IsEmpty ? 0 : Math.Max(Math.Abs(pending.Left - presented.Left), Math.Abs(pending.Right - presented.Right));
+                double dy = presented.IsEmpty ? 0 : Math.Max(Math.Abs(pending.Top - presented.Top), Math.Abs(pending.Bottom - presented.Bottom));
+                area.Inflate(Math.Clamp(2 * dx, 96, 256), Math.Clamp(2 * dy, 96, 256));
+                context.DrawRectangle(Brushes.Transparent, null, area);
+            }
+            presented = pending;
         }
     }
 

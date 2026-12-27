@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using SnapFusion.App.Services;
 using SnapFusion.Core.Capture;
 using SnapFusion.Core.Geometry;
@@ -13,6 +14,9 @@ public sealed partial class WorkbenchWindow
     private string? lastQuickAnnotationColor;
     private double? lastQuickAnnotationWidth;
     private string? lastQuickPinnedTools;
+    private DispatcherOperation? nextEditorPreparation;
+    private QuickEditWindow? idleEditor;
+    private readonly DispatcherTimer idleEditorExpiry = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(30) };
 
     internal async Task<InlineEditOutcome> RunInlineEdit(CaptureFrame source, PixelRect region,
         CancellationToken cancellationToken = default, string? sourceApp = null, Func<bool>? confirm = null,
@@ -77,17 +81,79 @@ public sealed partial class WorkbenchWindow
         }
     }
 
+    // A rapid second selection can finish before the ordinary delayed prewarm.
+    // Queue one disposable shell after editing, without retaining the previous image.
+    private void ScheduleNextEditor(PixelPoint origin, IReadOnlyList<CaptureWarning> warnings)
+    {
+        if (exiting || Dispatcher.HasShutdownStarted || idleEditor is not null || nextEditorPreparation is not null) return;
+        var seed = new CaptureFrame(origin, 1, 1, 4, [0, 0, 0, 255], warnings);
+        nextEditorPreparation = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
+        {
+            nextEditorPreparation = null;
+            if (capturing || exiting || Dispatcher.HasShutdownStarted) return;
+            try
+            {
+                var shell = CreateEditorShell(seed, owned: false);
+                if (exiting || capturing) { shell.CancelSession(); return; }
+                idleEditor = shell;
+                shell.Closed += IdleEditorClosed;
+                idleEditorExpiry.Tick += ExpireIdleEditor;
+                idleEditorExpiry.Start();
+            }
+            catch (Exception error) when (error is not OutOfMemoryException) { ReleaseIdleEditor(); }
+        }));
+    }
+
+    private void ExpireIdleEditor(object? sender, EventArgs e) => ReleaseIdleEditor();
+    private void IdleEditorClosed(object? sender, EventArgs e) => DetachIdleEditor();
+
+    private QuickEditWindow? DetachIdleEditor()
+    {
+        nextEditorPreparation?.Abort();
+        nextEditorPreparation = null;
+        idleEditorExpiry.Stop();
+        idleEditorExpiry.Tick -= ExpireIdleEditor;
+        var editor = idleEditor;
+        idleEditor = null;
+        if (editor is not null) editor.Closed -= IdleEditorClosed;
+        return editor;
+    }
+
+    private void ReleaseIdleEditor() => DetachIdleEditor()?.CancelSession();
+
+    private QuickEditWindow? TakeIdleEditor(CaptureFrame frame)
+    {
+        var editor = DetachIdleEditor();
+        if (editor is null) return null;
+        if (editor.CanBindPlaceholder(frame, lastQuickAnnotationColor ?? settings.QuickAnnotationColor,
+            lastQuickAnnotationWidth ?? settings.QuickAnnotationWidth, lastQuickPinnedTools ?? settings.QuickToolbarPinnedTools))
+            return editor;
+        editor.CancelSession();
+        return null;
+    }
+
     private QuickEditWindow PrepareInlineEditor(CaptureFrame frame)
     {
+        if (TakeIdleEditor(frame) is { } cached)
+        {
+            try { cached.Owner = this; return cached; }
+            catch { cached.CancelSession(); throw; }
+        }
         // The hidden shell needs control/layout preparation, not a full desktop
         // background tiled around a one-pixel selection. BindPreparedSession replaces
         // this private seed with the actual frozen frame before the editor is shown.
         var seedFrame = frame.Crop(new PixelRect(frame.Bounds.X, frame.Bounds.Y, 1, 1));
+        return CreateEditorShell(seedFrame, owned: true);
+    }
+
+    private QuickEditWindow CreateEditorShell(CaptureFrame seedFrame, bool owned)
+    {
         var seed = new CaptureSession(seedFrame, seedFrame.Bounds);
         QuickEditWindow? prepared = null;
         try
         {
-            prepared = new QuickEditWindow(seed, CreateQuickEditServices(seed, () => prepared)) { Owner = this };
+            prepared = new QuickEditWindow(seed, CreateQuickEditServices(seed, () => prepared));
+            if (owned) prepared.Owner = this;
             prepared.PrepareNativeSurface();
             return prepared;
         }

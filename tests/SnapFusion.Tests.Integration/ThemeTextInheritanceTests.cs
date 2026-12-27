@@ -11,6 +11,20 @@ namespace SnapFusion.Tests.Integration;
 public sealed class ThemeTextInheritanceTests
 {
     [Fact]
+    public void DistinctCaptureCommandsKeepTheirOwnSymbolsInsideTheIconGrid()
+    {
+        var icons = new[] { "区域 / 窗口截图", "长截图…", "重截上次区域", "最近与常用选区…" }
+            .Select(SnapFusion.App.UiTheme.SuggestIcon).ToArray();
+        Assert.Equal(["capture", "scroll", "retake", "regions"], icons);
+        foreach (string name in new[] { "open", "copy", "save", "pin", "trash", "retake", "regions", "scan", "pipette",
+            "compare", "attachment", "scroll", "clipboard", "image", "eye", "search", "refresh", "window", "export", "favorite", "restore" })
+        {
+            Geometry icon = SnapFusion.App.UiTheme.GeometryFor(name);
+            Assert.True(icon.IsFrozen && !icon.Bounds.IsEmpty && new Rect(0, 0, 24, 24).Contains(icon.Bounds), name);
+        }
+    }
+
+    [Fact]
     public Task VisibleButtonTextAndOrdinaryTextFollowTheActualApplicationStylesAcrossThemeChanges() => OnSta(async () =>
     {
         ResourceDictionary resources = ApplicationResources();

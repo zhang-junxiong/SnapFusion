@@ -32,7 +32,10 @@ internal sealed class DataExtensionsWindow : Window
         Title = "本地扩展 · SnapFusion"; Width = 640; Height = 680; MinWidth = 420; MinHeight = 360;
         var layout = new DockPanel { Margin = new(20) };
         var heading = new StackPanel(); DockPanel.SetDock(heading, Dock.Top); layout.Children.Add(heading);
-        heading.Children.Add(new TextBlock { Text = "本地扩展", FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 12) });
+        var title = UiLayout.PageTitle("本地扩展");
+        title.Margin = new Thickness(0, 0, 0, 12); heading.Children.Add(title);
+        UiTheme.SetButtonIcon(import, "open");
+        remove.SetResourceReference(ForegroundProperty, "DangerBrush");
         import.ToolTip = "导入背景与边框预设；启用后可应用到当前图片。";
         var commands = new WrapPanel(); commands.Children.Add(import); commands.Children.Add(remove); commands.Children.Add(refresh); heading.Children.Add(commands);
         var bottom = new StackPanel(); DockPanel.SetDock(bottom, Dock.Bottom); layout.Children.Add(bottom);

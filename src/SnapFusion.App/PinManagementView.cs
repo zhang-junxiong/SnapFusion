@@ -39,11 +39,31 @@ internal sealed class PinManagementView : UserControl
         SetResourceReference(ForegroundProperty, "ForegroundBrush");
         var root = new DockPanel { Margin = new Thickness(24) }; Content = root;
         var top = new StackPanel();
-        ApplyTableTheme();
+        UiLayout.ApplyTableTheme(table);
         var topScroll = new ScrollViewer { Content = top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(topScroll, Dock.Top); root.Children.Add(topScroll);
-        top.Children.Add(new TextBlock { Text = "贴图管理", FontSize = 24, FontWeight = FontWeights.SemiBold });
-        var subtitle = UiLayout.Caption("Ctrl / Shift 多选 · Ctrl+A 全选当前分组"); subtitle.Margin = new Thickness(0, 4, 0, 12); top.Children.Add(subtitle);
+        var heading = new DockPanel();
+        var title = UiLayout.PageTitle("贴图管理");
+        heading.Children.Add(title);
+        var subtitle = UiLayout.Caption("Ctrl / Shift 多选 · Ctrl+A 全选当前分组");
+        subtitle.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(subtitle, Dock.Right); heading.Children.Add(subtitle);
+        summary.VerticalAlignment = VerticalAlignment.Center; summary.FontSize = 12;
+        summary.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush");
+        summary.TextTrimming = TextTrimming.CharacterEllipsis;
+        heading.Children.Add(summary);
+        top.Children.Add(heading);
+        if (toolbar is Panel imports)
+        {
+            foreach (Button button in imports.Children.OfType<Button>())
+            {
+                button.Padding = new Thickness(7, 4, 7, 4);
+                button.Margin = new Thickness(0, 0, 4, 4);
+                if (Equals(button.Content, "剪贴板贴图")) button.Style = UiTheme.Style("PrimaryButton");
+                if (Equals(button.Content, "显示 / 隐藏贴图")) UiLayout.ShowCaption(button, "显示 / 隐藏");
+            }
+        }
+        if (toolbar is not null) top.Children.Add(toolbar);
         var groups = new WrapPanel(); top.Children.Add(groups);
         Label(groups, "筛选分组", filter); Label(groups, "分组名称", groupName);
         Button(groups, "设置分组", () => { pins.AssignGroup(Selected(), groupName.Text); status.Text = "已设置所选贴图的分组；名称留空可取消分组。"; }, selected: true);
@@ -53,20 +73,17 @@ internal sealed class PinManagementView : UserControl
         Button(actions, "显示", () => { pins.SetVisible(Selected(), true); status.Text = "已显示所选贴图。"; }, selected: true);
         Button(actions, "隐藏", () => { pins.SetVisible(Selected(), false); status.Text = "已隐藏所选贴图。"; }, selected: true);
         Button(actions, "关闭所选…", () => { var ids = Selected(); if (Confirm($"关闭所选的 {ids.Length} 张贴图？尚未保存的图片将无法从贴图恢复。")) { pins.CloseSelected(ids); status.Text = $"已关闭 {ids.Length} 张贴图。"; } }, selected: true);
-        top.Children.Add(summary);
         var bottom = new StackPanel();
         var bottomScroll = new ScrollViewer { Content = bottom, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(bottomScroll, Dock.Bottom); root.Children.Add(bottomScroll);
-        root.SizeChanged += (_, e) =>
-        {
-            root.Margin = new Thickness(e.NewSize.Height < 400 ? 12 : 24);
-            subtitle.Visibility = e.NewSize.Height < 400 ? Visibility.Collapsed : Visibility.Visible;
-            topScroll.MaxHeight = e.NewSize.Height < 400 ? e.NewSize.Height * .32
-                : Math.Max(e.NewSize.Height * .32, Math.Min(240, e.NewSize.Height * .48));
-            bottomScroll.MaxHeight = e.NewSize.Height * .32;
-        };
-        var layoutTitle = UiLayout.Text("布局预设", 14); layoutTitle.FontWeight = FontWeights.SemiBold; layoutTitle.Margin = new Thickness(0, 12, 0, 6); bottom.Children.Add(layoutTitle);
-        var layoutHint = UiLayout.Caption("布局不含图片；按创建顺序匹配，所选数量须与预设一致。"); layoutHint.Margin = new Thickness(0, 0, 0, 8); bottom.Children.Add(layoutHint);
+        var layoutHeading = new WrapPanel { Margin = new Thickness(0, 10, 0, 6) };
+        var layoutTitle = UiLayout.Text("布局预设", 14);
+        layoutTitle.FontWeight = FontWeights.SemiBold;
+        layoutHeading.Children.Add(layoutTitle);
+        var layoutHint = UiLayout.Caption("只保存位置和样式，按创建顺序匹配相同数量的贴图。");
+        layoutHint.Margin = new Thickness(12, 2, 0, 0);
+        layoutHeading.Children.Add(layoutHint);
+        bottom.Children.Add(layoutHeading);
         var presetRows = new WrapPanel(); bottom.Children.Add(presetRows);
         var save = new WrapPanel { Margin = new Thickness(0, 0, 16, 0) }; presetRows.Children.Add(save);
         Label(save, "布局名称", presetName);
@@ -86,48 +103,63 @@ internal sealed class PinManagementView : UserControl
         CollectionViewSource.GetDefaultView(rows).Filter = item => filter.SelectedItem is not GroupChoice choice || choice.Name is null || ((Row)item).Snapshot.GroupName.Equals(choice.Name, StringComparison.OrdinalIgnoreCase);
         filter.SelectionChanged += (_, _) => { if (!refreshing) { CollectionViewSource.GetDefaultView(rows).Refresh(); UpdateActions(); } };
         table.SelectionChanged += (_, _) => UpdateActions(); presets.SelectionChanged += (_, _) => UpdateActions();
-        if (toolbar is not null) top.Children.Insert(Math.Min(2, top.Children.Count), toolbar);
+        SizeChanged += (_, e) =>
+        {
+            bool compact = e.NewSize.Height < 410;
+            bool narrow = e.NewSize.Width < 730;
+            root.Margin = compact ? new Thickness(12, 6, 12, 4) : new Thickness(20, 16, 20, 10);
+            subtitle.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+            title.FontSize = compact ? 18 : 22;
+            heading.Margin = new Thickness(0, 0, 0, compact ? 1 : 10);
+            summary.Margin = new Thickness(0);
+            layoutHeading.Margin = new Thickness(0, compact ? 3 : 10, 0, compact ? 3 : 6);
+            filter.Width = groupName.Width = narrow ? 116 : 154;
+            presetName.Width = presets.Width = narrow ? 90 : 140;
+            save.Margin = new Thickness(0, 0, narrow ? 4 : 16, 0);
+            double contentHeight = Math.Max(0, e.NewSize.Height - root.Margin.Top - root.Margin.Bottom);
+            double topBudget = compact ? 139 : 222;
+            topScroll.MaxHeight = Math.Min(topBudget, Math.Max(0, contentHeight - 150));
+            bottomScroll.MaxHeight = Math.Max(0, contentHeight - topScroll.MaxHeight - 86);
+        };
         timer.Tick += (_, _) => { if (IsVisible) Refresh(); };
 
         ReloadPresets(); Refresh(); timer.Start();
 
     }
     internal void Close() { timer.Stop(); rows.Clear(); table.ItemsSource = null; }
-    private void ApplyTableTheme()
+    private void Column(string title, string property, int width)
     {
-        table.SetResourceReference(BackgroundProperty, "SurfaceAltBrush");
-        table.SetResourceReference(ForegroundProperty, "ForegroundBrush");
-        table.SetResourceReference(DataGrid.RowBackgroundProperty, "SurfaceBrush");
-        table.SetResourceReference(Control.BorderBrushProperty, "BorderBrush");
-        table.SetResourceReference(DataGrid.HorizontalGridLinesBrushProperty, "BorderBrush");
-        table.GridLinesVisibility = DataGridGridLinesVisibility.Horizontal;
-        var row = new Style(typeof(DataGridRow));
-        row.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("ForegroundBrush")));
-        table.RowStyle = row;
-        var cell = new Style(typeof(DataGridCell));
-        cell.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("ForegroundBrush")));
-        cell.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
-        var selected = new Trigger { Property = DataGridCell.IsSelectedProperty, Value = true };
-        selected.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension("SelectionBrush")));
-        selected.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("ForegroundBrush")));
-        cell.Triggers.Add(selected); table.CellStyle = cell;
-        var heading = new Style(typeof(System.Windows.Controls.Primitives.DataGridColumnHeader));
-        heading.Setters.Add(new Setter(Control.BackgroundProperty, new DynamicResourceExtension("SurfaceAltBrush")));
-        heading.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("MutedForegroundBrush")));
-        heading.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 7, 8, 7)));
-        heading.Setters.Add(new Setter(Control.BorderBrushProperty, new DynamicResourceExtension("BorderBrush")));
-        heading.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 0, 1)));
-        table.ColumnHeaderStyle = heading;
+        var text = new Style(typeof(TextBlock));
+        text.Setters.Add(new Setter(VerticalAlignmentProperty, VerticalAlignment.Center));
+        text.Setters.Add(new Setter(MarginProperty, new Thickness(7, 0, 4, 0)));
+        text.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
+        text.Setters.Add(new Setter(ToolTipProperty, new Binding(property)));
+        table.Columns.Add(new DataGridTextColumn { Header = title, Binding = new Binding(property), ElementStyle = text,
+            Width = new DataGridLength(width, DataGridLengthUnitType.Star), MinWidth = property switch
+            {
+                nameof(Row.Order) => 48, nameof(Row.Size) => 138, nameof(Row.State) => 88,
+                nameof(Row.Position) => 85, _ => 64
+            } });
     }
-    private void Column(string title, string property, int width) => table.Columns.Add(new DataGridTextColumn { Header = title, Binding = new Binding(property), Width = width });
     private static void Label(Panel panel, string text, Control control)
     {
-        UiLayout.Field(panel, text, control);
+        var field = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 10, 4) };
+        field.Children.Add(new Label { Content = text, Target = control, FontSize = 12, Padding = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center });
+        control.Margin = new Thickness(0); control.MinHeight = 32;
+        control.Padding = new Thickness(7, 3, 7, 3);
+        field.Children.Add(control); panel.Children.Add(field);
         System.Windows.Automation.AutomationProperties.SetName(control, text);
     }
     private void Button(Panel panel, string text, Action action, bool selected = false, bool preset = false)
     {
-        var button = new Button { Content = text, MinHeight = 34, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(0, 0, 8, 8), VerticalAlignment = VerticalAlignment.Bottom };
+        var button = new Button { Content = text, MinHeight = 32, Padding = new Thickness(8, 3, 8, 3),
+            Margin = new Thickness(0, 0, 5, 4), VerticalAlignment = VerticalAlignment.Bottom };
+        if (text is "关闭所选…" or "删除布局…")
+        {
+            button.Style = UiTheme.Style("GhostButton");
+            button.SetResourceReference(ForegroundProperty, "DangerBrush");
+        }
         button.Click += (_, _) =>
         {
             try { action(); }

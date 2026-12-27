@@ -9,6 +9,57 @@ namespace SnapFusion.Tests.Integration;
 public sealed partial class WorkbenchPersistenceTests
 {
     [Fact]
+    public Task RapidRecaptureUsesOnlyAnEmptyShellAndReleasesItOnExit() => OnSta(async () =>
+    {
+        WriteIsolatedSettings();
+        var seed = InlineOutputSession();
+        var owner = new WorkbenchWindow(false, directory, new PreparedCapture(seed.Source)) { ShowActivated = false };
+        Task? capture = null;
+        try
+        {
+            await ShowReadyAsync(owner);
+            async Task<QuickEditWindow> SelectAsync()
+            {
+                capture = owner.CaptureAsync(true);
+                await WaitForExitUiAsync(() => GetInlineHandoffField<CaptureOverlayWindow?>(owner, "overlay")?.IsVisible == true);
+                var overlay = GetInlineHandoffField<CaptureOverlayWindow>(owner, "overlay");
+                nint handle = new WindowInteropHelper(overlay).Handle;
+                G02TestSupport.SendKey(handle, G02TestSupport.VkRight);
+                await WaitForExitUiAsync(() => overlay.SelectedBounds is { IsEmpty: false });
+                G02TestSupport.SendKey(handle, G02TestSupport.VkReturn);
+                await WaitForExitUiAsync(() => GetInlineHandoffField<QuickEditWindow?>(owner, "activeQuickEdit")?.IsVisible == true);
+                return GetInlineHandoffField<QuickEditWindow>(owner, "activeQuickEdit");
+            }
+            var first = await SelectAsync();
+            first.CancelSession(); await capture!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var spare = GetInlineHandoffField<QuickEditWindow>(owner, "idleEditor");
+            Assert.NotSame(first, spare);
+            Assert.False(spare.IsVisible); Assert.False(spare.IsActive);
+            Assert.Equal(new byte[] { 0, 0, 0, 255 }, spare.Session.Source.Bgra32);
+            var second = await SelectAsync();
+            Assert.Same(spare, second);
+            Assert.Same(seed.Source, second.Session.Source);
+            Assert.Empty(second.Session.Document.Items);
+            second.CancelSession(); await capture!.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var unused = GetInlineHandoffField<QuickEditWindow>(owner, "idleEditor");
+            nint unusedHandle = new WindowInteropHelper(unused).Handle;
+            Assert.True(G02TestSupport.IsWindow(unusedHandle));
+            await owner.CloseSessionAsync();
+            Assert.False(G02TestSupport.IsWindow(unusedHandle));
+            Assert.Equal(CaptureSessionState.Closed, unused.Session.State);
+        }
+        finally
+        {
+            GetInlineHandoffField<CaptureOverlayWindow?>(owner, "overlay")?.Close();
+            GetInlineHandoffField<QuickEditWindow?>(owner, "activeQuickEdit")?.CancelSession();
+            if (capture is not null) await capture;
+            await owner.CloseSessionAsync(); seed.Close();
+        }
+    });
+
+    [Fact]
     public Task CancellingBeforeEditorPreparationDoesNotCreateHiddenEditor() => OnSta(async () =>
     {
         WriteIsolatedSettings(); var seed = InlineOutputSession();

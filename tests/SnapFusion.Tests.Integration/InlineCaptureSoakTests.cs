@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Xml.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -23,7 +25,52 @@ public sealed partial class InlineCaptureEditingTests
     /// This does not claim physical input, desktop capture or an eight-hour soak.
     /// </summary>
     [Fact]
-    public Task FiftyQuickEditRangeAnnotationOutputAndCancelCyclesReleaseTheirResources() => OnSoakSta(async token =>
+    public async Task FiftyQuickEditRangeAnnotationOutputAndCancelCyclesReleaseTheirResources()
+    {
+        // GetGuiResources counts the entire process. Other WPF fixtures, their
+        // dispatchers and pending finalizers must not change this test's baseline.
+        const string hostFlag = "SNAPFUSION_ISOLATED_QUICK_SOAK";
+        if (Environment.GetEnvironmentVariable(hostFlag) == "1")
+        {
+            await MeasureQuickEditResourcesAsync();
+            return;
+        }
+        string assembly = typeof(InlineCaptureEditingTests).Assembly.Location;
+        const string method = nameof(FiftyQuickEditRangeAnnotationOutputAndCancelCyclesReleaseTheirResources);
+        string report = Path.Combine(Path.GetTempPath(), $"SnapFusion-quick-soak-{Guid.NewGuid():N}.xml");
+        var start = new ProcessStartInfo(Path.ChangeExtension(assembly, ".exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+            RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = AppContext.BaseDirectory
+        };
+        start.Environment[hostFlag] = "1";
+        foreach (string argument in new[] { "-noLogo", "-noColor", "-parallelMode", "none", "-method",
+            $"{typeof(InlineCaptureEditingTests).FullName}.{method}", "-xml", report }) start.ArgumentList.Add(argument);
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Quick-edit resource probe did not start.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(200));
+        try
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
+            var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
+            await process.WaitForExitAsync(deadline.Token);
+            string log = await stdout + await stderr;
+            Assert.True(process.ExitCode == 0 && File.Exists(report), log);
+            var result = Assert.Single(XDocument.Load(report).Descendants("test"));
+            Assert.Equal(method, (string?)result.Attribute("method"));
+            Assert.Equal("Pass", (string?)result.Attribute("result"));
+            string evidence = (string?)result.Element("output") ?? "";
+            Assert.Contains("cycles=50", evidence);
+            TestContext.Current.TestOutputHelper?.WriteLine(evidence);
+        }
+        finally
+        {
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); await process.WaitForExitAsync(CancellationToken.None); }
+            File.Delete(report);
+        }
+    }
+
+    private static Task MeasureQuickEditResourcesAsync() => OnSoakSta(async token =>
     {
         string[] tools = ["矩形", "椭圆", "箭头", "画笔", "马赛克"];
         // Warm each renderer/tool path before measuring the first retained-resource allowance.

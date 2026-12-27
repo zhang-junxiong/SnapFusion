@@ -37,22 +37,33 @@ public sealed class UpdateView : UserControl
         this.install = install ?? PrepareAndRestartAsync;
         directory = Path.Combine(dataDirectory, "updates");
         previews.IsChecked = UpdateVersion.Parse(currentVersion)?.Prerelease.Length > 0;
-        var body = new StackPanel { Margin = new Thickness(28), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
-        body.Children.Add(new TextBlock { Text = "软件更新", FontSize = 26, FontWeight = FontWeights.SemiBold });
-        body.Children.Add(new TextBlock { Text = $"当前版本  {currentVersion.Split('+')[0]}", Margin = new Thickness(0, 12, 0, 12) });
-        body.Children.Add(new TextBlock { Text = "点击「更新并重启」后，SnapFusion 会下载并校验更新、关闭当前版本，再从原位置启动新版。设置和截图历史保留。",
-            TextWrapping = TextWrapping.Wrap });
-        var source = new TextBlock { Text = "下载来源：" + GitHubUpdateClient.Repository, Margin = new Thickness(0, 8, 0, 0), TextWrapping = TextWrapping.Wrap };
-        source.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); body.Children.Add(source);
-        body.Children.Add(previews);
+        var body = new StackPanel { Margin = new Thickness(20, 16, 20, 10), MaxWidth = 820 };
+        var title = UiLayout.PageTitle("软件更新");
+        title.Margin = new Thickness(0, 0, 0, 14);
+        body.Children.Add(title);
+        var panel = new StackPanel();
+        var version = UiLayout.Text($"当前版本  {currentVersion.Split('+')[0]}", 15);
+        version.FontWeight = FontWeights.SemiBold;
+        panel.Children.Add(version);
+        var source = UiLayout.Caption("下载来源：" + GitHubUpdateClient.Repository);
+        source.Margin = new Thickness(0, 5, 0, 0);
+        panel.Children.Add(source);
+        panel.Children.Add(previews);
+        UiTheme.SetButtonIcon(check, "refresh");
+        UiTheme.SetButtonIcon(update, "download");
         var actions = new WrapPanel();
         foreach (var button in new[] { check, update, cancel })
         {
             button.Margin = new Thickness(0, 0, 8, 8); button.MinHeight = 36;
             AutomationProperties.SetName(button, (string)button.Content); actions.Children.Add(button);
         }
-        update.Style = UiTheme.Style("PrimaryButton");
-        body.Children.Add(actions); body.Children.Add(progress); body.Children.Add(status);
+        EmphasizeAvailableAction();
+        panel.Children.Add(actions); panel.Children.Add(progress); panel.Children.Add(status);
+        status.Margin = new Thickness(0, 6, 0, 0);
+        body.Children.Add(UiLayout.Card(panel));
+        var hint = UiLayout.Caption("点击“更新并重启”后，程序会下载、校验更新并从原位置重启。设置和截图历史会保留。");
+        hint.Margin = new Thickness(0, 10, 0, 14);
+        body.Children.Add(hint);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         body.Children.Add(notes);
         Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -64,6 +75,7 @@ public sealed class UpdateView : UserControl
         previews.Click += (_, _) =>
         {
             package = null; update.IsEnabled = false; notes.Text = "";
+            EmphasizeAvailableAction();
             status.Text = "更新通道已切换，请重新检查更新。";
         };
         Unloaded += (_, _) =>
@@ -71,6 +83,14 @@ public sealed class UpdateView : UserControl
             operation?.Cancel();
             // Completed packages remain available for a retry after leaving this page or restarting.
         };
+    }
+
+    private void EmphasizeAvailableAction()
+    {
+        var primary = package is null ? check : update;
+        var secondary = package is null ? update : check;
+        primary.Style = UiTheme.Style("PrimaryButton");
+        secondary.ClearValue(StyleProperty);
     }
 
     private async Task CheckAsync(GitHubUpdateClient client, CancellationToken token)
@@ -165,6 +185,7 @@ public sealed class UpdateView : UserControl
         {
             operation = null; check.IsEnabled = previews.IsEnabled = !restarting;
             update.IsEnabled = !restarting && package is not null; cancel.Visibility = Visibility.Collapsed;
+            EmphasizeAvailableAction();
             progress.IsIndeterminate = false; progress.Visibility = Visibility.Collapsed;
 
         }

@@ -152,7 +152,7 @@ public sealed partial class WorkbenchWindow : Window
         var actions = new WrapPanel();
         var outputs = new WrapPanel();
         var preferences = new WrapPanel();
-        AddButton(actions, "区域 / 窗口截图", async () => await CaptureAsync(selectRegion: true), "PrimaryButton");
+        var captureButton = AddButton(actions, "区域 / 窗口截图", async () => await CaptureAsync(selectRegion: true), "PrimaryButton");
         var regionLibraryButton = AddButton(actions, "最近与常用选区…", OpenRegionLibraryAsync);
         var repeatRegionButton = AddButton(actions, "重截上次区域", RepeatLastRegionAsync);
         repeatRegionButton.ToolTip = "在当前屏幕上重用上次成功复制、保存或贴图的选区。普通截图时也可按 Alt+R；首次使用时请框选。";
@@ -175,9 +175,9 @@ public sealed partial class WorkbenchWindow : Window
             var text = new FrameworkElementFactory(typeof(TextBlock));
             text.SetValue(TextBlock.TextProperty, caption);
             button.ContentTemplate = new DataTemplate { VisualTree = text };
-            button.ToolTip = button.Content;
+            button.ToolTip ??= button.Content;
         }
-        CompactCaption(actions.Children.OfType<Button>().First(), "新建截图");
+        CompactCaption(captureButton, "新建截图");
         CompactCaption(regionLibraryButton, "常用选区");
         CompactCaption(repeatRegionButton, "重截");
         CompactCaption(openImageButton, "打开图片");
@@ -206,10 +206,10 @@ public sealed partial class WorkbenchWindow : Window
         AddButton(imports, "显示 / 隐藏贴图", () => { pins.ToggleVisibility(); return Task.CompletedTask; });
         AddButton(imports, "恢复穿透贴图", () => { RecoverPins(); return Task.CompletedTask; });
         var toolActions = new WrapPanel();
-        AddToolCard(toolActions, "文字识别 / 二维码…", "文字与二维码", "文字识别与二维码读写", "text", OpenAdvancedToolsAsync);
-        AddToolCard(toolActions, "屏幕取色", "屏幕取色", "选择屏幕上的颜色并读取色值", "pen", async () => await CaptureAsync(true, pickColor: true));
-        AddToolCard(toolActions, "图片对比…", "图片对比", "对照两张图片并查看差异", "layers", OpenComparisonAsync);
-        AddToolCard(toolActions, "问题附件…", "问题附件", "整理截图与本机环境信息，导出问题附件", "save", OpenAttachmentAsync);
+        AddToolCard(toolActions, "文字识别 / 二维码…", "文字与二维码", "提取文字、识别或生成二维码", "scan", OpenAdvancedToolsAsync);
+        AddToolCard(toolActions, "屏幕取色", "屏幕取色", "选取屏幕像素，查看颜色值", "pipette", async () => await CaptureAsync(true, pickColor: true));
+        AddToolCard(toolActions, "图片对比…", "图片对比", "对照两张图片，定位不同之处", "compare", OpenComparisonAsync);
+        AddToolCard(toolActions, "问题附件…", "问题附件", "整理截图和环境信息，导出附件", "attachment", OpenAttachmentAsync);
         var persistenceActions = new WrapPanel();
         historyPauseButton = AddButton(persistenceActions, "", async () => await ApplyQuickSettingAsync(settings with { HistoryEnabled = !settings.HistoryEnabled }));
         sensitiveButton = AddButton(persistenceActions, "", async () => await ApplyQuickSettingAsync(settings with { SensitiveMode = !settings.SensitiveMode }));
@@ -235,8 +235,9 @@ public sealed partial class WorkbenchWindow : Window
         var statusDot = new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         statusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "MutedForegroundBrush");
         themeButton = RailButton(UiTheme.IsDark ? "sun" : "moon", UiTheme.IsDark ? "切换到浅色主题" : "切换到深色主题", () => { ToggleTheme(); return Task.CompletedTask; });
-        commandRow.Children.Insert(0, new TextBlock { Text = "工作台", FontSize = 16, FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 16, 5) });
+        var homeTitle = new TextBlock { Text = "工作台", FontSize = 16, FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 16, 5) };
+        commandRow.Children.Insert(0, homeTitle);
         foreach (Button button in new[] { copyButton, saveButton, pinButton }) button.Style = UiTheme.Style("GhostButton");
         var commandScroll = new ScrollViewer { Content = commandRow, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
         header.Children.Add(commandScroll);
@@ -272,10 +273,12 @@ public sealed partial class WorkbenchWindow : Window
         DockPanel.SetDock(statusDot, Dock.Left); feedback.Children.Add(statusDot);
         feedback.Children.Add(feedbackScroll);
         emptyState.Margin = new Thickness(20);
-        emptyState.Children.Add(BrandIdentity.CreateMark(86));
-        emptyState.Children.Add(new TextBlock { Text = "截图，标注，然后分享。", FontSize = 25, FontWeight = FontWeights.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 24, 0, 10) });
-        var welcomeActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 24, 0, 8) };
+        var welcomeMark = BrandIdentity.CreateMark(60);
+        emptyState.Children.Add(welcomeMark);
+        var welcomeTitle = new TextBlock { Text = "截取屏幕或打开图片", FontSize = 22, FontWeight = FontWeights.SemiBold,
+            HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 4) };
+        emptyState.Children.Add(welcomeTitle);
+        var welcomeActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 6) };
         var startCapture = AddButton(welcomeActions, "开始截图", () => CaptureAsync(selectRegion: true), "PrimaryButton");
         startCapture.Padding = new Thickness(22, 9, 22, 9);
         var startImage = AddButton(welcomeActions, "打开本地图片", () => OpenImageAsync());
@@ -286,7 +289,7 @@ public sealed partial class WorkbenchWindow : Window
         UiTheme.SetThemeBrush(emptyKeys, TextBlock.ForegroundProperty, "SubtleForegroundBrush", Color.FromRgb(0x7B, 0x87, 0x94));
         emptyState.Children.Add(emptyKeys);
         var canvas = new Grid(); canvas.Children.Add(preview); canvas.Children.Add(emptyState);
-        var canvasFrame = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(16), Margin = new Thickness(12), Child = canvas,
+        var canvasFrame = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(10), Margin = new Thickness(12), Child = canvas,
             BorderThickness = new Thickness(1) };
         UiTheme.SetThemeBrush(canvasFrame, Border.BackgroundProperty, "SurfaceBrush", Colors.White);
         UiTheme.SetThemeBrush(canvasFrame, Border.BorderBrushProperty, "BorderBrush", Colors.LightGray);
@@ -325,11 +328,29 @@ public sealed partial class WorkbenchWindow : Window
         AddButton(exitFailureActions, "放弃本次保存并退出…", () => DiscardFailedExitAsync());
         AddButton(exitFailureActions, "继续使用", () => { exitSaveFailed = false; exitFailureActions.Visibility = Visibility.Collapsed; return Task.CompletedTask; });
         // Keep the canvas dominant: the top bar stays one row and the drawer stays folded.
+        bool? compactCommands = null;
         void UpdateCommandHeight()
         {
             bool tight = layout.ActualHeight < 430;
             bool compactNavigation = (CurrentPage == WorkbenchPage.Home && editor is not null) || ActualWidth < 1000;
             navigationHost.Width = compactNavigation ? 64 : 184;
+            bool narrow = layout.ActualWidth - navigationHost.Width < 730;
+            if (narrow != compactCommands)
+            {
+                compactCommands = narrow;
+                homeTitle.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+                foreach (Button button in actions.Children.OfType<Button>().Concat(new[] { copyButton, saveButton, pinButton }))
+                {
+                    double pad = narrow ? 5 : button == captureButton ? 12 : 8;
+                    button.Padding = new Thickness(pad, 5, pad, 5);
+                    button.Margin = new Thickness(0, 0, narrow ? 2 : 6, 4);
+                }
+                CompactCaption(regionLibraryButton, narrow ? "选区" : "常用选区");
+                CompactCaption(openImageButton, narrow ? "打开" : "打开图片");
+            }
+            welcomeMark.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
+            welcomeTitle.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
+            emptyState.Margin = new Thickness(tight ? 4 : 20);
             brandText.Visibility = compactNavigation ? Visibility.Collapsed : Visibility.Visible;
             brandRow.Margin = tight ? new Thickness(0, 4, 0, 4) : compactNavigation ? new Thickness(0, 14, 0, 24) : new Thickness(8, 14, 8, 24);
             foreach (var label in navigationLabels) label.Visibility = compactNavigation ? Visibility.Collapsed : Visibility.Visible;
@@ -341,7 +362,7 @@ public sealed partial class WorkbenchWindow : Window
                 button.Padding = compactNavigation ? new Thickness(2, tight ? 4 : 7, 2, tight ? 4 : 7) : new Thickness(10, 7, 10, 7);
             }
             double inset = tight ? 2 : layout.ActualHeight < 650 ? 3 : 6;
-            commandRow.Margin = tight ? new Thickness(8, 0, 8, 0) : new Thickness(12, 8, 12, 2);
+            commandRow.Margin = tight ? new Thickness(6, 0, 6, 0) : new Thickness(12, 8, 12, 2);
             retainEditable.Margin = new Thickness(18, 3, 12, tight ? 2 : 10);
             feedback.Margin = tight ? new Thickness(8, 1, 8, 1) : new Thickness(12, 4, 12, 6);
             moreTools.Padding = tight ? new Thickness(4, 3, 4, 3) : new Thickness(4, 7, 4, 7);
@@ -478,6 +499,7 @@ public sealed partial class WorkbenchWindow : Window
         {
             exiting = true;
             ReleaseIdleCaptureOverlay();
+            ReleaseIdleEditor();
             screenshotAi?.Revoke();
             UiTheme.Changed -= OnThemeChanged;
             checkpointTimer.Stop(); pinManagementPage?.Close(); historyPage?.Close(); advancedWindow?.Close(); scrollWindow?.Close(); comparisonWindow?.Close(); attachmentWindow?.Close(); extensionsWindow?.Close();
@@ -486,7 +508,7 @@ public sealed partial class WorkbenchWindow : Window
             pinHotkeys.Dispose(); pinTopmostHotkeys.Dispose(); recoverHotkeys.Dispose(); quickCopyHotkeys.Dispose(); clipboardPinHotkeys.Dispose(); lifetime.Dispose();
             if (exitOnClose) Application.Current.Shutdown();
         };
-        ScheduleFirstCapturePreparation();
+        ScheduleCapturePreparation();
     }
 
     private Button AddButton(Panel panel, string text, Func<Task> action, string? style = null)
@@ -630,7 +652,7 @@ public sealed partial class WorkbenchWindow : Window
         {
             token.ThrowIfCancellationRequested();
             var plan = CaptureOverlayPlan(bounds, pickColor);
-            preparedCapture = !pickColor && target is null ? TakeIdleCaptureOverlay(plan) : null;
+            preparedCapture = !pickColor ? TakeIdleCaptureOverlay(plan) : null;
             preparedCapture ??= plan.Create(captureCursor);
             overlay = preparedCapture;
             preparedCapture.Closed += (sender, _) =>
@@ -646,6 +668,11 @@ public sealed partial class WorkbenchWindow : Window
         LastCaptureFailure = null;
         try
         {
+            // Use the empty shell prepared at idle, or finish building it before hiding.
+            // The desktop-ready timeout must cover the actual hide and compositor barrier,
+            // without synchronously creating another HWND in the render queue between them.
+            if (selectRegion && !deferSelectionOverlay)
+                PrepareSelectionOverlay(target ?? geometry.GetVirtualBounds());
             using var transitions = CaptureWindowTransitions.Disable(this, advancedWindow,
                 comparisonWindow, attachmentWindow, extensionsWindow);
             transitions.ObserveAlreadyNonAnimating(recordingWindow, scrollWindow);
@@ -665,8 +692,6 @@ public sealed partial class WorkbenchWindow : Window
                 CaptureDesktopReadyQpc = Stopwatch.GetTimestamp();
             }
             Task desktopSettled = ObserveDesktopReadyAsync();
-            if (selectRegion && !deferSelectionOverlay)
-                PrepareSelectionOverlay(target ?? geometry.GetVirtualBounds());
             await Task.WhenAll(recordingSuspended, desktopSettled);
             CaptureBarriersCompletedQpc = Stopwatch.GetTimestamp();
             token.ThrowIfCancellationRequested();
@@ -773,7 +798,7 @@ public sealed partial class WorkbenchWindow : Window
                     var region = await selecting.SelectRegionForQuickEditAsync(bounds =>
                     {
                         token.ThrowIfCancellationRequested();
-                        var successor = prepared; prepared = null;
+                        var successor = prepared ?? TakeIdleEditor(frame); prepared = null;
                         editing = RunInlineEdit(frame, bounds, token, capturedApp, confirm, selecting, successor,
                             RestoreFocusAfterCopy, layout);
                     });
@@ -792,6 +817,7 @@ public sealed partial class WorkbenchWindow : Window
                     selecting = null;
                 }
                 CompleteInlineCapture(await editing);
+                ScheduleNextEditor(frame.Origin, frame.Warnings);
                 // The approved document is installed synchronously by ConfirmAdvancedAsync before
                 // the quick window closes; no queued callback can invalidate approval in between.
                 return;
@@ -857,6 +883,7 @@ public sealed partial class WorkbenchWindow : Window
                 if (!keepWorkbenchHidden && (wasVisible || showResult)) RestoreWindow(this, copied is null ? ShowWorkbench : Show);
                 if (copied is not null && !exiting) ShowCaptureCopyNotice(copied.Origin);
             });
+            if (selectRegion && !pickColor) ScheduleCapturePreparation();
         }
     }
 

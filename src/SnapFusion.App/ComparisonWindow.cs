@@ -60,9 +60,10 @@ internal sealed partial class ComparisonWindow : Window
         var controls=new StackPanel();
         var controlScroll=new ScrollViewer{Content=controls,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};root.Children.Add(controlScroll);
         var header=new StackPanel();controls.Children.Add(header);
-        header.Children.Add(new TextBlock{Text="图片对比",FontSize=24,FontWeight=FontWeights.SemiBold});
+        header.Children.Add(UiLayout.PageTitle("图片对比"));
         var inputs=new WrapPanel{Margin=new(0,10,0,0)};header.Children.Add(inputs);
-        Button(inputs,"打开 A…",()=>OpenAsync(true));Button(inputs,"打开 B…",()=>OpenAsync(false));
+        UiTheme.SetButtonIcon(Button(inputs,"打开 A…",()=>OpenAsync(true)), "open");
+        UiTheme.SetButtonIcon(Button(inputs,"打开 B…",()=>OpenAsync(false)), "open");
         Button(inputs,"交换 A / B",async()=>{await CancelRenderAsync();(a,b)=(b,a);ResetPairReview();offsetX.Text=offsetY.Text="0";UpdateSources();});
         Button(inputs,"重新计算",()=>Task.CompletedTask);
         AddAiCompare(inputs,ai);

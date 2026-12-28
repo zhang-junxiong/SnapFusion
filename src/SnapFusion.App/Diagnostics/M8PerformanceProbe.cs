@@ -42,20 +42,26 @@ public static class M8PerformanceProbe
                 // Preserve this historical slice's measured 80ms preparation cost; the ordinary
                 // Workbench now uses a separate desktop-ready barrier and has its own end-to-end probe.
                 await Task.Delay(80);
+                double preparation = elapsed.Elapsed.TotalMilliseconds;
                 var frame=await capture.CaptureAsync(new CaptureRequest(bounds));double captured=elapsed.Elapsed.TotalMilliseconds;
                 stage="fixture-pixels";
                 foreach(var p in new[]{new PixelPoint(bounds.X+20,bounds.Y+20),new PixelPoint(bounds.Right-20,bounds.Bottom-20),new PixelPoint(bounds.X+bounds.Width/2,bounds.Y+bounds.Height/2)})
                     if(frame.GetPixel(p)!=new PixelColor(36,104,172,255))throw new InvalidOperationException("PERF_FIXTURE_OCCLUDED");
                 var rendered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var overlay=new CaptureOverlayWindow(frame);
+                double constructed = elapsed.Elapsed.TotalMilliseconds;
                 overlay.ContentRendered+=(_,_)=>rendered.TrySetResult();
                 try
                 {
                     stage="overlay-presentation";
                     Task<CaptureFrame?> selection=overlay.SelectAsync();
+                    double shown = elapsed.Elapsed.TotalMilliseconds;
                     await rendered.Task.WaitAsync(TimeSpan.FromSeconds(3));
-                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);Marshal.ThrowExceptionForHR(DwmFlush());
-                    samples.Add(new(i,i==0,captured,elapsed.Elapsed.TotalMilliseconds));
+                    double renderedAt = elapsed.Elapsed.TotalMilliseconds;
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    double idle = elapsed.Elapsed.TotalMilliseconds;
+                    Marshal.ThrowExceptionForHR(DwmFlush());
+                    samples.Add(new(i,i==0,captured,elapsed.Elapsed.TotalMilliseconds,preparation,constructed,shown,renderedAt,idle));
                     stage="overlay-release";
                     nint handle=new WindowInteropHelper(overlay).Handle;overlay.Close();
                     if(await selection is not null||IsWindow(handle))throw new InvalidOperationException("PERF_OVERLAY_RELEASE");
@@ -118,7 +124,8 @@ public static class M8PerformanceProbe
         if(observed!=desired)throw new InvalidOperationException("PERF_FIXTURE_PHYSICAL_BOUNDS");
         return observed;
     }
-    private sealed record Sample(int Index,bool Cold,double CaptureWithPreparationMs,double OverlayPresentedMs);
+    private sealed record Sample(int Index, bool Cold, double CaptureWithPreparationMs, double OverlayPresentedMs,
+        double PreparationMs, double ConstructedMs, double ShownMs, double ContentRenderedMs, double IdleMs);
     [StructLayout(LayoutKind.Sequential)]private struct Rect{public int Left,Top,Right,Bottom;}
     [DllImport("user32.dll",SetLastError=true)][return:MarshalAs(UnmanagedType.Bool)]private static extern bool GetWindowRect(nint handle,out Rect rect);
     [DllImport("user32.dll",SetLastError=true)][return:MarshalAs(UnmanagedType.Bool)]private static extern bool SetWindowPos(nint handle,nint after,int x,int y,int width,int height,uint flags);

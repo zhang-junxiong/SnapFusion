@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -8,12 +9,44 @@ namespace SnapFusion.App.Services;
 internal sealed record ScreenshotAiPicture(BitmapSource Preview, byte[] Png)
 {
     internal const int MaxPixels = 12_000_000;
-    internal const int MaxBytes = 8 * 1024 * 1024;
+    internal const int MaxBytes = ScreenshotAiClient.MaxImageBytes;
+
+    internal static async Task<ScreenshotAiPicture> PrepareForReviewAsync(Window owner, BitmapSource bitmap, CancellationToken token)
+    {
+        try { return await PrepareAsync(bitmap, token); }
+        catch (ImageLimitException error)
+        {
+            token.ThrowIfCancellationRequested();
+            if (MessageBox.Show(owner, error.Message + "\n要缩小本次副本再预览吗？原图不变，确认发送前不会联网。",
+                "缩小后预览", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+                throw new OperationCanceledException();
+            return await ReduceAsync(bitmap, token);
+        }
+    }
+
+    internal static async Task<ScreenshotAiPicture> ReduceAsync(BitmapSource source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!source.IsFrozen) { source = source.CloneCurrentValue(); source.Freeze(); }
+        var scaled = await Task.Run(() =>
+        {
+            double factor = Math.Min(.8, Math.Min(4096d / Math.Max(source.PixelWidth, source.PixelHeight),
+                Math.Sqrt(1500000d / ((long)source.PixelWidth * source.PixelHeight))));
+            // Premultiply before interpolation so hidden RGB cannot bleed into resampled edges.
+            var visible = new FormatConvertedBitmap(source, PixelFormats.Pbgra32, null, 0);
+            var image = new TransformedBitmap(visible, new ScaleTransform(factor, factor));
+            image.Freeze();
+            return image;
+        }, token);
+        return await PrepareAsync(scaled, token);
+    }
+
+    private sealed class ImageLimitException(string message) : InvalidOperationException(message);
 
     internal static async Task<ScreenshotAiPicture> PrepareAsync(BitmapSource bitmap, CancellationToken token)
     {
-        if ((long)bitmap.PixelWidth * bitmap.PixelHeight > MaxPixels)
-            throw new InvalidOperationException("图片太大，请缩小选区后重试（上限 1200 万像素）。");
+        if ((long)bitmap.PixelWidth * bitmap.PixelHeight > MaxPixels || Math.Max(bitmap.PixelWidth, bitmap.PixelHeight) > 16384)
+            throw new ImageLimitException("图片超过 1200 万像素或单边超过 16,384 像素。");
         if (!bitmap.IsFrozen) { bitmap = bitmap.Clone(); bitmap.Freeze(); }
         return await Task.Run(() =>
         {
@@ -37,7 +70,7 @@ internal sealed record ScreenshotAiPicture(BitmapSource Preview, byte[] Png)
             visible.Freeze();
             byte[] png = ImageTransfer.EncodePng(visible);
             token.ThrowIfCancellationRequested();
-            if (png.Length > MaxBytes) throw new InvalidOperationException("PNG 超过 8 MiB，请缩小选区后重试。");
+            if (png.Length > MaxBytes) throw new ImageLimitException("PNG 超过 8 MiB。");
             return new ScreenshotAiPicture(visible, png);
         }, token);
     }

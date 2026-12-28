@@ -7,6 +7,8 @@ namespace SnapFusion.Editor;
 internal sealed class EditorSurface(EditorView owner, AnnotationRenderer renderer, AnnotationPreviewRenderer? previewRenderer = null) : FrameworkElement
 {
     private readonly AnnotationPreviewRenderer background = previewRenderer ?? new(renderer.Source);
+    internal Task<System.Windows.Media.Imaging.BitmapSource> ExportAsync(CancellationToken token) =>
+        background.ExportAsync(owner.Document, token);
     private sealed record PreviewKey(long Revision, AnnotationObject? Draft, Guid? ReplacedId);
     private PreviewKey? requested;
     private DrawingGroup? prepared;

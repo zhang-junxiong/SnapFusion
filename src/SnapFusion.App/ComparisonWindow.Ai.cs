@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using SnapFusion.App.Services;
+using SnapFusion.Compare;
 
 namespace SnapFusion.App;
 
@@ -36,17 +37,50 @@ internal sealed partial class ComparisonWindow
         if(aiWorkspace is not {} ws || !ws.Available || a is not {} first || b is not {} second)return;
         int gate=aiGate;long epoch=ws.Epoch;
         var token=lifetime.Token;
-        // These are the two decoded user-selected inputs, not the difference preview or paths.
-        static BitmapSource Visible(Input src)
+        var regions = ignoredRegions.ToArray();
+        int dx = 0, dy = 0;
+        string? notice = null;
+        if (regions.Length > 0)
         {
-            var img=BitmapSource.Create(src.Width,src.Height,96,96,PixelFormats.Bgra32,null,src.Pixels,checked(src.Width*4));
-            img.Freeze();return img;
+            var layout = ImageRegistration.Resolve(first.Width, first.Height, second.Width, second.Height, Options());
+            var answer = MessageBox.Show(this, $"有 {regions.Length} 个忽略区域。忽略只影响本地差异计算，原图中的内容仍然可见。\n是否将两张图中的对应区域涂黑后再预览？\n选择“否”将预览未遮挡的原图。此步骤不会发送图片。",
+                "对比前核对遮挡范围", MessageBoxButton.YesNoCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+            if (answer == MessageBoxResult.Cancel || closed || gate != aiGate) return;
+            dx = layout.OffsetX; dy = layout.OffsetY;
+            if (answer == MessageBoxResult.No) regions = [];
+            notice = regions.Length == 0 ? "已选择不遮挡。忽略区域仍在图中，请核对两张图片。" :
+                $"已按 B 偏移 ({dx}, {dy}) 在原始 A、B 副本上涂黑相交区域。另选前图不会自动遮挡。";
         }
-        var left=await ScreenshotAiPicture.PrepareAsync(Visible(first),token);
+        var left=await ScreenshotAiPicture.PrepareForReviewAsync(this, MaskedCopy(first.Width,first.Height,first.Pixels,regions,0,0),token);
         if(closed||gate!=aiGate)return;
-        var right=await ScreenshotAiPicture.PrepareAsync(Visible(second),token);
+        var right=await ScreenshotAiPicture.PrepareForReviewAsync(this, MaskedCopy(second.Width,second.Height,second.Pixels,regions,dx,dy),token);
         if(closed||gate!=aiGate||ws.Epoch!=epoch||!ws.Available||!ReferenceEquals(a,first)||!ReferenceEquals(b,second))return;
-        aiReview=new(ws,ScreenshotAiTask.Compare,right,left){Owner=this};
+        aiReview=new(ws,ScreenshotAiTask.Compare,right,left,comparisonNotice:notice){Owner=this};
         try{aiReview.ShowDialog();}finally{aiReview=null;}
+    }
+
+    internal static BitmapSource MaskedCopy(int width, int height, byte[] source,
+        IReadOnlyList<ComparisonRegion> regions, int dx, int dy)
+    {
+        // Coordinates are relative to A, even when the combined canvas starts at a negative offset.
+        var pixels = regions.Count == 0 ? source : (byte[])source.Clone();
+        try
+        {
+            foreach (var r in regions)
+            {
+                int x0 = Math.Clamp(r.X - dx, 0, width), x1 = Math.Clamp(r.X + r.Width - dx, 0, width);
+                int y0 = Math.Clamp(r.Y - dy, 0, height), y1 = Math.Clamp(r.Y + r.Height - dy, 0, height);
+                for (int y = y0; y < y1; y++)
+                {
+                    var row = pixels.AsSpan((y * width + x0) * 4, (x1 - x0) * 4);
+                    row.Clear();
+                    for (int a = 3; a < row.Length; a += 4) row[a] = 255;
+                }
+            }
+            var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, checked(width * 4));
+            image.Freeze();
+            return image;
+        }
+        finally { if (!ReferenceEquals(source, pixels)) System.Security.Cryptography.CryptographicOperations.ZeroMemory(pixels); }
     }
 }

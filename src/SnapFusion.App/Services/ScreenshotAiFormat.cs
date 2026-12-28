@@ -81,7 +81,7 @@ internal static class ScreenshotAiFormat
                 var title = Field("title");
                 if (string.IsNullOrWhiteSpace(title)) throw ScreenshotAiClient.Malformed();
                 var verified = List("quotes").Where(v=>input.Text?.Contains(v,StringComparison.Ordinal)==true).Distinct(StringComparer.Ordinal);
-                return $"问题标题：{title}\n\n可见现象：\n{Bullets(List("observed"),"待核对")}\n\nOCR 核实的原文：\n{Bullets(verified,"无已核实的引用")}\n\n待补信息：\n{Bullets(List("missing"),"未列出")}\n\n复现步骤：待补充\n预期结果：待补充";
+                return $"问题标题：{title}\n\n可见现象：\n{Bullets(List("observed"),"待核对")}\n\n随图文字中的原文：\n{Bullets(verified,"无已核实的引用")}\n\n待补信息：\n{Bullets(List("missing"),"未列出")}\n\n复现步骤：待补充\n预期结果：待补充";
             case ScreenshotAiTask.Compare:
                 return $"可见变化（之前 → 当前）：\n{Bullets(List("changes"),"未发现明确变化")}\n\n相同点：\n{Bullets(List("unchanged"),"未列出")}\n\n无法确定：\n{Bullets(List("uncertain"),"未列出")}";
             case ScreenshotAiTask.Translate:
@@ -103,7 +103,7 @@ internal static class ScreenshotAiFormat
         }
     }
 
-    private static string SafeCell(string value)
+    internal static string SafeCell(string value)
     {
         // A separate line/column or spreadsheet formula must never be created by untrusted cell data.
         string clean = string.Concat(value.Select(c=>char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c));

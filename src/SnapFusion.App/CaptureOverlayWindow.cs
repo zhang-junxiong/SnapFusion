@@ -92,6 +92,7 @@ public sealed partial class CaptureOverlayWindow : Window
     private Action<PixelRect>? regionSelected;
     private bool completingRegion;
     private bool regionHandoffPending;
+    private bool retireAfterRender;
     private bool handingOffActivation;
     private string? candidateError;
     private long mouseUpEnteredQpc, pointerRefreshedQpc, selectionFinalizedQpc,
@@ -435,18 +436,26 @@ public sealed partial class CaptureOverlayWindow : Window
 
     internal bool HasPendingRegionHandoff => regionHandoffPending && !closing && !closed;
 
-    internal T HandoffRegion<T>(Func<T> showNext)
+    internal T HandoffRegion<T>(Func<T> showNext, bool presentFirst = false)
     {
         Dispatcher.VerifyAccess();
         ArgumentNullException.ThrowIfNull(showNext);
         if (!HasPendingRegionHandoff) throw new OperationCanceledException("The selected region was cancelled before the editor opened.");
         handingOffActivation = true;
-        try { return showNext(); }
+        try
+        {
+            T result = showNext();
+            retireAfterRender = presentFirst && completingRegion && !Dispatcher.HasShutdownStarted;
+            return result;
+        }
         finally
         {
             handingOffActivation = false;
-            regionHandoffPending = false;
-            CloseSelectedRegion();
+            if (!retireAfterRender)
+            {
+                regionHandoffPending = false;
+                CloseSelectedRegion();
+            }
         }
     }
 
@@ -492,6 +501,25 @@ public sealed partial class CaptureOverlayWindow : Window
         {
             handoffEnteredQpc = Stopwatch.GetTimestamp();
             selected?.Invoke(bounds);
+            if (retireAfterRender)
+            {
+                // Let the newly bound layer submit its first render before retiring the
+                // frozen backdrop. Signal completion only after the native window is gone.
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                {
+                    if (closed || closing) return;
+                    completingRegion = true;
+                    try
+                    {
+                        CloseSelectedRegion();
+                        regionCompletion.TrySetResult(bounds);
+                        completionSetQpc = Stopwatch.GetTimestamp();
+                    }
+                    catch (Exception error) { regionCompletion.TrySetException(error); }
+                    finally { completingRegion = false; }
+                }));
+                return;
+            }
             regionCompletion.TrySetResult(bounds);
             completionSetQpc = Stopwatch.GetTimestamp();
         }

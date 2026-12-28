@@ -38,16 +38,9 @@ public sealed class PaddleOcrProvider : IOcrProvider
             cancellationToken.ThrowIfCancellationRequested();
             engine ??= LoadEngine();
             cancellationToken.ThrowIfCancellationRequested();
-            byte[]? opaque = null;
             try
             {
-                // A caller's transparent PNG must not expose hidden RGB as recognized text.
-                // Keep our private image copy bounded and erase it even when inference fails.
-                opaque = CompositeOnWhite(request, cancellationToken);
-                var result = engine.Run(opaque, request.Width, request.Height,
-                    sourceStride: checked(request.Width * 4), format: ImagePixelFormat.Bgra32);
-                cancellationToken.ThrowIfCancellationRequested();
-                return ConvertResult(result, request.Width, request.Height, request.Language);
+                return RecognizeRegions(request, RunRegion, cancellationToken);
             }
             catch (OperationCanceledException) { throw; }
             catch (OcrException) { throw; }
@@ -56,11 +49,77 @@ public sealed class PaddleOcrProvider : IOcrProvider
                 // Raw engine messages can contain paths or data; retain only a safe event code.
                 throw new OcrException(OcrErrorCode.RecognitionFailed);
             }
-            finally
-            {
-                if (opaque is not null) CryptographicOperations.ZeroMemory(opaque);
-            }
         }
+    }
+
+    private OcrResult RunRegion(OcrRequest region, CancellationToken token)
+    {
+        // Each slice is flattened independently. Never expose transparent RGB to the model.
+        byte[] opaque = CompositeOnWhite(region, token);
+        try
+        {
+            var result = engine!.Run(opaque, region.Width, region.Height,
+                sourceStride: checked(region.Width * 4), format: ImagePixelFormat.Bgra32);
+            token.ThrowIfCancellationRequested();
+            return ConvertResult(result, region.Width, region.Height, region.Language);
+        }
+        finally { CryptographicOperations.ZeroMemory(opaque); }
+    }
+
+    // Keep the detector's 960px long-side rescale from reducing glyphs to a few pixels.
+    // All slices remain in the same cancellable worker with one model instance.
+    internal static OcrResult RecognizeRegions(OcrRequest request,
+        Func<OcrRequest, CancellationToken, OcrResult> recognize, CancellationToken token)
+    {
+        const int extent = 1920, overlap = 48;
+        int length = Math.Max(request.Width, request.Height);
+        if (length <= extent || length < 2 * Math.Min(request.Width, request.Height))
+            return recognize(request, token);
+        bool vertical = request.Height >= request.Width;
+        var merged = new List<OcrLine>();
+        int chars = 0;
+        for (int start = 0; start < length; start += extent - overlap)
+        {
+            token.ThrowIfCancellationRequested();
+            int size = Math.Min(length - start, extent);
+            int x = vertical ? 0 : start, y = vertical ? start : 0;
+            int width = vertical ? request.Width : size, height = vertical ? size : request.Height;
+            int offset = checked(y * request.Stride + x * 4);
+            var input = new OcrRequest(request.Bgra32.Slice(offset, checked((height - 1) * request.Stride + width * 4)),
+                width, height, request.Stride, request.Language);
+            int prior = merged.Count;
+            foreach (var local in recognize(input, token).Lines)
+            {
+                var box = local.Box with { X = local.Box.X + x, Y = local.Box.Y + y };
+                var line = local with { Box = box };
+                int index = -1;
+                if (start != 0 && (vertical ? local.Box.Y : local.Box.X) < overlap)
+                    index = merged.FindIndex(0, prior, old => SameLine(old, line));
+                if (index >= 0)
+                {
+                    var previous = merged[index];
+                    if (line.Text.Length <= previous.Text.Length) continue;
+                    chars -= previous.Text.Length;
+                    merged[index] = line;
+                }
+                else merged.Add(line);
+                chars = checked(chars + line.Text.Length);
+                if (chars > MaxTextCharacters) throw new OcrException(OcrErrorCode.RecognitionFailed);
+            }
+            if (start + size == length) break;
+        }
+        token.ThrowIfCancellationRequested();
+        return new OcrResult(merged.OrderBy(line => line.Box.Y).ThenBy(line => line.Box.X).ToArray(), request.Language);
+    }
+
+    private static bool SameLine(OcrLine a, OcrLine b)
+    {
+        var p = a.Box; var q = b.Box;
+        int w = Math.Min(p.X + p.Width, q.X + q.Width) - Math.Max(p.X, q.X);
+        int h = Math.Min(p.Y + p.Height, q.Y + q.Height) - Math.Max(p.Y, q.Y);
+        if (w * 2 < Math.Min(p.Width, q.Width) || h * 2 < Math.Min(p.Height, q.Height)) return false;
+        string first = a.Text.Replace(" ", ""), second = b.Text.Replace(" ", "");
+        return first.Contains(second, StringComparison.OrdinalIgnoreCase) || second.Contains(first, StringComparison.OrdinalIgnoreCase);
     }
 
     public void Dispose()

@@ -80,8 +80,18 @@ public sealed class GdiCaptureProvider : ICaptureProvider
             // Marshal.Copy fills every byte before anything can observe this buffer. Do not pay
             // for zero-initializing a full desktop first; unsuccessful ownership stays below.
             buffer = GC.AllocateUninitializedArray<byte>(byteCount);
-            Marshal.Copy(pixels, buffer, 0, byteCount);
-            bool allBlack = NormalizeBgra32(buffer, cancellationToken);
+            // Normalize while each stripe is still hot, avoiding a second full-frame
+            // memory pass. The resulting array belongs exclusively to this capture.
+            const int stripe = 256 * 1024;
+            bool allBlack = true;
+            for (int offset = 0; offset < byteCount;)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int length = Math.Min(stripe, byteCount - offset);
+                Marshal.Copy(pixels + offset, buffer, offset, length);
+                allBlack &= NormalizeBgra32(buffer.AsSpan(offset, length), cancellationToken);
+                offset += length;
+            }
             var warnings = new List<CaptureWarning>
             {
                 new(CaptureWarningCode.ColorFidelityLimited, "当前截图为 8 位 SDR；HDR 内容可能有色差。"),

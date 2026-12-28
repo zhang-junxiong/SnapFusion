@@ -66,6 +66,15 @@ internal sealed class RecordingWorkerClient : IAsyncDisposable
 
     public async Task<RecordingStatus> SendAsync(RecordingRequest request, CancellationToken cancellationToken = default)
     {
+        if (request.Operation == RecordingOperation.TakeTrial) throw new ArgumentException("Use TakeTrialAsync.");
+        return (await ExchangeAsync(request, cancellationToken).ConfigureAwait(false)).Message;
+    }
+
+    internal Task<WorkerPacket<RecordingStatus>> TakeTrialAsync(CancellationToken token = default) =>
+        ExchangeAsync(new(RecordingOperation.TakeTrial), token);
+
+    private async Task<WorkerPacket<RecordingStatus>> ExchangeAsync(RecordingRequest request, CancellationToken cancellationToken)
+    {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
         if (IsInterrupted) throw new IOException("录制工作进程已停止；已提交的本地帧可从恢复列表重新导出。");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, lifetime.Token);
@@ -73,7 +82,7 @@ internal sealed class RecordingWorkerClient : IAsyncDisposable
         await exchange.WaitAsync(timeout.Token).ConfigureAwait(false);
         try
         {
-            if (Volatile.Read(ref gateHeld) == 0 && request.Operation is RecordingOperation.Start or RecordingOperation.Encode)
+            if (Volatile.Read(ref gateHeld) == 0 && request.Operation is RecordingOperation.Start or RecordingOperation.StartTrial or RecordingOperation.Encode)
             {
                 if (!await WorkerClient.TryEnterForegroundAsync(timeout.Token).ConfigureAwait(false))
                     throw new InvalidOperationException("另一项离线任务正在进行，请完成或取消后重试。");
@@ -81,11 +90,20 @@ internal sealed class RecordingWorkerClient : IAsyncDisposable
             }
             using var cancel = timeout.Token.Register(Kill);
             await WorkerWire.WriteAsync(process.StandardInput.BaseStream, request, ReadOnlyMemory<byte>.Empty, timeout.Token).ConfigureAwait(false);
-            var result = await WorkerWire.ReadAsync<RecordingStatus>(process.StandardOutput.BaseStream, timeout.Token, 0).ConfigureAwait(false);
-            Validate(result.Message);
-            Volatile.Write(ref status, result.Message);
+            bool takeTrial = request.Operation == RecordingOperation.TakeTrial;
+            var result = await WorkerWire.ReadAsync<RecordingStatus>(process.StandardOutput.BaseStream, timeout.Token,
+                takeTrial ? RecordingTrial.MaxBytes : 0).ConfigureAwait(false);
+            try
+            {
+                Validate(result.Message);
+                if (takeTrial) RecordingTrial.Validate(result.Message, result.Pixels.Length);
+            }
+            catch { System.Security.Cryptography.CryptographicOperations.ZeroMemory(result.Pixels); throw; }
+            // Taking the strip is a one-shot transfer. Do not keep the previous
+            // base64 thumbnail around after the recording window clears the trial.
+            Volatile.Write(ref status, takeTrial ? new RecordingStatus(true, RecordingState.Ready) : result.Message);
             if (Status.State is not (RecordingState.Recording or RecordingState.Paused or RecordingState.Encoding or RecordingState.EncodingPaused)) ReleaseGate();
-            return Status;
+            return takeTrial ? result : result with { Message = Status };
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException or System.Text.Json.JsonException)
         {

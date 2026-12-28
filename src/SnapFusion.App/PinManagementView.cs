@@ -203,24 +203,49 @@ internal sealed class PinManagementView : UserControl
     }
     internal void Refresh()
     {
+        var snapshots = pins.Snapshots;
+        var windows = pins.Windows;
+        bool same = rows.Count == snapshots.Count && filter.ItemsSource is not null;
+        for (int i = 0; same && i < snapshots.Count; i++)
+            same = rows[i].Snapshot == snapshots[i] && ReferenceEquals(rows[i].Image, windows[i].GetImage());
+        if (same) return;
         refreshing = true;
         try
         {
-            var snapshots = pins.Snapshots; var ids = snapshots.Select(item => item.Id).ToHashSet();
+            var ids = snapshots.Select(item => item.Id).ToHashSet();
+            var view = CollectionViewSource.GetDefaultView(rows);
+            bool groupsChanged = filter.ItemsSource is null || snapshots.Count != rows.Count;
+            bool orderChanged = false;
             for (int i = rows.Count - 1; i >= 0; i--) if (!ids.Contains(rows[i].Snapshot.Id)) rows.RemoveAt(i);
             for (int i = 0; i < snapshots.Count; i++)
             {
-                var snapshot = snapshots[i]; var row = rows.FirstOrDefault(item => item.Snapshot.Id == snapshot.Id);
-                if (row is null) rows.Add(new Row(snapshot, pins.Windows[i].GetImage(), i + 1));
-                else row.Update(snapshot, pins.Windows[i].GetImage(), i + 1);
+                var snapshot = snapshots[i];
+                var bitmap = windows[i].GetImage();
+                if (i == rows.Count)
+                {
+                    rows.Add(new Row(snapshot, bitmap, i + 1));
+                    groupsChanged = true;
+                    continue;
+                }
+                var row = rows[i];
+                groupsChanged |= row.Snapshot.GroupName != snapshot.GroupName;
+                orderChanged |= row.Order != i + 1 || row.Snapshot != snapshot;
+                row.Update(snapshot, bitmap, i + 1);
             }
+            if (!groupsChanged && (!orderChanged || view.SortDescriptions.Count == 0)) return;
             string? selectedGroup = (filter.SelectedItem as GroupChoice)?.Name;
             var choices = new[] { new GroupChoice(null, "全部贴图"), new GroupChoice("", "未分组") }.Concat(snapshots.Select(item => item.GroupName).Where(name => name.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(name => name).Select(name => new GroupChoice(name, name))).ToArray();
             if (filter.ItemsSource is not GroupChoice[] old || !old.SequenceEqual(choices))
             {
                 filter.ItemsSource = choices; filter.SelectedItem = choices.FirstOrDefault(item => string.Equals(item.Name, selectedGroup, StringComparison.OrdinalIgnoreCase)) ?? choices[0];
             }
-            CollectionViewSource.GetDefaultView(rows).Refresh();
+            if (selectedGroup is not null || view.SortDescriptions.Count != 0)
+            {
+                var selected = table.SelectedItems.Cast<Row>().ToArray();
+                view.Refresh();
+                foreach (var row in selected)
+                    if (view.Contains(row) && !table.SelectedItems.Contains(row)) table.SelectedItems.Add(row);
+            }
         }
         finally { refreshing = false; UpdateActions(); }
     }

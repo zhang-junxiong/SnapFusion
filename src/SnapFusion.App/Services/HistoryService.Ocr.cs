@@ -2,7 +2,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Windows.Media.Imaging;
 using SnapFusion.History;
-using SnapFusion.Worker.Protocol;
 
 namespace SnapFusion.App.Services;
 
@@ -12,6 +11,7 @@ internal sealed partial class HistoryService
     private readonly HashSet<(Guid Id, string Hash)> scheduledOcr = [];
     private Task ocrWorker = Task.CompletedTask;
     private bool textSearchEnabled, scanOcrBacklog, indexing, indexingIssue;
+    internal event Action<Guid, string, HistoryTextState>? TextStateChanged;
 
     internal bool TextSearchEnabled { get { lock (gate) return textSearchEnabled; } }
     internal string OcrStatus
@@ -110,6 +110,7 @@ internal sealed partial class HistoryService
                 catch (Exception error) when (error is not OperationCanceledException and not OutOfMemoryException)
                 {
                     lock (gate) indexingIssue = true;
+                    await StoreTextAsync(job.Id, job.Hash, "", token, HistoryTextState.Failed).ConfigureAwait(false);
                     // Missing/corrupt models must not start thousands of identical failed processes.
                     if (++consecutiveFailures >= 3) break;
                 }
@@ -131,10 +132,10 @@ internal sealed partial class HistoryService
         {
             var entry = store.Get(id);
             if (entry is null || entry.RemovedAtUtc is not null || entry.Sha256 != sha) return null;
-            if (entry.Width > 16384 || entry.Height > 16384 || (long)entry.Width * entry.Height > WorkerWire.MaxPixels)
+            if (!LocalRecognitionService.CanRecognize(entry.Width, entry.Height))
             {
-                // Larger than this OCR model accepts; a later replacement has a different digest.
-                store.SaveOcr(id, sha, "");
+                if (store.SaveOcr(id, sha, "", HistoryTextState.TooLarge))
+                    TextStateChanged?.Invoke(id, sha, HistoryTextState.TooLarge);
                 return null;
             }
             return store.ReadPng(id, token);
@@ -150,6 +151,13 @@ internal sealed partial class HistoryService
         token.ThrowIfCancellationRequested();
         string recognized = string.Join('\n', lines.Select(line => line.Text));
         // A replacement, removal or eviction can occur while the OCR process is running.
-        await ReadAsync(store => store.SaveOcr(id, sha, recognized), token).ConfigureAwait(false);
+        await StoreTextAsync(id, sha, recognized, token).ConfigureAwait(false);
+    }
+
+    private async Task StoreTextAsync(Guid id, string sha, string text, CancellationToken token, HistoryTextState? error = null)
+    {
+        var state = await ReadAsync(store => store.SaveOcr(id, sha, text, error)
+            ? store.GetTextState(id) : (HistoryTextState?)null, token).ConfigureAwait(false);
+        if (state.HasValue && !token.IsCancellationRequested) TextStateChanged?.Invoke(id, sha, state.Value);
     }
 }

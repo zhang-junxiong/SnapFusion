@@ -16,11 +16,20 @@ $zipPath = "$packageRoot.zip"
 if ((Test-Path -LiteralPath $packageRoot) -or (Test-Path -LiteralPath $zipPath)) { throw 'Output already exists; choose a new version to preserve previous artifacts.' }
 Push-Location $projectRoot
 try {
-    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.App/SnapFusion.App.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" -o $packageRoot
+    # A local preview may include changes not represented by HEAD. Do not stamp
+    # the previous release's commit as the exact source of a modified binary.
+    $metadata = @()
+    if ((Test-Path -LiteralPath (Join-Path $projectRoot '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $changes = git status --porcelain -- src Directory.Build.props global.json NuGet.Config
+        if ($LASTEXITCODE -eq 0 -and $changes) {
+            $metadata = @('-p:IncludeSourceRevisionInInformationalVersion=false', "-p:InformationalVersion=$Version+local")
+        }
+    }
+    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.App/SnapFusion.App.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" @metadata -o $packageRoot
     if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
-    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.Worker/SnapFusion.Worker.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" -o (Join-Path $packageRoot 'worker')
+    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.Worker/SnapFusion.Worker.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" @metadata -o (Join-Path $packageRoot 'worker')
     if ($LASTEXITCODE -ne 0) { throw 'Worker publish failed.' }
-    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.Recording.Worker/SnapFusion.Recording.Worker.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" -o (Join-Path $packageRoot 'recorder')
+    & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') publish src/SnapFusion.Recording.Worker/SnapFusion.Recording.Worker.csproj -c Release -r win-x64 --self-contained true -m:1 -nr:false "-p:Version=$Version" @metadata -o (Join-Path $packageRoot 'recorder')
     if ($LASTEXITCODE -ne 0) { throw 'Recording worker publish failed.' }
     Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'LICENSE.txt') -Destination (Join-Path $packageRoot 'DOTNET-LICENSE.txt')
     Copy-Item -LiteralPath (Join-Path $env:DOTNET_ROOT 'ThirdPartyNotices.txt') -Destination (Join-Path $packageRoot 'DOTNET-ThirdPartyNotices.txt')

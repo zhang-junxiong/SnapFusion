@@ -12,6 +12,34 @@ namespace SnapFusion.Tests.Integration;
 public sealed partial class AdvancedToolsWindowTests
 {
     [Fact]
+    public Task RegionOcrUsesOnlyTheSelectionAndMapsLinesBackToTheFullPreview() => OnSta(async () =>
+    {
+        var image = Fixture(100, 200);
+        var window = new AdvancedToolsWindow(image, _ => false, _ => false) { ShowActivated = false };
+        (int Width, int Height) received = default;
+        window.OcrReader = (bitmap,_,_) =>
+        {
+            received = (bitmap.PixelWidth, bitmap.PixelHeight);
+            return Task.FromResult<IReadOnlyList<SnapFusion.App.Services.RecognitionItem>>(
+                [new("sample", new Int32Rect(4, 5, 8, 9))]);
+        };
+        try
+        {
+            window.Show(); await Idle();
+            window.SetOcrRegion(new Int32Rect(21, 40, 35, 45));
+            await Click(window, "开始文字识别");
+            Assert.Equal((35,45), received);
+            Assert.True(window.SelectOcrLineAt(new Point(26,46)));
+            Assert.False(window.SelectOcrLineAt(new Point(5,6)));
+            window.SetOcrRegion(null);
+            Assert.False(window.SelectOcrLineAt(new Point(26,46)));
+            await Click(window, "开始文字识别");
+            Assert.Equal((100,200), received);
+        }
+        finally { window.Close(); await window.CleanupTask; }
+    });
+
+    [Fact]
     public Task NoImageGivesAnActionableMessageAndLeavesQrGenerationAvailable() => OnSta(async () =>
     {
         var window = new AdvancedToolsWindow(null, _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException()) { ShowActivated = false };

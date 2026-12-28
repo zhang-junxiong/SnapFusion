@@ -82,8 +82,10 @@ public sealed class G12EBatchPinTests
 
     private static async Task CloseQuietlyAsync(WorkbenchWindow window)
     {
-        try { window.Close(); await window.CloseSessionAsync(); }
-        catch (InvalidOperationException) { }
+        // Closing the window also starts ExitAsync. Calling both raced the
+        // persistence checkpoint against removal of the fixture directory.
+        await window.CloseSessionAsync();
+        Assert.Equal(0, Pins(window).Count);
     }
 
     private static void WritePng(string path)
@@ -103,13 +105,18 @@ public sealed class G12EBatchPinTests
             nint previous = SetThreadDpiAwarenessContext(new nint(-4));
             var dispatcher = Dispatcher.CurrentDispatcher;
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+            Exception? failure = null;
             dispatcher.BeginInvoke(new Action(async () =>
             {
-                try { await action(); completed.TrySetResult(); }
-                catch (Exception error) { completed.TrySetException(error); }
+                try { await action(); }
+                catch (Exception error) { failure = error; }
                 finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
             }));
-            Dispatcher.Run(); SetThreadDpiAwarenessContext(previous);
+            try { Dispatcher.Run(); }
+            catch (Exception error) { failure ??= error; }
+            finally { SetThreadDpiAwarenessContext(previous); }
+            if (failure is not null) completed.TrySetException(failure);
+            else completed.TrySetResult();
         }) { IsBackground = true, Name = "SnapFusion isolated batch pin test" };
         thread.SetApartmentState(ApartmentState.STA); thread.Start();
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(40), TestContext.Current.CancellationToken);

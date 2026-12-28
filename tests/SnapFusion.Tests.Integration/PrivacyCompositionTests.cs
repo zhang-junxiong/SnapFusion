@@ -7,6 +7,33 @@ namespace SnapFusion.Tests.Integration;
 
 public sealed class PrivacyCompositionTests
 {
+    [Fact]
+    public Task CachedPreviewPatchesRespectLaterEditsAndExportPresentation() => Sta(() =>
+    {
+        var source = Solid(Colors.Red);
+        var service = new AnnotationRenderService(source);
+        var document = new AnnotationDocument(64, 48);
+        var cover = Cover();
+        document.Add(cover);
+        document.Add(Mask(AnnotationKind.Blur));
+        var token = TestContext.Current.CancellationToken;
+        void CheckExport()
+        {
+            var expected = new AnnotationRenderer(source).Render(document);
+            var actual = service.ExportAsync(document, token).GetAwaiter().GetResult();
+            Assert.Equal(expected.PixelWidth, actual.PixelWidth);
+            Assert.Equal(expected.PixelHeight, actual.PixelHeight);
+            Assert.Equal(Pixels(expected), Pixels(actual));
+        }
+        service.PreviewSourceAsync(document).GetAwaiter().GetResult();
+        CheckExport();
+        document.Delete(cover.Id); CheckExport();
+        document.Undo(); CheckExport();
+        document.SetPresentation(new ImagePresentation { Crop = new(18, 14, 28, 20), QuarterTurns = 1 });
+        service.PreviewSourceAsync(document).GetAwaiter().GetResult();
+        CheckExport();
+    });
+
     [Theory]
     [InlineData(AnnotationKind.Mosaic)]
     [InlineData(AnnotationKind.Blur)]

@@ -9,6 +9,25 @@ namespace SnapFusion.Tests.Integration;
 
 public sealed class OcrProviderTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LongOcrRebasesAndDeduplicatesTheSeamWithoutRemovingRepeatedRows(bool vertical)
+    {
+        int width = vertical ? 200 : 3000, height = vertical ? 3000 : 200;
+        int stride = width * 4 + 16, calls = 0;
+        var input = new OcrRequest(new byte[stride * height], width, height, stride);
+        var result = PaddleOcrProvider.RecognizeRegions(input, (part, _) =>
+        {
+            Assert.Equal(stride, part.Stride);
+            Assert.Equal((part.Height - 1) * stride + part.Width * 4, part.Bgra32.Length);
+            OcrLine Line(int pos) => new("same", vertical ? new(10, pos, 40, 14) : new(pos, 10, 28, 14), null);
+            return new OcrResult(calls++ == 0 ? [Line(120), Line(1880)] : [Line(9), Line(130)], part.Language);
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(2, calls);
+        Assert.Equal(new[] { 120, 1880, 2002 }, result.Lines.Select(l => vertical ? l.Box.Y : l.Box.X).ToArray());
+    }
+
     private const int Width = 1000, Height = 360;
     private static readonly string[] Expected = ["SnapFusion OCR 2026", "屏幕截图 本地识别 中文测试", "离线优先 Offline First 12345"];
 

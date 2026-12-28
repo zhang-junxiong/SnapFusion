@@ -136,11 +136,12 @@ internal sealed partial class AdvancedToolsWindow : Window
 
     private void SetSource(BitmapSource? image)
     {
+        SetOcrRegion(null);
         sourceOutdated = false;
         input = null;
         inputError = null;
         if (image is null) inputError = "当前没有图片。请先截图或导入图片。二维码生成可以直接使用。";
-        else if (image.PixelWidth > 16384 || image.PixelHeight > 16384 || (long)image.PixelWidth * image.PixelHeight > WorkerWire.MaxPixels)
+        else if (!LocalRecognitionService.CanRecognize(image.PixelWidth, image.PixelHeight))
             inputError = ImageLimitMessage;
         else
         {
@@ -155,6 +156,7 @@ internal sealed partial class AdvancedToolsWindow : Window
     internal void InvalidateSource()
     {
         if (closed) return;
+        SetOcrRegion(null);
         if (usingSource) operation?.Cancel();
         sourceOutdated = true;
         input = null;
@@ -215,6 +217,7 @@ internal sealed partial class AdvancedToolsWindow : Window
         var buttons = new WrapPanel();
         AddCommand(buttons, "开始文字识别", RecognizeAsync, usesSource: true).Style = UiTheme.Style("PrimaryButton");
         copyOcr = AddCommand(buttons, "复制文字结果", token => CopyTextAsync(ocrText.Text, token), usesSource: true);
+        buttons.Children.Add(chooseOcrArea); buttons.Children.Add(wholeImage);
         heading.Children.Add(buttons); heading.Children.Add(new Label { Content = "识别结果（可编辑）", Target = ocrText });
         DockPanel.SetDock(heading, Dock.Top); panel.Children.Add(heading); panel.Children.Add(ocrText);
         return panel;
@@ -323,10 +326,18 @@ internal sealed partial class AdvancedToolsWindow : Window
     private async Task RecognizeAsync(CancellationToken token)
     {
         if (!RequireInput()) return;
-        ocrText.Clear(); status.Text = "正在本机识别文字…首次加载模型可能需要几秒。";
+        ocrText.Clear();
+        var area = ocrRegion;
+        BitmapSource target = input!;
+        if (area is { } selected)
+        {
+            var region = new CroppedBitmap(target, selected);
+            region.Freeze(); target = region;
+        }
+        status.Text = LocalRecognitionService.IsLong(target) ? "正在本机分段识别长图，可随时取消…" : "正在本机识别文字…首次加载模型可能需要几秒。";
         string language = (ocrLanguage.SelectedItem as ComboBoxItem)?.Tag as string ?? "zh-Hans+en";
         IReadOnlyList<RecognitionItem> result;
-        try { result = await OcrReader(input!, language, token); }
+        try { result = await OcrReader(target, language, token); }
         catch (InvalidOperationException error)
         {
             token.ThrowIfCancellationRequested();
@@ -335,13 +346,15 @@ internal sealed partial class AdvancedToolsWindow : Window
         }
         token.ThrowIfCancellationRequested();
         ocrText.Text = string.Join(Environment.NewLine, result.Select(line => line.Text));
-        SetOcrSelection(result);
+        SetOcrSelection(area is not { } origin ? result : result.Select(item => item.Bounds is { } b ?
+            item with { Bounds = new Int32Rect(b.X + origin.X, b.Y + origin.Y, b.Width, b.Height) } : item).ToArray());
         status.Text = string.IsNullOrWhiteSpace(ocrText.Text) ? "未识别到文字。请检查图片清晰度或裁剪文字区域后重试。" : "文字识别完成。点击预览中的文字可选中对应行，也可直接编辑结果。";
     }
 
     private async Task DecodeAsync(CancellationToken token)
     {
         if (!RequireInput()) return;
+        if (LocalRecognitionService.NeedsSlices(input!.PixelWidth, input.PixelHeight)) { status.Text = ImageLimitMessage; return; }
         decodedText.Clear(); status.Text = "正在本机识别二维码…";
         var packet = await RunImageAsync(WorkerOperation.DecodeQr, token);
         token.ThrowIfCancellationRequested();
@@ -448,6 +461,8 @@ internal sealed partial class AdvancedToolsWindow : Window
 
     private void UpdateControls()
     {
+        chooseOcrArea.IsEnabled = !busy && !closed && input is not null;
+        wholeImage.IsEnabled = chooseOcrArea.IsEnabled && ocrRegion.HasValue;
         foreach (var button in commands) button.IsEnabled = !closed && !busy;
         foreach (var button in qrOutputCommands) button.IsEnabled = !closed && !busy && generated is not null;
         if (sourceOutdated) foreach (var button in sourceCommands) button.IsEnabled = false;

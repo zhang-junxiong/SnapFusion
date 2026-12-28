@@ -18,6 +18,78 @@ namespace SnapFusion.Tests.Integration;
 public sealed partial class RecordingWorkerTests
 {
     [Fact]
+    public Task TrialStopsAtThreeSecondsPreservesFirstFrameAndWritesNoJob() => OnSta(async () =>
+    {
+        using var directory = new TestDirectory();
+        string root = Path.Combine(directory.Path, "jobs");
+        var fixture = Fixture();
+        RecordingWindow? ui = null;
+        try
+        {
+            fixture.Show(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            ui = new RecordingWindow(root, Target(fixture)) { Left = 520, Top = 80 };
+            ui.Show(); await ui.PendingOperation;
+            Descendants(ui).OfType<CheckBox>().Single(c => Equals(c.Content, "录入鼠标指针")).IsChecked = false;
+            await Click(ui, "试录 3 秒");
+            Assert.True(ui.CurrentStatus.IsTrial);
+            var timer = Stopwatch.StartNew();
+            while (ui.CurrentStatus.State == RecordingState.Recording && timer.Elapsed < TimeSpan.FromSeconds(12))
+                await Task.Delay(80, TestContext.Current.CancellationToken);
+            await ui.PendingOperation;
+            var state = ui.CurrentStatus;
+            Assert.Equal(RecordingState.Recorded, state.State);
+            Assert.Null(state.JobId);
+            Assert.Equal(0, state.StoredBytes);
+            Assert.InRange(state.SampleCount, 2, RecordingTrial.MaxSamples);
+            Assert.Equal(RecordingTrial.Duration, state.DurationTicks);
+            Assert.Empty(RecordingJournal.ListJobs(root));
+            await Click(ui, "回放试录"); await Task.Delay(350, TestContext.Current.CancellationToken);
+            await Click(ui, "查看首帧");
+            var img = Assert.IsAssignableFrom<BitmapSource>(Descendants(ui).OfType<Image>().Single(i=>i.Source != null).Source);
+            var px = new byte[4];
+            img.CopyPixels(new Int32Rect(20,20,1,1),px,4,0);
+            Assert.Equal(new byte[]{60,40,220,255}, px);
+            await Click(ui, "清除试录");
+            Assert.Empty(RecordingJournal.ListJobs(root));
+            Assert.Equal(RecordingState.Ready, ui.CurrentStatus.State);
+            await ui.SuspendForCoreCaptureAsync(); ui.ResumeAfterCoreCapture();
+            Assert.Null(ui.CurrentStatus.PreviewBgra32);
+            Assert.DoesNotContain(Descendants(ui).OfType<Image>(), item => item.Source is not null);
+        }
+        finally { if (ui is not null) {ui.Close();await ui.CleanupTask;} fixture.Close(); }
+    });
+
+    [Fact]
+    public Task CoreCaptureEndsTrialWithoutDiscardingRealRecordings() => OnSta(async () =>
+    {
+        using var folder = new TestDirectory();
+        var root = Path.Combine(folder.Path,"jobs");
+        var fixture = Fixture();
+        try
+        {
+            fixture.Show(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            await using var client = await RecordingWorkerClient.ConnectAsync(root);
+            var token = TestContext.Current.CancellationToken;
+            var target = Target(fixture);
+            Assert.True((await client.SendAsync(new(RecordingOperation.Start,target,new(5,1280,false)),token)).Success);
+            await Until(client,s=>s.FrameCount>0);
+            var real = await client.SendAsync(new(RecordingOperation.Stop),token);
+            Assert.True((await client.SendAsync(new(RecordingOperation.StartTrial,target,new(5,1280,false)),token)).IsTrial);
+            await Until(client,s=>s.FrameCount>0);
+            await client.PauseForCoreCaptureAsync(TimeSpan.FromSeconds(2));
+            Assert.Equal(RecordingState.Recorded,client.Status.State);
+            Assert.True(client.Status.IsTrial);
+            var trial = await client.TakeTrialAsync(token);
+            try { Assert.True(trial.Pixels.Length > 0); }
+            finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(trial.Pixels); }
+            Assert.Null(client.Status.PreviewBgra32);
+            Assert.Equal(RecordingState.Ready, client.Status.State);
+            Assert.Equal(real.JobId,Assert.Single(RecordingJournal.ListJobs(root)).Id);
+        }
+        finally {fixture.Close();}
+    });
+
+    [Fact]
     public Task HdCaptureThenEncodeCompletesInsideTheExistingWorkerMemoryLimit() => OnSta(async () =>
     {
         using var directory=new TestDirectory();string root=Path.Combine(directory.Path,"jobs");var fixture=Fixture(new PixelRect(60,60,1920,1080));fixture.Show();

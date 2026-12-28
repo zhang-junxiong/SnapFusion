@@ -17,7 +17,7 @@ using SnapFusion.Worker.Protocol;
 
 namespace SnapFusion.App;
 
-internal sealed class RecordingWindow : Window
+internal sealed partial class RecordingWindow : Window
 {
     private readonly string root;
     private readonly RecordingTarget? target;
@@ -40,6 +40,7 @@ internal sealed class RecordingWindow : Window
     internal Task CleanupTask { get; private set; } = Task.CompletedTask;
     internal RecordingStatus CurrentStatus => current;
     private bool polling;
+    private (Button Button, object Label, Func<Task> Action)? requestedDuringPoll;
     internal bool BlocksUpdate => (busy && !polling) || current.State is
         RecordingState.Recording or RecordingState.Paused or RecordingState.Encoding or RecordingState.EncodingPaused;
     internal long CorePauseRequestedQpc { get; private set; }
@@ -62,6 +63,10 @@ internal sealed class RecordingWindow : Window
         var setupSection = UiLayout.Section(body, "录制设置");
         var settings = new WrapPanel(); setupSection.Children.Add(settings);
         AddField(settings, "帧率", fps); AddField(settings, "最长边", size); settings.Children.Add(cursor);
+        var warning = UiLayout.Caption("建议先试录，检查首帧指针和背景颜色。出现异常可关闭“录入鼠标指针”。");
+        cursor.Checked += (_, _) => warning.Visibility = Visibility.Visible;
+        cursor.Unchecked += (_, _) => warning.Visibility = Visibility.Collapsed;
+        if (target is not null) setupSection.Children.Add(warning);
         var recordingHelp = new TextBlock { Text = "最长 10 分钟 · 本机暂存合计上限 2 GiB · 每个导出文件上限 512 MiB\n无音频；GIF 为 256 色。", TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0) };
         recordingHelp.FontSize=12; recordingHelp.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); setupSection.Children.Add(recordingHelp);
         var activeSection = UiLayout.Section(body, "录制与导出");
@@ -69,7 +74,11 @@ internal sealed class RecordingWindow : Window
         AutomationProperties.SetName(preview, "实际录制画面预览");
         AutomationProperties.SetName(status, "录制状态"); AutomationProperties.SetName(progress, "编码进度");
         var controls = new WrapPanel(); activeSection.Children.Add(controls);
-        start = AddButton(controls, "开始录制", StartAsync);
+        start = AddButton(controls, "开始录制", () => StartAsync(false));
+        trialButton = AddButton(controls, "试录 3 秒", () => StartAsync(true));
+        trialButton.ToolTip = "仅在内存中预览首帧和短片，不写入录制暂存。";
+        trialButton.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+        AddTrialControls(activeSection);
         pause = AddButton(controls, "暂停", () => current.State == RecordingState.Paused
             ? BeginRecordingAsync(new(RecordingOperation.Resume))
             : CommandAsync(new(current.State == RecordingState.EncodingPaused ? RecordingOperation.Resume : RecordingOperation.Pause)));
@@ -92,7 +101,14 @@ internal sealed class RecordingWindow : Window
         recoveryHelp.FontSize=12; recoveryHelp.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); recoverySection.Children.Add(recoveryHelp);
         SourceInitialized += (_, _) => { int disabled = 1; _ = DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 3, ref disabled, sizeof(int)); PlaceOutsideTarget(); };
         Loaded += (_, _) => Run(RefreshAsync);
-        timer.Tick += (_, _) => { if (!busy && !closing && !suspended) Run(PollAsync); };
+        timer.Tick += (_, _) =>
+        {
+            if (busy || closing || suspended || client is null || trialFrames.Count > 0) return;
+            if (current.State is not (RecordingState.Recording or RecordingState.Encoding) &&
+                !(current.IsTrial && current.State == RecordingState.Recorded && current.SampleCount > 0)) return;
+            polling = true;
+            _ = Run(PollAsync);
+        };
         StateChanged += async (_, _) =>
         {
             if (hiddenForRecording && WindowState != WindowState.Minimized)
@@ -116,7 +132,16 @@ internal sealed class RecordingWindow : Window
     private Button AddButton(Panel parent, string label, Func<Task> action)
     {
         var button = new Button { Content = label, MinHeight = 38, Margin = new(0, 0, 8, 8), Padding = new(12, 6, 12, 6) };
-        button.Click += (_, _) => Run(action); parent.Children.Add(button); return button;
+        button.Click += (_, _) =>
+        {
+            if (polling && busy)
+            {
+                requestedDuringPoll ??= (button, button.Content, action);
+                UpdateControls();
+            }
+            else _ = Run(action);
+        };
+        parent.Children.Add(button); return button;
     }
     private Task Run(Func<Task> action)
     {
@@ -134,7 +159,7 @@ internal sealed class RecordingWindow : Window
             if (client is not null && (client.IsInterrupted || client.ActiveProcessId is null))
             { await client.DisposeAsync(); client = null; }
         }
-        finally { busy = false; UpdateControls(); }
+        finally { busy = polling = false; requestedDuringPoll = null; UpdateControls(); }
     }
     private async Task EnsureClientAsync()
     {
@@ -144,15 +169,26 @@ internal sealed class RecordingWindow : Window
     }
     private async Task CommandAsync(RecordingRequest request)
     {
+        if (request.Operation is RecordingOperation.Encode or RecordingOperation.Discard) ResetTrial();
         await EnsureClientAsync();
-        await client!.SendAsync(request); current = client.Status; Render();
+        await client!.SendAsync(request); current = client.Status;
+        if (current.IsTrial && current.State == RecordingState.Recorded && current.SampleCount > 0 &&
+            !suspended && !closing && trialFrames.Count == 0)
+            await ReceiveTrialAsync();
+        if (current.IsTrial && current.State != RecordingState.Recording && hiddenForRecording && !suspended && !closing)
+        {
+            hiddenForRecording = false;
+            WindowState = WindowState.Normal;
+        }
+        Render();
     }
-    private async Task StartAsync()
+    private async Task StartAsync(bool trial)
     {
         if (suspended || target is null) return;
         await EnsureClientAsync(); if (suspended || closing) return;
+        ResetTrial();
         jobs.SelectedItem = null;
-        await BeginRecordingAsync(new(RecordingOperation.Start, target, new((int)fps.SelectedItem, (int)size.SelectedItem, cursor.IsChecked == true)));
+        await BeginRecordingAsync(new(trial ? RecordingOperation.StartTrial : RecordingOperation.Start, target, new((int)fps.SelectedItem, (int)size.SelectedItem, cursor.IsChecked == true)));
     }
     private async Task BeginRecordingAsync(RecordingRequest request)
     {
@@ -176,13 +212,21 @@ internal sealed class RecordingWindow : Window
     }
     private async Task PollAsync()
     {
-        if (client is null) return;
-        polling = true;
+        if (client is null || trialFrames.Count > 0) return;
         try { await CommandAsync(new(RecordingOperation.Status)); }
         finally { polling = false; }
+        // Keep pause/stop responsive during a pipe round trip, but never turn a
+        // queued command into its opposite if the underlying state has changed.
+        if (requestedDuringPoll is not { } request || closing || suspended) return;
+        requestedDuringPoll = null;
+        busy = false; UpdateControls();
+        bool valid = request.Button.IsEnabled && Equals(request.Button.Content, request.Label);
+        busy = true; UpdateControls();
+        if (valid) await request.Action();
     }
     private async Task RefreshAsync()
     {
+        ResetTrial();
         await CommandAsync(new(RecordingOperation.List));
         Guid? selected = (jobs.SelectedItem as JobChoice)?.Job.Id;
         jobs.ItemsSource = current.Jobs?.Select(x => new JobChoice(x)).ToArray();
@@ -250,11 +294,21 @@ internal sealed class RecordingWindow : Window
             RecordingState.Recorded => "录制已停止，可选择 GIF 或 MP4 导出", RecordingState.Encoding => current.TotalFrames == 0 ? "正在校验可恢复帧…" : "正在编码…",
             RecordingState.EncodingPaused => "编码已暂停，已完成的进度保留；点击“继续编码”恢复",
             RecordingState.Completed => "编码完成，点击“另存为…”保存文件", RecordingState.Failed => "录制或编码已中断，可从暂存恢复", RecordingState.Canceled => "暂存已删除", _ => "准备就绪" };
+        if (current.IsTrial) stateText = current.State switch
+        {
+            RecordingState.Recording => "正在试录，3 秒后自动停止",
+            RecordingState.Recorded when trialFrames.Count > 0 => "试录完成，当前显示首帧。可回放检查指针和背景，本次不保存",
+            RecordingState.Recorded => "试录已停止，未采集到画面，请重试",
+            _ => "试录已中断，请检查录制目标"
+        };
         status.Text = stateText + (current.ErrorCode is null ? "。" : "。" + ErrorText(current.ErrorCode));
         metrics.Text = $"{TimeSpan.FromTicks(current.DurationTicks):mm\\:ss} · {current.Width} × {current.Height} · 已录 {current.FrameCount} 帧 · 跳过 {current.DroppedFrames} 帧 · 暂存 {current.StoredBytes / 1048576d:F1} MiB";
+        if (current.RemainingStorageBytes is { } remaining)
+            metrics.Text += $"\n剩余时长 {TimeSpan.FromTicks(Math.Max(0, 600 * TimeSpan.TicksPerSecond - current.DurationTicks)):mm\\:ss} · 暂存剩余额度 {remaining / 1048576d:F1} MiB";
         progress.IsIndeterminate = current.State == RecordingState.Encoding && current.TotalFrames == 0;
         progress.Value = current.TotalFrames > 0 ? 100d * current.EncodedFrames / current.TotalFrames : 0;
-        if (current.PreviewBgra32 is not null)
+        if (trialFrames.Count > 0) ShowTrialFrame(0);
+        else if (current.PreviewBgra32 is not null)
         {
             byte[] bytes = Convert.FromBase64String(current.PreviewBgra32);
             try
@@ -285,11 +339,12 @@ internal sealed class RecordingWindow : Window
         _ => "操作未完成，已提交的暂存仍可在恢复列表中检查。" };
     private void UpdateControls()
     {
-        bool enabled = !busy && !closing && !suspended;
+        bool enabled = (!busy || (polling && requestedDuringPoll is null)) && !closing && !suspended;
         bool active = current.State is RecordingState.Recording or RecordingState.Paused;
         bool encoding = current.State is RecordingState.Encoding or RecordingState.EncodingPaused;
         start.IsEnabled = enabled && target is not null && !active && !encoding;
-        stop.IsEnabled = enabled && active; pause.IsEnabled = enabled && (active || encoding);
+        trialButton.IsEnabled = start.IsEnabled;
+        stop.IsEnabled = enabled && active; pause.IsEnabled = enabled && (active && !current.IsTrial || encoding);
         pause.Content = current.State switch { RecordingState.Paused => "继续录制", RecordingState.EncodingPaused => "继续编码", RecordingState.Encoding => "暂停编码", _ => "暂停" };
         bool recoverable = jobs.SelectedItem is JobChoice choice ? choice.Job.FrameCount > 0 && !choice.Job.Active : current.FrameCount > 0;
         gif.IsEnabled = mp4.IsEnabled = enabled && !active && !encoding && SelectedId is not null && recoverable;
@@ -326,6 +381,7 @@ internal sealed class RecordingWindow : Window
     }
     public async Task SuspendForCoreCaptureAsync(TimeSpan? pauseTimeout = null)
     {
+        playback.Stop();
         suspended = true;
         var pausingClient = client;
         clientPauseDiagnostics = null;
@@ -341,17 +397,27 @@ internal sealed class RecordingWindow : Window
         {
             // Even a failed Hide must observe the already-started bounded request.
             await pendingPause;
-            if (pausingClient is not null) current = pausingClient.Status;
+            if (pausingClient is not null && trialFrames.Count == 0) current = pausingClient.Status;
             CorePauseCompletedQpc = Stopwatch.GetTimestamp();
             clientPauseDiagnostics = pausingClient?.CorePauseDiagnostics;
         }
     }
-    public void ResumeAfterCoreCapture() { if (closing) return; suspended = false; Show(); Render(); }
+    public void ResumeAfterCoreCapture()
+    {
+        if (closing) return;
+        suspended = false;
+        if (current.IsTrial && current.State != RecordingState.Recording && hiddenForRecording)
+        {
+            hiddenForRecording = false;
+            WindowState = WindowState.Normal;
+        }
+        Show(); Render();
+    }
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (canClose) return;
         e.Cancel = true; if (closing) return;
-        closing = true; timer.Stop(); UpdateControls(); CleanupTask = CloseAsync();
+        closing = true; timer.Stop(); ResetTrial(); UpdateControls(); CleanupTask = CloseAsync();
     }
     private async Task CloseAsync()
     {

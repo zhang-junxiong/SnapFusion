@@ -12,6 +12,31 @@ namespace SnapFusion.Tests.Integration;
 public sealed partial class HistoryWindowTests
 {
     [Fact]
+    public Task ImportedTallPngIndexesTheBottomOfTheImage() => OnSta(async () =>
+    {
+        using var directory = new TestDirectory();
+        var log = new SafeDiagnosticsLog(Path.Combine(directory.Path, "logs"));
+        await using var service = new HistoryService(Path.Combine(directory.Path, "history"), log, _ => { });
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(Brushes.White, null, new Rect(0,0,400,17000));
+            dc.DrawText(new FormattedText("ERROR 4820", CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+                new Typeface("Consolas"), 36, Brushes.Black, 1), new Point(12,16830));
+        }
+        var image = new RenderTargetBitmap(400,17000,96,96,PixelFormats.Pbgra32);
+        image.Render(visual); image.Freeze();
+        await service.ConfigureAsync(true, 256L * 1024 * 1024, true);
+        var id = Guid.NewGuid();
+        Assert.True(service.TryEnqueue(id,image,"file"));
+        await service.DrainAsync();
+        await service.WaitForOcrAsync().WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var found = await service.ReadAsync(r => r.List(10,0,false,"4820",false,true));
+        Assert.Equal(id,Assert.Single(found).Id);
+        Assert.Equal(HistoryTextState.Indexed,await service.ReadAsync(r => r.GetTextState(id)));
+    });
+
+    [Fact]
     public async Task ForegroundOwnsTheNextSlotWhenItInterruptsBackgroundOcr()
     {
         using var background = new CancellationTokenSource();

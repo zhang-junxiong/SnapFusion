@@ -16,6 +16,13 @@ namespace SnapFusion.Tests.Integration;
 public sealed class UpdateViewTests
 {
     [Fact]
+    public void PlainReleaseNotesKeepLimitationsWithoutMarkdownPunctuation()
+    {
+        string result = UpdateView.PlainReleaseNotes("## 已知限制\n\n- **长图**请核对 `OCR`");
+        Assert.Equal("已知限制" + Environment.NewLine + Environment.NewLine + "• 长图请核对 OCR", result);
+    }
+
+    [Fact]
     public Task VerifiedDownloadIsReusedWhenRestartIsDeferred() => G02TestSupport.RunOnStaDispatcherAsync(async (token, _) =>
     {
         string directory = Path.Combine(Path.GetTempPath(), "SnapFusion-update-ui", Guid.NewGuid().ToString("N"));

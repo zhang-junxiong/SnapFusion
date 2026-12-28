@@ -14,6 +14,26 @@ namespace SnapFusion.Tests.Integration;
 
 public sealed partial class AsyncOutputTests
 {
+    [Fact]
+    public Task OrdinaryPreferencesDoNotCancelPendingHistory() => WithWindow(async (window, directory) =>
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocker = window.History.ReadAsync(_ => { entered.SetResult(); release.Wait(token); return true; }, token);
+        var id = Guid.NewGuid();
+        try
+        {
+            await entered.Task.WaitAsync(token);
+            window.SetImage(Fixture(), sessionId: id);
+            await window.SaveCurrentAsync(bitmap => { ImageTransfer.Save(bitmap, Path.Combine(directory, "output.png")); return true; });
+            Assert.Null(await window.ApplySettingsAsync(window.CurrentSettings with { MagnifierScale = 4 }).WaitAsync(TimeSpan.FromSeconds(5), token));
+        }
+        finally { release.Set(); await blocker; }
+        await window.History.DrainAsync();
+        Assert.NotNull(await window.History.ReadAsync(r => r.Get(id), token));
+    });
+
     [Theory]
     [InlineData(AnnotationKind.Mosaic)]
     [InlineData(AnnotationKind.Blur)]

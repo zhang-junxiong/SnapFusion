@@ -13,6 +13,17 @@ internal sealed class AnnotationPreviewRenderer(BitmapSource source,
     private bool running;
     private AnnotationRenderer? renderer;
 
+    // Both callers acquire RasterSlot before touching the renderer. Reuse only
+    // frozen patches with an exact annotation and preceding-layer match, never
+    // a preview drawing (which may contain a pending gesture or omit a crop).
+    internal Task<BitmapSource> ExportAsync(AnnotationDocument document, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var snapshot = document.CopyForRendering();
+        return AnnotationRenderThread.RunAsync(() =>
+            (renderer ??= new AnnotationRenderer(source)).Render(snapshot, cancellationToken), cancellationToken);
+    }
+
     internal Task<DrawingGroup> Request(AnnotationDocument document, AnnotationObject? preview, Guid? replacedId)
     {
         var snapshot = document.CopyForRendering();

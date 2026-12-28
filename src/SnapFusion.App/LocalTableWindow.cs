@@ -31,7 +31,8 @@ internal sealed class LocalTableWindow : Window
         var copy = new Button { Content = "复制为 TSV", Style = UiTheme.Style("PrimaryButton") };
         UiTheme.SetButtonIcon(copy, "copy");
         var close = new Button { Content = "关闭", Margin = new Thickness(8,0,0,0), IsCancel = true };
-        actions.Children.Add(copy); actions.Children.Add(close);
+        var identifiers = new CheckBox { Content = "保留前导零和长编号", VerticalAlignment = VerticalAlignment.Center, Margin = new(10, 0, 0, 0) };
+        actions.Children.Add(copy); actions.Children.Add(close); actions.Children.Add(identifiers);
         DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
         var split = new Grid();
         split.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -89,7 +90,7 @@ internal sealed class LocalTableWindow : Window
             try
             {
                 string tsv = LocalTableLayout.ToTsv(data.Rows.Cast<DataRow>().Select(r =>
-                    data.Columns.Cast<DataColumn>().Select(c => r[c] as string ?? "")));
+                    data.Columns.Cast<DataColumn>().Select(c => r[c] as string ?? "")), identifiers.IsChecked == true);
                 (writeClipboard ?? Clipboard.SetText)(tsv);
                 hint.Text = "表格已复制，可以粘贴到 Excel。";
             }

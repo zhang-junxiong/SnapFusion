@@ -12,6 +12,16 @@ internal sealed record RecognitionItem(string Text, Int32Rect? Bounds);
 /// <summary>Input is the caller's final, cropped/annotated export, never the underlying capture session.</summary>
 internal static class LocalRecognitionService
 {
+    internal static bool NeedsSlices(int w, int h) =>
+        w > 16384 || h > 16384 || (long)w * h > WorkerWire.MaxPixels;
+
+    internal static bool CanRecognize(int w, int h) =>
+        w > 0 && h > 0 && (!NeedsSlices(w, h) ||
+        (Math.Min(w,h) >= 16 && Math.Max(w,h) <= 32768 && (long)w * h <= ImageTransfer.MaximumImagePixels));
+
+    internal static bool IsLong(BitmapSource image) => Math.Max(image.PixelWidth, image.PixelHeight) > 1920 &&
+        Math.Max(image.PixelWidth, image.PixelHeight) >= Math.Min(image.PixelWidth, image.PixelHeight) * 2;
+
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeTextAsync(BitmapSource composite, CancellationToken token) =>
         RecognizeAsync(composite, WorkerOperation.Ocr, token);
 
@@ -29,11 +39,13 @@ internal static class LocalRecognitionService
         ArgumentNullException.ThrowIfNull(composite);
         token.ThrowIfCancellationRequested();
         int width = composite.PixelWidth, height = composite.PixelHeight;
-        if (width <= 0 || height <= 0 || width > 16384 || height > 16384 || (long)width * height > WorkerWire.MaxPixels)
+        if (!CanRecognize(width, height) || (operation != WorkerOperation.Ocr && NeedsSlices(width, height)))
             throw new InvalidOperationException("选区超过本地识别上限，请缩小选区后重试。");
 
         var input = composite;
         if (!input.IsFrozen) { input = composite.CloneCurrentValue(); input.Freeze(); }
+        if (NeedsSlices(width, height))
+            return await RecognizeLargeAsync(input, token, background, language).ConfigureAwait(false);
 
         var pixels = await Task.Run(() => CopyPixels(input, token), token).ConfigureAwait(false);
         try
@@ -67,6 +79,39 @@ internal static class LocalRecognitionService
         catch (FileNotFoundException) { throw new InvalidOperationException("离线识别组件缺失，请重新解压完整安装包。"); }
         catch (IOException) { throw new InvalidOperationException("本地识别进程未正常完成，请重试。"); }
         finally { CryptographicOperations.ZeroMemory(pixels); }
+    }
+
+    // Imported images can exceed one IPC frame. Keep the original resolution and the
+    // existing wire limits, and yield the foreground OCR slot between large sections.
+    private static async Task<IReadOnlyList<RecognitionItem>> RecognizeLargeAsync(
+        BitmapSource input, CancellationToken token, bool background, string language)
+    {
+        bool vertical = input.PixelHeight >= input.PixelWidth;
+        int length = Math.Max(input.PixelWidth, input.PixelHeight);
+        int span = Math.Min(16384, WorkerWire.MaxPixels / Math.Min(input.PixelWidth, input.PixelHeight));
+        var items = new List<RecognitionItem>();
+        for (int start = 0; start < length; start += span - 64)
+        {
+            token.ThrowIfCancellationRequested();
+            int size = Math.Min(span, length - start);
+            var region = vertical ? new Int32Rect(0, start, input.PixelWidth, size) :
+                new Int32Rect(start, 0, size, input.PixelHeight);
+            var crop = new CroppedBitmap(input, region);
+            crop.Freeze();
+            var lines = await RecognizeAsync(crop, WorkerOperation.Ocr, token, background, language).ConfigureAwait(false);
+            foreach (var line in lines)
+            {
+                if (line.Bounds is not { } local) { items.Add(line); continue; }
+                var box = new Int32Rect(local.X + region.X, local.Y + region.Y, local.Width, local.Height);
+                int center = vertical ? box.Y + box.Height / 2 : box.X + box.Width / 2;
+                // Assign each half of the shared strip to a single section.
+                if (start > 0 && center < start + 32 || start + size < length && center >= start + size - 32) continue;
+                items.Add(line with { Bounds = box });
+            }
+            if (start + size == length) break;
+        }
+        token.ThrowIfCancellationRequested();
+        return items.OrderBy(line => line.Bounds?.Y).ThenBy(line => line.Bounds?.X).ToArray();
     }
 
     private static Int32Rect? Box(int x, int y, int w, int h, int width, int height)

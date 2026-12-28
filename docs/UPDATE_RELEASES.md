@@ -1,6 +1,8 @@
 # 发布与软件内更新
 
-源码仓库 `zhang-junxiong/SnapFusion` 保持私有；公开下载仓库为 `zhang-junxiong/SnapFusion-Releases`。后者只提交下载说明，不提交源代码、开发报告或测试数据。
+源码仓库 [SnapFusion](https://github.com/zhang-junxiong/SnapFusion) 和下载仓库 [SnapFusion-Releases](https://github.com/zhang-junxiong/SnapFusion-Releases) 均公开。下载仓库只提供下载说明和发布文件，不提交源代码、开发报告或测试数据。
+
+正式发布时先确定源码提交，再构建和验包。核对程序版本号中的提交标识、本地 ZIP 摘要、验证报告及下载文件摘要。若本地候选版包含未提交修改，构建信息会带有 `local` 标记。单独记录例外及其验证缺口，保留各轮原始失败数据。
 
 应用在“软件更新”页面由用户手动发起检查，读取公开 GitHub Releases。普通源码提交不会生成可下载版本；应先完成构建、测试、打包与验包，再发布一个新版本。没有自动触发的收费 CI，也不使用用户令牌访问公开下载。
 

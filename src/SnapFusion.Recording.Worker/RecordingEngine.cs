@@ -26,6 +26,10 @@ internal sealed class RecordingEngine(string root) : IDisposable
     private int width, height, frameCount, dropped, encoded;
     private long stored, duration, lastTimestamp, nextDue;
     private byte[]? lastPixels;
+    private byte[]? trialPixels;
+    private int trialWidth, trialHeight, trialCount;
+    private bool trial;
+    private long recordingBudget;
     private string? preview;
     private int previewWidth, previewHeight;
     private string? error, outputFile, temporaryOutput;
@@ -47,7 +51,13 @@ internal sealed class RecordingEngine(string root) : IDisposable
                 case RecordingOperation.List:
                     return Snapshot() with { Jobs = RecordingJournal.ListJobs(root).Select(x => new RecordingJobSummary(x.Id, x.CreatedAtUtc, x.Width, x.Height, x.FrameCount, x.DurationTicks, x.Active, x.Warning)).ToArray() };
                 case RecordingOperation.Start: Start(request.Target, request.Options); break;
+                case RecordingOperation.StartTrial: Start(request.Target, request.Options, true); break;
+                case RecordingOperation.TakeTrial:
+                    if (!trial || state != RecordingState.Recorded || trialCount == 0)
+                        throw new InvalidOperationException("NO_RECORDING");
+                    break;
                 case RecordingOperation.Pause:
+                    if (trial && state == RecordingState.Recording) { Stop(); break; }
                     if (state == RecordingState.Recording) { if (clock?.IsRunning == true) clock.Pause(); state = RecordingState.Paused; }
                     else if (state == RecordingState.Encoding) PauseEncoding();
                     break;
@@ -84,7 +94,7 @@ internal sealed class RecordingEngine(string root) : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             string code = Code(ex);
-            if (state is RecordingState.Recording or RecordingState.Paused && request.Operation != RecordingOperation.Start ||
+            if (state is RecordingState.Recording or RecordingState.Paused && request.Operation is not (RecordingOperation.Start or RecordingOperation.StartTrial) ||
                 state == RecordingState.Encoding && request.Operation == RecordingOperation.Pause)
                 Fail(code);
             return Snapshot() with { Success = false, ErrorCode = code };
@@ -101,13 +111,13 @@ internal sealed class RecordingEngine(string root) : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException) { Fail(Code(ex)); }
     }
 
-    private void Start(RecordingTarget? requested, RecordingOptions? settings)
+    private void Start(RecordingTarget? requested, RecordingOptions? settings, bool trialOnly = false)
     {
         if (state is RecordingState.Recording or RecordingState.Paused or RecordingState.Encoding or RecordingState.EncodingPaused) throw new InvalidOperationException("RECORDING_BUSY");
         ArgumentNullException.ThrowIfNull(requested); settings ??= new();
         if (settings.FramesPerSecond is not (5 or 10 or 15 or 30) || settings.MaxEdge is not (1280 or 1920 or 4096)) throw new ArgumentException("RECORDING_OPTIONS");
         var jobs = RecordingJournal.ListJobs(root);
-        if (jobs.Count >= 50) throw new InvalidOperationException("RECOVERY_JOB_LIMIT");
+        if (!trialOnly && jobs.Count >= 50) throw new InvalidOperationException("RECOVERY_JOB_LIMIT");
         TargetValidation.Validate(requested);
         IRecordingCapture? started = null; RecordingJournal? created = null;
         try
@@ -126,10 +136,15 @@ internal sealed class RecordingEngine(string root) : IDisposable
             int outWidth = Math.Max(2, ((int)(sourceWidth * ratio)) & ~1);
             int outHeight = Math.Max(2, ((int)(sourceHeight * ratio)) & ~1);
             long available = 2L * 1024 * 1024 * 1024 - jobs.Sum(x => x.StoredBytes);
-            if (available < 1) throw new IOException("FRAME_STORAGE_LIMIT");
-            created = RecordingJournal.Start(root, outWidth, outHeight, settings.FramesPerSecond, new RecordingJournalLimits(MaxPngBytes: available));
+            if (!trialOnly)
+            {
+                if (available < 1) throw new IOException("FRAME_STORAGE_LIMIT");
+                created = RecordingJournal.Start(root, outWidth, outHeight, settings.FramesPerSecond, new RecordingJournalLimits(MaxPngBytes: available));
+            }
+            ClearTrial();
+            trial = trialOnly; recordingBudget = Math.Max(0, available);
             target = requested; options = settings; capture = started; started = null; journal = created; created = null;
-            width = outWidth; height = outHeight; id = journal.Id;
+            width = outWidth; height = outHeight; id = journal?.Id;
             clock = new(); frameCount = 0; stored = 0; duration = 0; dropped = 0; encoded = 0; nextDue = 0; lastTimestamp = 0;
             error = null; outputFile = null; preview = null; previewWidth = previewHeight = 0; startup.Restart(); state = RecordingState.Recording;
         }
@@ -140,7 +155,7 @@ internal sealed class RecordingEngine(string root) : IDisposable
     {
         TargetValidation.Validate(target!);
         long ticks = clock!.Ticks;
-        if (ticks >= MaximumTicks) { Stop(); return; }
+        if (ticks >= TimeLimit) { Stop(); return; }
         if (frameCount != 0 && ticks < nextDue) return;
         // WGC emits on content change. Reuse the last frame for unchanged content, with current active time.
         Captured? incoming = null;
@@ -165,13 +180,17 @@ internal sealed class RecordingEngine(string root) : IDisposable
             return;
         }
         ticks = frameCount == 0 ? 0 : clock.Ticks;
-        if (ticks >= MaximumTicks) { Stop(); return; }
+        if (ticks >= TimeLimit) { Stop(); return; }
         if (frameCount > 0 && ticks <= lastTimestamp) return;
         long interval = TimeSpan.TicksPerSecond / options.FramesPerSecond;
         if (frameCount > 0) dropped = checked(dropped + (int)Math.Max(0, ticks / interval - lastTimestamp / interval - 1));
-        byte[] png = WicPngCodec.EncodeBgra(width, height, lastPixels);
-        try { journal!.AppendPng(png, ticks); stored += png.Length; }
-        finally { CryptographicOperations.ZeroMemory(png); }
+        if (trial) AddTrialSample(lastPixels, ticks);
+        else
+        {
+            byte[] png = WicPngCodec.EncodeBgra(width, height, lastPixels);
+            try { journal!.AppendPng(png, ticks); stored += png.Length; }
+            finally { CryptographicOperations.ZeroMemory(png); }
+        }
         lastTimestamp = ticks; frameCount++; nextDue = (ticks / interval + 1) * interval;
         MakePreview(lastPixels);
         if (frameCount == 1) clock.Resume();
@@ -182,7 +201,7 @@ internal sealed class RecordingEngine(string root) : IDisposable
     {
         if (capture is null && journal is null) return;
         if (clock?.IsRunning == true) clock.Pause();
-        duration = frameCount == 0 ? 0 : Math.Min(MaximumTicks, Math.Max(clock!.Ticks, lastTimestamp + 1));
+        duration = frameCount == 0 ? 0 : Math.Min(TimeLimit, Math.Max(clock!.Ticks, lastTimestamp + 1));
         try { if (frameCount > 0) journal?.Stop(duration); }
         finally
         {
@@ -195,6 +214,7 @@ internal sealed class RecordingEngine(string root) : IDisposable
     private void BeginEncoding(Guid? requestedId, RecordingFormat requestedFormat)
     {
         if (state is RecordingState.Recording or RecordingState.Paused or RecordingState.Encoding or RecordingState.EncodingPaused) throw new InvalidOperationException("RECORDING_BUSY");
+        ClearTrial();
         if (!Enum.IsDefined(requestedFormat)) throw new ArgumentException("RECORDING_FORMAT");
         Guid jobId = requestedId ?? id ?? throw new InvalidOperationException("NO_RECORDING");
         EndEncoding(); format = requestedFormat; id = jobId; encoded = 0; error = null; outputFile = null;
@@ -289,12 +309,44 @@ internal sealed class RecordingEngine(string root) : IDisposable
     private void Fail(string code)
     {
         try { Stop(); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
-        EndEncoding(); error = code; state = RecordingState.Failed;
+        EndEncoding();
+        if (trial) { ClearTrial(); trial = true; }
+        error = code; state = RecordingState.Failed;
     }
     private RecordingStatus Snapshot() => new(true, state, id, width, height, frameCount,
-        state is RecordingState.Recording or RecordingState.Paused ? Math.Min(MaximumTicks, clock?.Ticks ?? 0) : duration,
+        state is RecordingState.Recording or RecordingState.Paused ? Math.Min(TimeLimit, clock?.Ticks ?? 0) : duration,
         stored, dropped, encoded, (state is RecordingState.Encoding or RecordingState.EncodingPaused) && frames is null ? 0 : frameCount, error, outputFile,
-        PreviewWidth: previewWidth, PreviewHeight: previewHeight, PreviewBgra32: preview);
+        PreviewWidth: previewWidth, PreviewHeight: previewHeight, PreviewBgra32: preview,
+        IsTrial: trial, SampleWidth: trialWidth, SampleHeight: trialHeight, SampleCount: trialCount,
+        RemainingStorageBytes: !trial && state is (RecordingState.Recording or RecordingState.Paused) ? Math.Max(0, recordingBudget - stored) : null);
+
+    private long TimeLimit => trial ? RecordingTrial.Duration : MaximumTicks;
+
+    private void AddTrialSample(byte[] pixels, long ticks)
+    {
+        if (trialCount >= RecordingTrial.MaxSamples || ticks < trialCount * RecordingTrial.Duration / RecordingTrial.MaxSamples) return;
+        if (trialPixels is null)
+        {
+            double ratio = Math.Min(1, Math.Min((double)RecordingTrial.Width / width, (double)RecordingTrial.Height / height));
+            trialWidth = Math.Max(2, (int)(width * ratio)); trialHeight = Math.Max(2, (int)(height * ratio));
+            trialPixels = new byte[trialWidth * trialHeight * 4 * RecordingTrial.MaxSamples];
+        }
+        byte[] sample = FrameTransform.CropResize(pixels, width, height, 0, 0, width, height, trialWidth, trialHeight);
+        try { sample.CopyTo(trialPixels, trialCount * sample.Length); trialCount++; }
+        finally { CryptographicOperations.ZeroMemory(sample); }
+    }
+
+    internal ReadOnlyMemory<byte> TrialSamples => trialPixels.AsMemory(0, trialCount * trialWidth * trialHeight * 4);
+    internal void ClearTrial()
+    {
+        if (trialPixels is not null) CryptographicOperations.ZeroMemory(trialPixels);
+        if (trial && state is not (RecordingState.Recording or RecordingState.Paused))
+        {
+            preview = null; previewWidth = previewHeight = frameCount = dropped = width = height = 0;
+            duration = stored = 0; state = RecordingState.Ready; error = null;
+        }
+        trialPixels = null; trialCount = trialWidth = trialHeight = 0; trial = false;
+    }
     private void MakePreview(byte[] bgra)
     {
         double ratio = Math.Min(128d / width, 72d / height);
@@ -317,5 +369,5 @@ internal sealed class RecordingEngine(string root) : IDisposable
         InvalidOperationException when ex.Message is "TARGET_CHANGED" or "TARGET_UNAVAILABLE" or "RECORDING_BUSY" or "RECOVERY_JOB_LIMIT" or "NO_RECORDING" => ex.Message,
         _ => "RECORDING_FAILED"
     };
-    public void Dispose() { try { Stop(); } catch (Exception ex) when (ex is not OutOfMemoryException) { } EndEncoding(); }
+    public void Dispose() { try { Stop(); } catch (Exception ex) when (ex is not OutOfMemoryException) { } ClearTrial(); EndEncoding(); }
 }

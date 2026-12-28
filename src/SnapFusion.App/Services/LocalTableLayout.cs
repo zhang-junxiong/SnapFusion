@@ -155,7 +155,11 @@ internal sealed partial class LocalTableLayout
         return Math.Clamp(index >= 0 ? index : ~index - 1, 0, edges.Length - 2);
     }
 
-    internal static string ToTsv(IEnumerable<IEnumerable<string>> rows) =>
+    internal static string ToTsv(IEnumerable<IEnumerable<string>> rows, bool identifiersAsText = false) =>
         string.Join(Environment.NewLine, rows.Select(row => string.Join("\t", row.Select(cell =>
-            cell.Replace('\t', ' ').Replace('\r', ' ').Replace('\n', ' ')))));
+        {
+            string safe = ScreenshotAiFormat.SafeCell(cell);
+            return identifiersAsText && safe.Length > 1 && (safe[0] == '0' || safe.Length > 15) &&
+                safe.All(char.IsAsciiDigit) ? "'" + safe : safe;
+        }))));
 }

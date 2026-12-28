@@ -45,10 +45,40 @@ public sealed class WindowCursorCapture : IRecordingCapture
 
     public WindowCursorCapture(nint window)
     {
-        this.window = window; content = new WgcCapture(window, captureCursor: false);
-        Width = content.Width; Height = content.Height;
-        try { observer = new WgcCapture(window, captureCursor: true); }
-        catch { content.Dispose(); content = null; throw; }
+        this.window = window;
+        try
+        {
+            // Snapshot an owned animation before WGC starts producing frames. Otherwise
+            // validating every ANI step consumes the first observation budget and can
+            // evict the very first cursor frame from the two-buffer observer.
+            var initial = Observe();
+            if (initial.Visible && initial.Owned)
+            {
+                PrepareRaster(initial.Cursor);
+                if (animation is not null)
+                    for (uint i = 0; i < animation.Count; i++) _ = Support(i);
+            }
+            content = new WgcCapture(window, captureCursor: false);
+            Width = content.Width; Height = content.Height;
+            previousGeometry = WindowBounds();
+            previousPointer = Observe();
+            pointerGeometryEpoch = NowTicks();
+            observer = new WgcCapture(window, captureCursor: true);
+        }
+        catch
+        {
+            content?.Dispose(); animation?.Dispose(); raster?.Dispose();
+            throw;
+        }
+    }
+
+    private void PrepareRaster(nint cursor)
+    {
+        animation?.Dispose(); animation = null; raster?.Dispose(); support.Clear();
+        raster = new NativeCursorRaster(cursor);
+        resourceShape = (raster.Width, raster.Height, raster.HotX, raster.HotY, raster.IsAnimated);
+        if (raster.IsAnimated) { animation = AnimatedCursorFrames.Create(cursor, raster); raster.Dispose(); }
+        cursorGeneration++; lastVerifiedObservation = 0; unverifiedAnimationStarted = NowTicks();
     }
 
     public Captured? TryRead()
@@ -104,11 +134,7 @@ public sealed class WindowCursorCapture : IRecordingCapture
         Captured source = firstContent ?? cleanFrames[^1];
         if (draw && (raster?.Cursor != snapshot.Cursor || NativeCursorRaster.Describe(snapshot.Cursor) != resourceShape))
         {
-            animation?.Dispose(); animation = null; raster?.Dispose(); raster = new NativeCursorRaster(snapshot.Cursor); support.Clear();
-            resourceShape = (raster.Width, raster.Height, raster.HotX, raster.HotY, raster.IsAnimated);
-            if (raster.IsAnimated) { animation = AnimatedCursorFrames.Create(snapshot.Cursor, raster); raster.Dispose(); }
-            cursorGeneration++; lastVerifiedObservation = 0;
-            unverifiedAnimationStarted = NowTicks();
+            PrepareRaster(snapshot.Cursor);
         }
 
         Captured? verified = FindVerified(draw, snapshot, geometry, current, bounds, out uint step, out Captured? paired);

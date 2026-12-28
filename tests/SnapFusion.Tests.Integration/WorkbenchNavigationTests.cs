@@ -9,6 +9,25 @@ namespace SnapFusion.Tests.Integration;
 
 public sealed partial class AsyncOutputTests
 {
+    [Fact]
+    public Task ClipboardImageRequiresHomeAndReplacementConsent() => WithWindow(async (window, _) =>
+    {
+        int reads = 0;
+        var imported = Fixture();
+        window.NavigateTo(WorkbenchPage.Tools);
+        await window.PasteImageAsync(() => { reads++; return imported; });
+        Assert.Equal(0, reads);
+        window.NavigateTo(WorkbenchPage.Home);
+        window.SetImage(Fixture());
+        var editor = window.Editor!;
+        editor.Document.Add(new AnnotationObject { Kind = AnnotationKind.Rectangle, Bounds = new(1,1,8,8) });
+        await window.PasteImageAsync(() => { reads++; return imported; }, () => false);
+        Assert.Same(editor, window.Editor);
+        await window.PasteImageAsync(() => { reads++; return imported; }, () => true);
+        Assert.NotSame(editor, window.Editor); Assert.Equal(2, reads);
+        Assert.Empty(window.Editor!.Document.Items);
+    });
+
     [Theory]
     [InlineData("历史记录", "History")]
     [InlineData("贴图管理", "Pins")]

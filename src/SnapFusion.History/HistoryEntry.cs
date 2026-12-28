@@ -1,5 +1,7 @@
 namespace SnapFusion.History;
 
+public enum HistoryTextState { Pending = 0, Indexed = 1, Empty = 2, TooLarge = 3, Partial = 4, Failed = 5 }
+
 public sealed record HistoryMetadata(
     Guid? Id = null,
     string SourceKind = "capture",

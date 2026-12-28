@@ -25,6 +25,7 @@ internal sealed class AnimatedCursorFrames : IDisposable
             if (!original.IsAnimated || original.FrameCount is < 2 or > 255 || !NativeLibrary.TryLoad(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "user32.dll"), out module) ||
                 !NativeLibrary.TryGetExport(module, "GetCursorFrameInfo", out nint address)) throw Unavailable();
             var getFrame = Marshal.GetDelegateForFunctionPointer<GetFrame>(address);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var deadline = Stopwatch.StartNew(); var geometryByImage = new Dictionary<string, (int X, int Y)>();
             var canonicalByImage = new Dictionary<string, uint>();
             for (uint step = 0; step < original.FrameCount; step++)
@@ -45,7 +46,6 @@ internal sealed class AnimatedCursorFrames : IDisposable
                 {
                     raster = new NativeCursorRaster(copy);
                     if (raster.IsAnimated || (raster.Width, raster.Height, raster.HotX, raster.HotY, raster.IsAnimated) != descriptor) throw Unavailable();
-                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                     byte[] background = new byte[checked((int)bytes)];
                     try
                     {

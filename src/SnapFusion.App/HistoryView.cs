@@ -13,7 +13,7 @@ using SnapFusion.Infrastructure;
 
 namespace SnapFusion.App;
 
-internal sealed class HistoryView : UserControl
+internal sealed partial class HistoryView : UserControl
 {
     private readonly HistoryService service;
     private Task pendingOperation = Task.CompletedTask;
@@ -69,6 +69,12 @@ internal sealed class HistoryView : UserControl
     private long previewGeneration;
     private long pageGeneration;
     private bool loadingTags;
+    private readonly Dictionary<Guid, string> tagDrafts = [];
+    private readonly Button removalButton;
+    private CancellationTokenSource? previewRequest;
+    private bool SearchPending => appliedFilters is { } current &&
+        (current.Query != search.Text.Trim() || current.Removed != (includeRemoved.IsChecked == true) ||
+         current.Favorite != (favoritesOnly.IsChecked == true) || current.TextSearch != service.TextSearchEnabled);
     private HistoryEntry? Selected => list.SelectedItem is ListBoxItem { Tag: Guid id } && entries.TryGetValue(id, out var entry) ? entry : null;
 
     public HistoryView(HistoryService service, Action<HistoryEntry, BitmapSource> open, Action<BitmapSource> pin, SafeDiagnosticsLog log, Action<HistoryEntry, BitmapSource, AnnotationDocument>? restore = null, FrameworkElement? toolbar = null)
@@ -96,7 +102,11 @@ internal sealed class HistoryView : UserControl
         searchHint.IsHitTestVisible = false;
         searchHint.Margin = new Thickness(12, 0, 20, 0); searchHint.VerticalAlignment = VerticalAlignment.Center;
         searchField.Children.Add(searchHint); searchBar.Children.Add(searchField);
-        search.TextChanged += (_, _) => searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        search.TextChanged += (_, _) =>
+        {
+            searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            UpdateBatchSelection();
+        };
         var find = AddButton(searchBar, "搜索", ApplySearchAsync);
         UiTheme.SetButtonIcon(find, "search");
         var clearFilters = AddButton(searchBar, "清空条件", async () =>
@@ -173,6 +183,7 @@ internal sealed class HistoryView : UserControl
             button.Margin = new Thickness(0, 0, 6, 0);
             button.Padding = new Thickness(8, 3, 8, 3);
         }
+        AddBatchMenu(batchActions);
         previewState.VerticalAlignment = VerticalAlignment.Center;
         previewState.HorizontalAlignment = HorizontalAlignment.Right;
         previewState.TextWrapping = TextWrapping.NoWrap;
@@ -220,20 +231,29 @@ internal sealed class HistoryView : UserControl
             await RefreshAsync();
         });
         UiTheme.SetButtonIcon(favoriteButton, "favorite");
-        var hide = AddButton(itemActions, "从列表移除", async () =>
+        removalButton = AddButton(itemActions, "从列表移除", async () =>
         {
             if (Selected is not { } selected) return;
+            if (selected.RemovedAtUtc.HasValue)
+            {
+                await service.ReadAsync(repo => repo.RestoreToList(selected.Id), lifetime.Token);
+                service.RequestOcrBackfill();
+                await RefreshAsync();
+                return;
+            }
             if (MessageBox.Show(Window.GetWindow(this), "从默认列表隐藏此记录，内部图片仍占用容量，也仍可在“显示已移除项目”中找到。\n不会删除曾导出到其他位置的文件。", "移除历史记录", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             await service.RemoveAsync(selected.Id, permanently: false, lifetime.Token); checkedEntries.Remove(selected.Id); await RefreshAsync();
         });
-        hide.ToolTip = "仅隐藏当前预览的记录，可在“显示已移除项目”中查看";
         var remove = AddButton(itemActions, "永久删除内部副本", async () =>
         {
             if (Selected is not { } selected) return;
             if (MessageBox.Show(Window.GetWindow(this), "永久删除该条历史及 SnapFusion 内部图片、可编辑原图和标注副本，无法通过历史重建恢复。\n不删除外部导出文件、剪贴板或独立贴图；这不是磁盘安全擦除。", "永久删除历史副本？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
-            await service.RemoveAsync(selected.Id, permanently: true, lifetime.Token); checkedEntries.Remove(selected.Id); await RefreshAsync();
+            await service.RemoveAsync(selected.Id, permanently: true, lifetime.Token);
+            checkedEntries.Remove(selected.Id); tagDrafts.Remove(selected.Id); await RefreshAsync();
         });
         remove.ToolTip = "仅删除当前预览的记录及内部副本，已导出的文件会保留";
+        var organize = CreateItemMenu(remove);
+        footer.Children.Add(organize);
         foreach (var action in footer.Children.OfType<Button>().Concat(itemActions.Children.OfType<Button>()))
             action.Padding = new Thickness(7, 3, 7, 3);
         foreach (var action in itemActions.Children.OfType<Button>()) action.Style = UiTheme.Style("GhostButton");
@@ -252,7 +272,10 @@ internal sealed class HistoryView : UserControl
         DockPanel.SetDock(commandScroll, Dock.Bottom);
         tags.TextChanged += (_, _) =>
         {
-            if (!loadingTags && Selected is not null) { tagFeedback.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundBrush"); tagFeedback.Text = "标签有修改，保存后用于搜索。"; }
+            if (loadingTags || Selected is not { } entry) return;
+            if (tags.Text == string.Join(Environment.NewLine, entry.Tags)) tagDrafts.Remove(entry.Id);
+            else tagDrafts[entry.Id] = tags.Text;
+            ShowDraftStatus();
         };
         results.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(37, GridUnitType.Star), MinWidth = 205, MaxWidth = 380 });
         results.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(63, GridUnitType.Star) });
@@ -264,6 +287,9 @@ internal sealed class HistoryView : UserControl
         // height here let commands consume the preview in short windows.
         detail.SizeChanged += (_, e) =>
         {
+            bool compactActions = e.NewSize.Height < 330;
+            organize.Visibility = compactActions ? Visibility.Visible : Visibility.Collapsed;
+            favoriteButton.Visibility = compactActions && e.NewSize.Width < 375 ? Visibility.Collapsed : Visibility.Visible;
             double available = Math.Max(0, e.NewSize.Height - 80);
             commandScroll.MaxHeight = Math.Min(available, e.NewSize.Height < 165 ? 42 : root.ActualHeight * .42);
         };
@@ -281,6 +307,11 @@ internal sealed class HistoryView : UserControl
             heading.Margin = new Thickness(0, 0, 0, compact ? 0 : 6);
             search.Width = Math.Clamp(e.NewSize.Width - (narrow ? 477 : 506), 144, 328);
             filterScroll.MaxHeight = compact ? 44 : 92;
+            selectPage.Margin = new Thickness(0, 8, narrow ? 6 : 12, 8);
+            selectionSummary.Margin = new Thickness(0, 0, narrow ? 4 : 10, 0);
+            selectionSummary.MaxWidth = narrow ? 157 : 280;
+            selectionSummary.TextTrimming = TextTrimming.CharacterEllipsis;
+            clearChecked.Padding = batchMore.Padding = new Thickness(narrow ? 4 : 8, 3, narrow ? 4 : 8, 3);
             detailCard.Margin = new Thickness(narrow ? 8 : 14, 0, 0, 0);
             detailCard.Padding = new Thickness(compact ? 5 : 10);
             frame.Padding = new Thickness(compact ? 5 : 12);
@@ -302,7 +333,7 @@ internal sealed class HistoryView : UserControl
             switchView.ToolTip = gallery ? "返回双栏预览，也可双击缩略图或按 Enter" : "切换到缩略图，快速勾选多张图片";
             UiTheme.SetButtonIcon(switchView, gallery ? "compare" : "grid");
             foreach (var refresh in refreshRowLayout) refresh();
-            UpdatePreviewState();
+            _ = UpdatePreviewAsync();
             if (list.SelectedItem is { } current) list.ScrollIntoView(current);
         }
         switchView.Click += (_, _) => ChangeView(!gallery);
@@ -332,6 +363,7 @@ internal sealed class HistoryView : UserControl
         DockPanel.SetDock(statusScroll, Dock.Bottom); root.Children.Add(statusScroll); root.Children.Add(body); Content = root;
 
         list.SelectionChanged += async (_, _) => await UpdatePreviewAsync();
+        service.TextStateChanged += OnTextStateChanged;
         Loaded += async (_, _) => await GuardAsync(RefreshAsync);
     }
 
@@ -341,22 +373,19 @@ internal sealed class HistoryView : UserControl
 
     private bool ConfirmBatchDeletion(IReadOnlyList<HistoryEntry> selected)
     {
-        int favorites = selected.Count(entry => entry.Favorite);
-        string favoriteNotice = favorites > 0 ? $"（其中 {favorites} 条已收藏）" : string.Empty;
-        return MessageBox.Show(Window.GetWindow(this),
-            $"将永久删除勾选的 {selected.Count} 条历史记录{favoriteNotice}，包括其他页的勾选项，以及对应的内部图片、可编辑原图和标注副本。删除后无法通过历史重建恢复。\n外部导出文件、剪贴板及独立贴图会保留。",
-            "批量删除历史记录？", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        return ConfirmRemoval(selected);
     }
 
     private async Task DeleteCheckedCoreAsync(Func<IReadOnlyList<HistoryEntry>, bool> confirm)
     {
         var selected = checkedEntries.Values.ToArray();
-        if (selected.Length == 0 || !confirm(selected) || closed) return;
+        if (SearchPending || selected.Length == 0 || !confirm(selected) || closed || SearchPending) return;
         lifetime.Token.ThrowIfCancellationRequested();
         SetBatchFeedback($"正在删除 {selected.Length} 条历史记录…");
         var result = await service.RemoveManyAsync(selected.Select(entry => entry.Id), permanently: true, lifetime.Token);
         if (closed) return;
-        foreach (Guid id in result.RemovedIds.Concat(result.MissingIds)) checkedEntries.Remove(id);
+        foreach (Guid id in result.RemovedIds.Concat(result.MissingIds))
+        { checkedEntries.Remove(id); tagDrafts.Remove(id); }
         UpdateBatchSelection();
         string message = $"已删除 {result.RemovedIds.Count} 条历史记录。";
         if (result.MissingIds.Count > 0) message += $"{result.MissingIds.Count} 条已不存在。";
@@ -387,7 +416,11 @@ internal sealed class HistoryView : UserControl
             batchBar.Visibility = entries.Count + checkedEntries.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             switchView.IsEnabled = entries.Count > 0;
             UpdatePreviewState();
-            clearChecked.IsEnabled = deleteChecked.IsEnabled = !closed && checkedEntries.Count > 0;
+            clearChecked.IsEnabled = !closed && checkedEntries.Count > 0;
+            deleteChecked.IsEnabled = clearChecked.IsEnabled && !SearchPending;
+            batchMore.IsEnabled = deleteChecked.IsEnabled;
+            if (SearchPending) selectionSummary.Text = "按 Enter 应用搜索";
+            selectionSummary.ToolTip = selectionSummary.Text;
         }
         finally { updatingChecks = false; }
     }
@@ -401,7 +434,9 @@ internal sealed class HistoryView : UserControl
     internal void Close()
     {
         if (closed) return;
+        service.TextStateChanged -= OnTextStateChanged;
         closed = true; lifetime.Cancel(); pageLifetime?.Cancel(); pageLifetime?.Dispose(); pageLifetime = null;
+        previewRequest?.Cancel(); tagDrafts.Clear(); thumbnails.Clear();
         SetPreview(null); list.Items.Clear(); refreshRowLayout.Clear(); entries.Clear(); selectionBoxes.Clear(); checkedEntries.Clear();
         UpdateBatchSelection();
         CleanupTask = FinishClosedAsync();
@@ -455,8 +490,7 @@ internal sealed class HistoryView : UserControl
     private async Task SaveTagsAsync()
     {
         if (Selected is not { } selected) return;
-        string[] values = tags.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-            .Select(value => value.Trim()).Where(value => value.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        string[] values = ParseTags(tags.Text);
         if (values.Length > 16 || values.Any(value => value.Length > 64 || value.Any(char.IsControl)))
         {
             tagFeedback.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
@@ -466,6 +500,7 @@ internal sealed class HistoryView : UserControl
         try
         {
             await service.ReadAsync(repository => repository.UpdateMetadata(selected.Id, selected.Favorite, values), lifetime.Token);
+            tagDrafts.Remove(selected.Id);
             await RefreshAsync();
             if (!closed) { tagFeedback.SetResourceReference(TextBlock.ForegroundProperty, "ForegroundBrush"); tagFeedback.Text = "标签已保存。"; }
         }
@@ -523,7 +558,7 @@ internal sealed class HistoryView : UserControl
             checkedEntries.Clear(); SetBatchFeedback(string.Empty);
         }
         appliedFilters = currentFilters;
-        list.Items.Clear(); refreshRowLayout.Clear(); entries.Clear(); selectionBoxes.Clear(); SetPreview(null);
+        list.Items.Clear(); refreshRowLayout.Clear(); entries.Clear(); selectionBoxes.Clear(); thumbnails.Clear(); SetPreview(null);
         foreach (var entry in rows)
         {
             entries[entry.Id] = entry;
@@ -543,6 +578,7 @@ internal sealed class HistoryView : UserControl
             selectionBoxes[entry.Id] = checkbox;
             DockPanel.SetDock(checkbox, Dock.Left); row.Children.Add(checkbox);
             var thumbnail = new Image { Width = 80, Height = 64, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            thumbnails[entry.Id] = thumbnail;
             var thumbnailStatus = new TextBlock { Text = "等待预览", TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 88 };
             var thumbnailFrame = new Grid { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -618,7 +654,8 @@ internal sealed class HistoryView : UserControl
             await thumbnailLoader.WaitAsync(token); acquired = true;
             if (closed || generation != pageGeneration) return;
             feedback.Text = "读取中…";
-            BitmapSource bitmap = await service.ReadAsync(repository => CreateThumbnail(repository.ReadPng(entry.Id, token), entry.Width, entry.Height), token);
+            var png = await service.ReadAsync(repository => repository.ReadPng(entry.Id, token), token);
+            BitmapSource bitmap = await Task.Run(() => CreateThumbnail(png, entry.Width, entry.Height), token);
             if (closed || token.IsCancellationRequested || generation != pageGeneration) return;
             thumbnail.Source = bitmap; feedback.Visibility = Visibility.Collapsed;
         }
@@ -663,25 +700,67 @@ internal sealed class HistoryView : UserControl
 
     private async Task UpdatePreviewAsync()
     {
+        previewRequest?.Cancel();
         long generation = ++previewGeneration;
         UpdatePreviewState();
         UiLayout.ShowCaption(favoriteButton, Selected?.Favorite == true ? "取消收藏" : "收藏");
+        bool removed = Selected?.RemovedAtUtc.HasValue == true;
+        UiLayout.ShowCaption(removalButton, removed ? "恢复到列表" : "从列表移除");
+        removalButton.ToolTip = removed ? "重新显示在默认历史列表" : "隐藏后，仍可在“显示已移除项目”中恢复";
         loadingTags = true;
-        tags.Text = Selected is { } current ? string.Join(Environment.NewLine, current.Tags) : string.Empty;
-        loadingTags = false; tagFeedback.Text = string.Empty;
+        tags.Text = Selected is { } current ? tagDrafts.GetValueOrDefault(current.Id) ?? string.Join(Environment.NewLine, current.Tags) : string.Empty;
+        loadingTags = false; ShowDraftStatus();
         SetPreview(null, "正在读取所选图片…");
         if (Selected is not { } selected) { SetPreview(null); commands.IsEnabled = false; return; }
+        if (gallery || closed) return;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(pageLifetime?.Token ?? lifetime.Token);
+        previewRequest = request;
+        var token = request.Token;
         try
         {
-            var bitmap = await service.ReadAsync(repository => ImageTransfer.LoadPng(repository.ReadPng(selected.Id, lifetime.Token), 720), lifetime.Token);
-            if (closed || generation != previewGeneration) return;
+            // Collapse a burst of selection changes before queuing disk work. Decode
+            // outside the shared writer lock, and never publish a stale selection.
+            await Dispatcher.Yield(DispatcherPriority.Background);
+            token.ThrowIfCancellationRequested();
+            var (png, coverage) = await service.ReadAsync(repository =>
+                (repository.ReadPng(selected.Id, token), service.TextSearchEnabled && selected.RemovedAtUtc is null
+                    ? repository.GetTextState(selected.Id) : (HistoryTextState?)null), token);
+            var bitmap = await Task.Run(() => ImageTransfer.LoadPng(png, 720), token);
+            if (closed || token.IsCancellationRequested || generation != previewGeneration) return;
             SetPreview(bitmap); commands.IsEnabled = !busy;
-            status.Text = $"第 {offset / 50 + 1} 页 · {entries.Count} 条。收藏项目不会被容量清理自动删除。" +
-                (selected.HasEditableData ? " 此项保留可编辑原图，遮挡前内容仍可恢复。导出、贴图仅使用合成图片。" : " 此项仅含合成图片。");
+            SetPreviewStatus(selected, coverage);
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
         { log.Write(DiagnosticEventCode.HistoryReadFailed, error); if (!closed && generation == previewGeneration) { SetPreview(null, "无法读取此图片。可尝试重建索引，或移除损坏记录。"); status.Text = "此条图片缺失或校验失败，可重建索引；其他历史仍可使用。"; } }
+        finally { if (ReferenceEquals(previewRequest, request)) previewRequest = null; }
+    }
+
+    private void OnTextStateChanged(Guid id, string sha, HistoryTextState state)
+    {
+        if (Dispatcher.HasShutdownStarted) return;
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (closed || busy || gallery || !service.TextSearchEnabled || Selected is not { } row ||
+                row.Id != id || row.Sha256 != sha || row.RemovedAtUtc is not null) return;
+            SetPreviewStatus(row, state);
+        }, DispatcherPriority.Background);
+    }
+
+    private void SetPreviewStatus(HistoryEntry selected, HistoryTextState? state)
+    {
+        status.Text = $"第 {offset / 50 + 1} 页 · {entries.Count} 条。收藏项目不会被容量清理自动删除。" +
+            (selected.HasEditableData ? " 此项保留可编辑原图，遮挡前内容仍可恢复。导出、贴图仅使用合成图片。" : " 此项仅含合成图片。");
+        if (service.TextSearchEnabled) status.Text += state switch
+        {
+            HistoryTextState.Indexed => " · 可按图中文字搜索",
+            HistoryTextState.Empty => " · 未识别到文字",
+            HistoryTextState.Partial => " · 仅索引了部分文字",
+            HistoryTextState.TooLarge => " · 超出识别尺寸，请裁剪后重试",
+            HistoryTextState.Failed => " · 识别失败，可在索引维护中重试",
+            HistoryTextState.Pending => " · 等待文字索引",
+            _ => ""
+        };
     }
     private async Task<BitmapSource?> SelectedImageAsync()
     {

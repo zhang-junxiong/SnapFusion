@@ -16,6 +16,93 @@ namespace SnapFusion.Tests.Integration;
 public sealed partial class HistoryWindowTests
 {
     [Fact]
+    public Task PendingQueryPreventsBatchDeletionAndDraftsSurviveSelectionAndFavorite() => WithBatchHistory(3, async (window, service, ids) =>
+    {
+        var list = Field<ListBox>(window, "list");
+        var tags = Field<TextBox>(window, "tags");
+        var id = (Guid)((ListBoxItem)list.SelectedItem).Tag;
+        tags.Text = "草稿 A";
+        list.SelectedIndex = 1;
+        Assert.NotEqual("草稿 A", tags.Text);
+        list.SelectedIndex = 0;
+        Assert.Equal("草稿 A", tags.Text);
+        Field<Button>(window, "favoriteButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Until(() => !Field<bool>(window, "busy"));
+        Assert.Equal("草稿 A", tags.Text);
+        SetBatchCheck(BatchBoxes(window)[id], true);
+        Field<TextBox>(window, "search").Text = "not-applied";
+        Assert.False(Field<Button>(window, "deleteChecked").IsEnabled);
+        bool asked = false;
+        await window.View.DeleteCheckedAsync(_ => { asked = true; return true; });
+        Assert.False(asked);
+        Assert.NotNull(await service.ReadAsync(r => r.Get(id)));
+    });
+
+    [Fact]
+    public Task BatchExportNeverOverwritesFilesAndTaggingRespectsDrafts() => WithBatchHistory(3, async (window, service, ids) =>
+    {
+        using var output = new TestDirectory();
+        Directory.CreateDirectory(output.Path);
+        var list = Field<ListBox>(window, "list");
+        var draftId = (Guid)((ListBoxItem)list.SelectedItem).Tag;
+        Field<TextBox>(window, "tags").Text = "unfinished";
+        foreach (Guid id in ids) SetBatchCheck(BatchBoxes(window)[id], true);
+        await window.View.ExportBatchAsync(output.Path);
+        var files = Directory.GetFiles(output.Path, "*.png");
+        Assert.Equal(3, files.Length);
+        var original = await service.ReadAsync(r => r.ReadPng(ids[0], TestContext.Current.CancellationToken));
+        Assert.All(files, file => Assert.Equal(original, File.ReadAllBytes(file)));
+        File.WriteAllText(files[0], "unrelated file");
+        await window.View.ExportBatchAsync(output.Path);
+        Assert.Equal("unrelated file", File.ReadAllText(files[0]));
+        Assert.Equal(3, Directory.GetFiles(output.Path).Length);
+        await window.View.TagBatchAsync("group");
+        foreach (var id in ids)
+        {
+            var stored = await service.ReadAsync(r => r.Get(id)!);
+            Assert.Equal(draftId != id, stored.Tags.Contains("group"));
+            if (id != ids[2]) Assert.Contains("batch-match", stored.Tags);
+        }
+        Assert.Equal("unfinished", Field<TextBox>(window, "tags").Text);
+    });
+
+    [Fact]
+    public Task ExplicitRestoreReinstatesTheOriginalRecordWithoutRevivingOcr() => WithBatchHistory(2, async (_, service, ids) =>
+    {
+        await service.ReadAsync(r =>
+        {
+            var item = r.Get(ids[0])!;
+            Assert.True(r.SaveOcr(item.Id, item.Sha256, "old-index"));
+            Assert.True(r.RemoveFromHistory(item.Id));
+            Assert.Single(r.List());
+            Assert.True(r.RestoreToList(item.Id));
+            Assert.Equal(2, r.List().Count);
+            Assert.True(r.Get(item.Id)!.Favorite);
+            Assert.Empty(r.List(10, 0, false, "old-index", false, true));
+            Assert.True(r.DeletePermanently(item.Id));
+            Assert.False(r.RestoreToList(item.Id));
+            return true;
+        });
+    });
+
+    [Fact]
+    public Task TallDetailPreviewsBoundBothAxes() => OnSta(() =>
+    {
+        var png = ImageTransfer.EncodePng(Fixture(60, 6000));
+        var preview = ImageTransfer.LoadPng(png, 720);
+        Assert.Equal(720, preview.PixelHeight);
+        Assert.InRange(preview.PixelWidth, 7, 8);
+        Assert.Equal(6000, ImageTransfer.LoadPng(png).PixelHeight);
+        var portrait = ImageTransfer.LoadPng(ImageTransfer.EncodePng(Fixture(360, 1000)), 720);
+        Assert.Equal(360, portrait.PixelWidth);
+        Assert.Equal(1000, portrait.PixelHeight);
+        var large = ImageTransfer.LoadPng(ImageTransfer.EncodePng(Fixture(720, 1200)), 720);
+        Assert.True((long)large.PixelWidth * large.PixelHeight <= 720 * 720);
+        Assert.Equal(720, large.PixelHeight);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task PreviewSelectionDoesNotEnableBatchDeletion() => WithBatchHistory(3, async (window, service, ids) =>
     {
         Assert.NotNull(Field<ListBox>(window, "list").SelectedItem);
@@ -204,6 +291,11 @@ public sealed partial class HistoryWindowTests
         AssertBatchVisible(Field<Button>(window, "deleteChecked"), window);
         AssertBatchVisible(Field<TextBlock>(window, "selectionSummary"), window);
         AssertBatchVisible(Field<TextBox>(window, "search"), window);
+        if (width < 700)
+        {
+            var compact = Descendants<Button>(window).Single(button => AutomationProperties.GetName(button) == "整理当前图片");
+            AssertBatchVisible(compact, window);
+        }
         var thumbnail = Descendants<Image>(row).Single();
         if (width < 700) Assert.InRange(thumbnail.ActualWidth, 40, 56);
         foreach (FrameworkElement control in new FrameworkElement[]

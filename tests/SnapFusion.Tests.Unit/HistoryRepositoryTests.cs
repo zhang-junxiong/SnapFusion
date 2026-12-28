@@ -11,6 +11,39 @@ namespace SnapFusion.Tests.Unit;
 public sealed partial class HistoryRepositoryTests
 {
     [Fact]
+    public void OldTruncatedIndexRemainsSearchableUntilReplacedAndNewTailIsSearchable()
+    {
+        using StoreDirectory directory = new();
+        HistoryEntry entry;
+        using (HistoryRepository repo = new(directory.Path))
+        {
+            entry = Save(repo, Png(21));
+            Assert.True(repo.SaveOcr(entry.Id, entry.Sha256, "old-" + new string('x', 16380)));
+        }
+        using (var db = new SqliteConnection($"Data Source={Path.Combine(directory.Path, "history.db")};Pooling=False"))
+        {
+            db.Open();
+            using var command = db.CreateCommand();
+            command.CommandText = "ALTER TABLE capture_text DROP COLUMN coverage";
+            command.ExecuteNonQuery();
+        }
+        using var reopened = new HistoryRepository(directory.Path);
+        Assert.Single(reopened.List(10, 0, false, "old-", false, true));
+        Assert.Equal(entry.Id, Assert.Single(reopened.PendingOcr()).Id);
+        Assert.True(reopened.SaveOcr(entry.Id, entry.Sha256, new string('a', 17000)+"TAIL-9876"));
+        Assert.Equal(entry.Id, Assert.Single(reopened.List(10, 0, false, "TAIL-9876", false, true)).Id);
+        Assert.Empty(reopened.PendingOcr());
+        Assert.Equal(HistoryTextState.Indexed, reopened.GetTextState(entry.Id));
+        Assert.True(reopened.SaveOcr(entry.Id, entry.Sha256, new string('b', 140000)));
+        Assert.Equal(HistoryTextState.Partial, reopened.GetTextState(entry.Id));
+        Assert.True(reopened.SaveOcr(entry.Id, entry.Sha256, "", HistoryTextState.Failed));
+        Assert.Single(reopened.PendingOcr());
+        Assert.True(reopened.SaveOcr(entry.Id, entry.Sha256, ""));
+        Assert.Empty(reopened.PendingOcr());
+        Assert.Equal(HistoryTextState.Empty, reopened.GetTextState(entry.Id));
+    }
+
+    [Fact]
     public void SaveReopenAndReadUsesRealSqliteAndExactPngBytes()
     {
         using StoreDirectory directory = new();

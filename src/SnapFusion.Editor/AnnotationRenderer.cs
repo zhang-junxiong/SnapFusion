@@ -303,14 +303,17 @@ public sealed class AnnotationRenderer
             converted.CopyPixels(new Int32Rect(0, row * block, sampleWidth, rowHeight), sourcePixels, sampleStride, 0);
             for (var column = 0; column < width; column++)
             {
-                long b = 0, g = 0, r = 0;
-                var count = 0;
+                // Blocks are at most 96 x 96. Sum each contiguous span once.
+                int b = 0, g = 0, r = 0;
+                int start = column * block, span = Math.Min(block, sampleWidth - start);
+                int count = rowHeight * span;
                 for (var y = 0; y < rowHeight; y++)
-                for (var x = left + column * block; x < Math.Min(right, left + (column + 1) * block); x++)
                 {
-                    var offset = y * sampleStride + (x - left) * 4;
-                    b += sourcePixels[offset]; g += sourcePixels[offset + 1]; r += sourcePixels[offset + 2];
-                    count++;
+                    int offset = y * sampleStride + start * 4, end = offset + span * 4;
+                    for (; offset < end; offset += 4)
+                    {
+                        b += sourcePixels[offset]; g += sourcePixels[offset + 1]; r += sourcePixels[offset + 2];
+                    }
                 }
                 var output = (row * width + column) * 4;
                 pixels[output] = (byte)(b / count); pixels[output + 1] = (byte)(g / count);

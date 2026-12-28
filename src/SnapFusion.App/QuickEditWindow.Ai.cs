@@ -9,6 +9,38 @@ public sealed partial class WorkbenchWindow
     private ScreenshotAiWorkspace? screenshotAi;
     private ScreenshotAiWorkspace GetScreenshotAi() =>
         screenshotAi ??= new ScreenshotAiWorkspace(dataDirectory, () => !settings.SensitiveMode && !applyingSettings && !exiting);
+
+    private async Task ReviewWorkbenchAiAsync(ScreenshotAiTask task)
+    {
+        if (exiting || capturing || applyingSettings || IsOutputPending) return;
+        if (settings.SensitiveMode) { status.Text = "敏感模式下仅可使用本地识别和对比。"; return; }
+        var workspace = GetScreenshotAi();
+        if (!workspace.Available) { OpenSettings(4); status.Text = "请先配置 OpenAI 截图助手。"; return; }
+        long epoch = workspace.Epoch;
+        ScreenshotAiPicture? picture = null;
+        if (task != ScreenshotAiTask.Translate)
+        {
+            if (image is null) { status.Text = "请先在工作台截图或打开图片。"; return; }
+            await OutputCurrentAsync(async (bitmap, _, token) =>
+            {
+                var current = editor;
+                long revision = editRevision;
+                var prepared = await ScreenshotAiPicture.PrepareForReviewAsync(this, bitmap, token);
+                token.ThrowIfCancellationRequested();
+                if (!ReferenceEquals(editor, current) || revision != editRevision || editor?.HasPendingEdits == true)
+                    return false;
+                picture = prepared;
+                return true;
+            }, acknowledge: false, requireCurrent: true);
+            if (picture is null) return;
+        }
+        if (!workspace.Available || workspace.Epoch != epoch || exiting || capturing) return;
+        var review = new ScreenshotAiReviewWindow(workspace, task, picture,
+            task == ScreenshotAiTask.Compare ? workspace.Before : null) { Owner = this };
+        status.Text = "请在助手中核对内容。确认发送前不会联网。";
+        review.ShowDialog();
+        if (!exiting) status.Text = "已关闭截图助手，工作台图片已保留。";
+    }
 }
 
 public sealed partial class QuickEditWindow
@@ -55,7 +87,9 @@ public sealed partial class QuickEditWindow
                 // Same compositor as Save/Copy: only the approved crop and edits, never session.Source or its OCR.
                 var composed=await rendering.ExportAsync(capturedSession.Document,cts.Token);
                 if(!Valid())return;
-                image=await ScreenshotAiPicture.PrepareAsync(composed,cts.Token);
+                bool suppress=suppressDeactivate; suppressDeactivate=true;
+                try { image=await ScreenshotAiPicture.PrepareForReviewAsync(this,composed,cts.Token); }
+                finally { suppressDeactivate=suppress; }
             }
             if(!Valid())return;
             if(kind is null)

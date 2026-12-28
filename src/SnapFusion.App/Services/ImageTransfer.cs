@@ -44,11 +44,20 @@ public static class ImageTransfer
         var header = new PngBitmapDecoder(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.None).Frames[0];
         if (header.PixelWidth <= 0 || header.PixelHeight <= 0 || (long)header.PixelWidth * header.PixelHeight > MaximumImagePixels)
             throw new InvalidDataException("Image dimensions exceed the pixel limit.");
-        int originalWidth = header.PixelWidth;
+        int originalWidth = header.PixelWidth, originalHeight = header.PixelHeight;
         stream.Position = 0;
         var image = new BitmapImage(); image.BeginInit();
         image.CacheOption = BitmapCacheOption.OnLoad; image.StreamSource = stream;
-        if (thumbnailWidth is > 0) image.DecodePixelWidth = Math.Min(thumbnailWidth.Value, originalWidth);
+        // Preserve small portraits at native resolution when they already fit the
+        // width and pixel budget. Long strips still need an independent height cap.
+        if (thumbnailWidth is > 0 && (originalWidth > thumbnailWidth.Value ||
+            originalHeight > 2L * thumbnailWidth.Value ||
+            (long)originalWidth * originalHeight > (long)thumbnailWidth.Value * thumbnailWidth.Value))
+        {
+            double factor = (double)thumbnailWidth.Value / Math.Max(originalWidth, originalHeight);
+            image.DecodePixelWidth = Math.Max(1, (int)Math.Round(originalWidth * factor));
+            image.DecodePixelHeight = Math.Max(1, (int)Math.Round(originalHeight * factor));
+        }
         image.EndInit(); image.Freeze();
         return CopyPixels(image);
     }

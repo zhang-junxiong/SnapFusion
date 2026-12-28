@@ -46,6 +46,11 @@ public sealed partial class WorkbenchWindow : Window
     private readonly DispatcherTimer checkpointTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly Button sensitiveButton;
     private readonly Button historyPauseButton;
+    private readonly Button longOcr = new() { Content = "识别长图…", Visibility = Visibility.Collapsed, Padding = new(7, 2, 7, 2),
+        ToolTip = "整张识别或框选局部，使用当前合成图" };
+    private bool hasLongImage;
+    private readonly TextBlock captureHint = new() { FontSize = 12, TextAlignment = TextAlignment.Center,
+        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly bool persistenceEnabled;
     private readonly Expander moreTools = new() { Margin = new Thickness(0, 0, 0, 8) };
     private readonly CheckBox retainEditable = new()
@@ -268,8 +273,26 @@ public sealed partial class WorkbenchWindow : Window
         outputs.Children.Remove(cancelOutputButton);
         outputs.Children.Remove(cancelImportButton);
         var feedback = new DockPanel { Margin = new Thickness(12, 4, 12, 6), LastChildFill = true };
+        var writeIssue = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
+        var reviewIssue = new Button { Content = "历史未更新 · 查看", ToolTip = "历史可能仍保留修改前的图片和文字，点击检查历史记录。" };
+        reviewIssue.SetResourceReference(Control.ForegroundProperty, "WarningBrush");
+        var retryIssue = new Button { Content = "重试写入", ToolTip = "仅重试最近失败的合成图片，不保留可编辑原图。" };
+        var dismissIssue = new Button { Content = "忽略", ToolTip = "放弃本次重试，不删除已有历史。" };
+        reviewIssue.Click += (_, _) => OpenHistory();
+        retryIssue.Click += (_, _) => { if (history.RetryWrite()) status.Text = "已重新提交合成图，正在更新历史。"; };
+        dismissIssue.Click += (_, _) => history.DismissWriteIssue();
+        writeIssue.Children.Add(reviewIssue); writeIssue.Children.Add(retryIssue); writeIssue.Children.Add(dismissIssue);
+        history.WriteIssueChanged += () => Dispatcher.BeginInvoke(() =>
+        {
+            var issue = history.WriteIssue;
+            writeIssue.Visibility = !exiting && issue.Id.HasValue ? Visibility.Visible : Visibility.Collapsed;
+            retryIssue.Visibility = issue.CanRetry ? Visibility.Visible : Visibility.Collapsed;
+        });
+        DockPanel.SetDock(writeIssue, Dock.Right); feedback.Children.Add(writeIssue);
         DockPanel.SetDock(cancelOutputButton, Dock.Right); feedback.Children.Add(cancelOutputButton);
         DockPanel.SetDock(cancelImportButton, Dock.Right); feedback.Children.Add(cancelImportButton);
+        longOcr.Click += async (_, _) => await GuardAsync(OpenAdvancedToolsAsync);
+        DockPanel.SetDock(longOcr, Dock.Right); feedback.Children.Add(longOcr);
         DockPanel.SetDock(statusDot, Dock.Left); feedback.Children.Add(statusDot);
         feedback.Children.Add(feedbackScroll);
         emptyState.Margin = new Thickness(20);
@@ -285,9 +308,11 @@ public sealed partial class WorkbenchWindow : Window
         startImage.Padding = new Thickness(20, 9, 20, 9);
         UiTheme.SetButtonIcon(startImage, "open");
         emptyState.Children.Add(welcomeActions);
-        var emptyKeys = new TextBlock { Text = "拖选后直接标注 · Enter 复制 · Esc 取消", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-        UiTheme.SetThemeBrush(emptyKeys, TextBlock.ForegroundProperty, "SubtleForegroundBrush", Color.FromRgb(0x7B, 0x87, 0x94));
-        emptyState.Children.Add(emptyKeys);
+        var paste = AddButton(welcomeActions, "粘贴图片", () => PasteImageAsync());
+        paste.ToolTip = "从剪贴板粘贴图片到工作台  Ctrl+V";
+        UiTheme.SetButtonIcon(paste, "clipboard");
+        UiTheme.SetThemeBrush(captureHint, TextBlock.ForegroundProperty, "MutedForegroundBrush", Colors.Gray);
+        emptyState.Children.Add(captureHint);
         var canvas = new Grid(); canvas.Children.Add(preview); canvas.Children.Add(emptyState);
         var canvasFrame = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(10), Margin = new Thickness(12), Child = canvas,
             BorderThickness = new Thickness(1) };
@@ -469,6 +494,8 @@ public sealed partial class WorkbenchWindow : Window
         UpdateHotkeyWarning();
         Bind(Key.C, ModifierKeys.Control, CopyAsync, () => CurrentPage == WorkbenchPage.Home && image is not null && !IsOutputPending);
         Bind(Key.S, ModifierKeys.Control, SaveAsync, () => CurrentPage == WorkbenchPage.Home && image is not null && !IsOutputPending);
+        Bind(Key.V, ModifierKeys.Control, () => PasteImageAsync(), () => CurrentPage == WorkbenchPage.Home &&
+            !IsImportPending && !IsOutputPending && Keyboard.FocusedElement is not (System.Windows.Controls.Primitives.TextBoxBase or PasswordBox));
         Bind(Key.Escape, ModifierKeys.None, () =>
         {
             if (CurrentPage == WorkbenchPage.Settings) settingsPage?.Cancel();
@@ -958,7 +985,9 @@ public sealed partial class WorkbenchWindow : Window
             {
                 if (exiting) return;
                 SetImage(bitmap, captureOrigin, sourceApp: capturedApp);
-                status.Text = $"长截图已完成：{bitmap.PixelWidth} × {bitmap.PixelHeight} 像素，可继续标注、复制、保存或贴图。";
+                hasLongImage = true;
+                longOcr.Visibility = Visibility.Visible;
+                status.Text = $"长截图已完成 · {bitmap.PixelWidth} × {bitmap.PixelHeight} 像素 · 可识别整图或框选局部。";
             }, () => !exiting && ConfirmReplace());
             scrollWindow.Closed += (_, _) => { scrollWindow = null; RestoreWindows(); };
             scrollWindow.Show(); opened = true;
@@ -1148,6 +1177,8 @@ public sealed partial class WorkbenchWindow : Window
         Check("退出穿透", recoverHotkeys, settings.PinRecoverHotkeyEnabled, settings.PinRecoverModifiers, settings.PinRecoverKey);
         hotkeyWarning.Text = unavailable.Count == 0 ? string.Empty : $"{string.Join("、", unavailable)}快捷键不可用，可更换组合；界面按钮仍可使用。";
         hotkeyBanner.Visibility = unavailable.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        string shortcut = settings.CaptureHotkeyEnabled && !CaptureShortcutUnavailable ? $"截图 {HotkeyLabel()} · " : "";
+        captureHint.Text = shortcut + "Ctrl+V 粘贴图片 · Enter 复制 · Esc 取消";
     }
 
     private bool RegisterConfiguredHotkey() => hotkeys.TrySet(settings.CaptureHotkeyEnabled ? new Hotkey(settings.CaptureModifiers, settings.CaptureKey) : null);
@@ -1308,6 +1339,10 @@ public sealed partial class WorkbenchWindow : Window
         bool restrictive = changed.SensitiveMode || !changed.HistoryEnabled || previousSettings.RestorePins && !changed.RestorePins || previousSettings.SourceAppEnabled && !changed.SourceAppEnabled ||
             previousSettings.HistoryOcrIndexEnabled && !changed.HistoryOcrIndexEnabled;
         bool startupChanged = changed.StartupEnabled != settings.StartupEnabled;
+        bool historyPolicyChanged = previousSettings.HistoryEnabled != changed.HistoryEnabled ||
+            previousSettings.SensitiveMode != changed.SensitiveMode || previousSettings.HistoryMaxMiB != changed.HistoryMaxMiB ||
+            previousSettings.SourceAppEnabled != changed.SourceAppEnabled || previousSettings.HistoryOcrIndexEnabled != changed.HistoryOcrIndexEnabled;
+        bool pinPolicyChanged = previousSettings.RestorePins != changed.RestorePins || previousSettings.SensitiveMode != changed.SensitiveMode;
         string? startupBefore = null;
         bool startupAttempted = false;
         var startup = new StartupRegistration(new WindowsCurrentUserStartupStore());
@@ -1320,12 +1355,16 @@ public sealed partial class WorkbenchWindow : Window
                 // Keep the failed startup task so the next explicit operation retries it.
                 diagnostics.Write(DiagnosticEventCode.PinRecoveryFailed, error);
             }
-            // Always close the old writer generation before saving policy. Failure retains the stricter session policy.
-            await history.ConfigureAsync(false, changed.HistoryMaxMiB * 1024L * 1024);
+            // Unrelated preferences must not cancel already accepted writes.
+            if (historyPolicyChanged)
+            {
+                if (!restrictive) await history.DrainAsync();
+                await history.ConfigureAsync(false, changed.HistoryMaxMiB * 1024L * 1024);
+            }
             if (previousSettings.HistoryOcrIndexEnabled && !changed.HistoryOcrIndexEnabled)
                 await history.ClearTextIndexAsync();
             if (changed.SensitiveMode || !changed.RestorePins) unrestoredPins = [];
-            await pinSessions.ConfigureAsync(false, clearExisting: changed.SensitiveMode || !changed.RestorePins);
+            if (pinPolicyChanged) await pinSessions.ConfigureAsync(false, clearExisting: changed.SensitiveMode || !changed.RestorePins);
             // Release only our own bindings needed by another action, allowing an in-app hotkey swap.
             for (int index = 0; index < services.Length; index++)
                 if (previousBindings[index] is { } existing && nextBindings.Where((_, target) => target != index).Contains(existing)) services[index].TrySet(null);
@@ -1344,8 +1383,8 @@ public sealed partial class WorkbenchWindow : Window
             if (!string.Equals(previousSettings.Theme, settings.Theme, StringComparison.Ordinal)) UiTheme.Apply(UiTheme.Parse(settings.Theme));
             UpdateThemeLabel();
             if (!settings.SourceAppEnabled || settings.SensitiveMode) sourceApplication = null;
-            await history.ConfigureAsync(settings.HistoryEnabled && !settings.SensitiveMode, settings.HistoryMaxMiB * 1024L * 1024, settings.HistoryOcrIndexEnabled);
-            await pinSessions.ConfigureAsync(settings.RestorePins && !settings.SensitiveMode, clearExisting: false);
+            if (historyPolicyChanged) await history.ConfigureAsync(settings.HistoryEnabled && !settings.SensitiveMode, settings.HistoryMaxMiB * 1024L * 1024, settings.HistoryOcrIndexEnabled);
+            if (pinPolicyChanged) await pinSessions.ConfigureAsync(settings.RestorePins && !settings.SensitiveMode, clearExisting: false);
             diagnostics.Write(DiagnosticEventCode.ConfigurationSaved);
             status.Text = settings.SensitiveMode ? "敏感模式已生效：停止历史与贴图快照写入，不恢复快照。现有历史未删除。" :
                 !settings.HistoryEnabled ? "历史记录已暂停。单独启用的贴图恢复仍会保存快照；使用敏感模式可同时关闭。" : ReadyMessage();
@@ -1371,8 +1410,8 @@ public sealed partial class WorkbenchWindow : Window
                 HistoryOcrIndexEnabled = previousSettings.HistoryOcrIndexEnabled && changed.HistoryOcrIndexEnabled } : previousSettings;
             if (!settings.SourceAppEnabled || settings.SensitiveMode) sourceApplication = null;
             // Only policies that remain explicitly allowed may resume; a failed privacy tightening is retained in memory.
-            await history.ConfigureAsync(settings.HistoryEnabled && !settings.SensitiveMode, settings.HistoryMaxMiB * 1024L * 1024, settings.HistoryOcrIndexEnabled);
-            await pinSessions.ConfigureAsync(settings.RestorePins && !settings.SensitiveMode, clearExisting: false);
+            if (historyPolicyChanged) await history.ConfigureAsync(settings.HistoryEnabled && !settings.SensitiveMode, settings.HistoryMaxMiB * 1024L * 1024, settings.HistoryOcrIndexEnabled);
+            if (pinPolicyChanged) await pinSessions.ConfigureAsync(settings.RestorePins && !settings.SensitiveMode, clearExisting: false);
             return (restrictive ? "本次会话已采用更严格的隐私设置，但设置未能持久保存。" : "设置未能保存，已保留此前配置。") +
                 (rollback ? " 请检查热键占用、配置版本或本地存储权限。" : " 部分热键或启动项未能恢复，请在设置中检查；截图按钮仍可使用。");
         }
@@ -1558,6 +1597,7 @@ public sealed partial class WorkbenchWindow : Window
         retainEditable.IsChecked = false;
         if (editor is not null) editor.Document.Changed -= OnEditorDocumentChanged;
         image = bitmap; editor = next; imageOrigin = origin; preview.Content = next;
+        hasLongImage = LocalRecognitionService.IsLong(bitmap);
         workbenchCaptureLayout = captureLayout;
         captureSessionId = sessionId ?? Guid.NewGuid(); sourceKind = kind;
         sourceApplication = sourceApp;
@@ -1642,10 +1682,12 @@ public sealed partial class WorkbenchWindow : Window
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or FormatException or InvalidDataException)
                 { failures.Add(Path.GetFileName(path)); }
+                catch (InvalidOperationException error) when (error.Message.StartsWith("贴图已达到", StringComparison.Ordinal))
+                { failures.Add(Path.GetFileName(path) + "（容量不足）"); }
             }
             status.Text = failures.Count == 0
                 ? $"已从 {pinned} 张图片创建贴图。"
-                : $"已贴出 {pinned} 张，{failures.Count} 张未能读取（{string.Join("、", failures.Take(3))}{(failures.Count > 3 ? "…" : "")}）。";
+                : $"已贴出 {pinned} 张，{failures.Count} 张未完成。\n{string.Join(Environment.NewLine, failures)}";
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
         { if (!exiting) status.Text = "已取消导入，已贴出的图片保留。"; }
@@ -1656,6 +1698,16 @@ public sealed partial class WorkbenchWindow : Window
     {
         var dialog = new Microsoft.Win32.OpenFileDialog { Filter = "图片|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff|所有文件|*.*", Multiselect = false };
         return OpenImageAsync(asPin, () => dialog.ShowDialog(this) == true ? dialog.FileName : null);
+    }
+
+    internal Task PasteImageAsync(Func<BitmapSource>? read = null, Func<bool>? confirm = null)
+    {
+        if (exiting || IsImportPending || IsOutputPending || CurrentPage != WorkbenchPage.Home) return Task.CompletedTask;
+        var bitmap = (read ?? ImageTransfer.ReadClipboardImage)();
+        if (exiting || !(confirm is null ? ConfirmReplace() : ConfirmReplace(confirm))) return Task.CompletedTask;
+        SetImage(bitmap, kind: "clipboard");
+        status.Text = $"已粘贴 {bitmap.PixelWidth} × {bitmap.PixelHeight} 像素图片。";
+        return Task.CompletedTask;
     }
 
     internal async Task OpenImageAsync(bool asPin, Func<string?> chooseFile, Func<bool>? confirm = null,
@@ -1805,6 +1857,9 @@ public sealed partial class WorkbenchWindow : Window
         if (startUpdater is not null && UpdateBlocker() is { } busy) return busy;
         if (exiting || applyingSettings || !ConfirmReplace(updating: startUpdater is not null))
             return "已暂缓重启，当前编辑已保留。准备好后再点「更新并重启」。";
+        if (exitOnClose && historyPage is { HasDrafts: true } drafts && !await drafts.ResolveDraftsAsync())
+            return "历史标签尚未保存，已暂缓退出。";
+        if (exiting || applyingSettings) return "当前操作正在进行，请稍后重试。";
         // A save/discard prompt may pump the dispatcher and start another task.
         if (startUpdater is not null && UpdateBlocker() is { } newActivity) return newActivity;
         exiting = true; checkpointTimer.Stop();

@@ -14,6 +14,35 @@ namespace SnapFusion.Tests.Integration;
 
 public sealed class PinManagementTests : IDisposable
 {
+    [Fact]
+    public Task ManagementRefreshDoesNotResetUnchangedRowsOrLoseMultiSelection() => Sta(async () =>
+    {
+        using var pins = new PinManager();
+        var first = pins.Create(Fixture()); var second = pins.Create(Fixture());
+        var page = new SnapFusion.App.PinManagementView(pins, new PinLayoutStore(LayoutPath));
+        try
+        {
+            var table = (System.Windows.Controls.DataGrid)page.GetType()
+                .GetField("table", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(page)!;
+            table.SelectAll();
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            int resets = 0;
+            ((System.Collections.Specialized.INotifyCollectionChanged)table.Items).CollectionChanged += (_, e) =>
+            { if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) resets++; };
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            for (int i=0; i<30; i++) page.Refresh();
+            TestContext.Current.TestOutputHelper!.WriteLine($"30 unchanged refreshes: {resets} resets, {timer.Elapsed.TotalMilliseconds:F2}ms.");
+            Assert.Equal(0, resets);
+            first.SetLocked(true); second.SetLocked(true); page.Refresh();
+            Assert.Equal(0, resets); Assert.Equal(2, table.SelectedItems.Count);
+            first.SetGroup("docs"); page.Refresh();
+            Assert.Equal(2, table.SelectedItems.Count);
+            second.Close(); page.Refresh();
+            Assert.Single(table.Items.Cast<object>());
+        }
+        finally { page.Close(); }
+    });
+
     private readonly string directory = Path.Combine(Path.GetTempPath(), "SnapFusionPinManagementTests", Guid.NewGuid().ToString("N"));
     private string LayoutPath => Path.Combine(directory, "layouts.json");
     private static PinLayoutPreset Layout(string name = "工作") => new(name, [new(100, 100, 1, .7, false, true, true)]);

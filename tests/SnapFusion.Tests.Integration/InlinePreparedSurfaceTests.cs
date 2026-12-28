@@ -11,6 +11,12 @@ namespace SnapFusion.Tests.Integration;
 
 public sealed partial class InlineCaptureEditingTests
 {
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int GetEditorCloak(nint window, int attribute, out uint value, int bytes);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "IsWindowVisible")]
+    private static extern bool EditorNativeVisible(nint window);
+
     [Fact]
     public Task PreparedSurfaceRemainsHiddenAndCancellationReleasesItsHandle() => OnSta(async () =>
     {
@@ -21,6 +27,11 @@ public sealed partial class InlineCaptureEditingTests
             window.PrepareNativeSurface();
             nint handle = new WindowInteropHelper(window).Handle;
             Assert.NotEqual((nint)0, handle); Assert.False(window.IsVisible);
+            if (EditorNativeVisible(handle))
+            {
+                Assert.Equal(0, GetEditorCloak(handle, 14, out uint cloak, sizeof(uint)));
+                Assert.NotEqual(0u, cloak & 1u);
+            }
             window.CancelSession(); await window.CleanupTask;
             Assert.False(G02TestSupport.IsWindow(handle)); Assert.Equal(CaptureSessionState.Closed, session.State);
         }
@@ -56,6 +67,8 @@ public sealed partial class InlineCaptureEditingTests
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle); await window.PreviewReady;
             Assert.Equal(handle, new WindowInteropHelper(window).Handle); Assert.True(window.IsVisible);
             Assert.True(window.IsActive); Assert.False(overlay.IsVisible);
+            Assert.Equal(0, GetEditorCloak(handle, 14, out uint cloak, sizeof(uint)));
+            Assert.Equal(0u, cloak & 1u);
             var pixels = window.Compose();
             var actual = new byte[pixels.PixelWidth * pixels.PixelHeight * 4]; pixels.CopyPixels(actual, pixels.PixelWidth * 4, 0);
             Assert.Equal(selected.Region.Bgra32, actual);

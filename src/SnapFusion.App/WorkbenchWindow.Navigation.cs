@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using SnapFusion.App.Services;
 
 namespace SnapFusion.App;
 
@@ -53,6 +54,7 @@ public sealed partial class WorkbenchWindow
     {
         if (exiting || settingsPage?.IsSaving == true) return;
         CurrentPage = page;
+        longOcr.Visibility = page == WorkbenchPage.Home && hasLongImage ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, content) in pages)
             content.Visibility = key == page ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, button) in pageButtons)
@@ -73,6 +75,24 @@ public sealed partial class WorkbenchWindow
         content.Children.Add(UiLayout.PageTitle("工具箱"));
         PrepareTiles(tools);
         content.Children.Add(tools);
+        var assistant = new StackPanel { Margin = new Thickness(12, 8, 12, 10) };
+        var expand = new Expander
+        {
+            Header = "OpenAI 截图助手 · 草稿、对比、翻译、表格", Content = assistant,
+            Margin = new Thickness(0, 0, 12, 0)
+        };
+        expand.Expanded += (_, _) => assistant.Dispatcher.InvokeAsync(() => assistant.BringIntoView(),
+            System.Windows.Threading.DispatcherPriority.Loaded);
+        content.Children.Add(expand);
+        assistant.Children.Add(UiLayout.Caption("图片任务使用工作台的当前合成图。翻译只发送核对过的文字。可在确认前取消，本地工具无需密钥。"));
+        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
+        foreach (var task in Enum.GetValues<ScreenshotAiTask>())
+        {
+            var label = task == ScreenshotAiTask.Translate ? "翻译文字" : ScreenshotAiReviewWindow.TitleFor(task);
+            AddButton(actions, label + "…", () => ReviewWorkbenchAiAsync(task));
+        }
+        AddButton(actions, "配置助手…", () => { OpenSettings(4); return Task.CompletedTask; }, "GhostButton");
+        assistant.Children.Add(actions);
         var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         return scroll;

@@ -130,7 +130,42 @@ public sealed class EditorView : UserControl
         var toolBorder = new Border { Width = 60, BorderThickness = new Thickness(0, 0, 1, 0) };
         toolBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         toolBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
-        toolBorder.Child = toolScroll;
+        var rail = new DockPanel();
+        var allTools = new Button { Content = "全部", FontSize = 12, MinHeight = 28, Margin = new Thickness(4, 4, 4, 3),
+            Padding = new Thickness(2), ToolTip = "全部标注工具 · 可固定三个常用工具" };
+        AutomationProperties.SetName(allTools, "全部标注工具");
+        var pinned = new List<AnnotationKind>();
+        allTools.Click += (_, _) =>
+        {
+            var menu = new ContextMenu { PlacementTarget = allTools, Placement = PlacementMode.Right };
+            var move = new MenuItem { Header = "选择 / 移动" };
+            move.Click += (_, _) => SetTool(null); menu.Items.Add(move);
+            var favorites = new MenuItem { Header = "固定在上方（最多 3 个）" };
+            foreach (var (kind, label) in definitions)
+            {
+                var entry = new MenuItem { Header = label, IsChecked = Tool == kind };
+                entry.Click += (_, _) => SetTool(kind);
+                menu.Items.Add(entry);
+                var pin = new MenuItem { Header = label, IsCheckable = true, IsChecked = pinned.Contains(kind),
+                    IsEnabled = pinned.Count < 3 || pinned.Contains(kind) };
+                pin.Click += (_, _) =>
+                {
+                    if (!pinned.Remove(kind)) pinned.Add(kind);
+                    toolGrid.Children.Clear(); toolGrid.Children.Add(selectTool);
+                    foreach (var key in pinned.Concat(definitions.Select(item => item.Kind).Except(pinned)))
+                        toolGrid.Children.Add(tools[key]);
+                    toolScroll.ScrollToTop();
+                };
+                favorites.Items.Add(pin);
+            }
+            var adjustments = new MenuItem { Header = "图像调整" };
+            adjustments.Click += (_, _) => auxiliary.IsExpanded = true;
+            menu.Items.Add(adjustments); menu.Items.Add(new Separator()); menu.Items.Add(favorites);
+            menu.IsOpen = true;
+        };
+        DockPanel.SetDock(allTools, Dock.Bottom);
+        rail.Children.Add(allTools); rail.Children.Add(toolScroll);
+        toolBorder.Child = rail;
 
         var palette = new ComboBox { Width = 66, Margin = new Thickness(0, 0, 6, 0) };
         AutomationProperties.SetName(palette, "常用颜色");
@@ -339,9 +374,7 @@ public sealed class EditorView : UserControl
         PrepareExport();
         // Commit UI fields before returning the task, so callers can capture the
         // corresponding revision before yielding to further input.
-        var snapshot = Document.CopyForRendering();
-        var source = renderer.Source;
-        return AnnotationRenderThread.RunAsync(() => new AnnotationRenderer(source).Render(snapshot, cancellationToken), cancellationToken);
+        return surface.ExportAsync(cancellationToken);
     }
 
     private void PrepareExport()

@@ -47,7 +47,7 @@ public sealed partial class WorkbenchWindow
             // after the new HWND exists, before waiting for any editing/output.
             Task<InlineEditOutcome> editing = selectionHandoff is null
                 ? quick.RunAsync(cancellationToken)
-                : selectionHandoff.HandoffRegion(() => quick.RunAsync(cancellationToken));
+                : selectionHandoff.HandoffRegion(() => quick.RunAsync(cancellationToken), presentFirst: preparedWindow is not null);
             selectionHandoff = null; // Do not retain the retired full-desktop bitmap while editing.
             return await editing;
         }

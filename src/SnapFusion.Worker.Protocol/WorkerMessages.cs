@@ -91,6 +91,8 @@ public static class WorkerWire
             if (pixelLength != 0) ValidateImage(response.Width, response.Height, pixelLength);
             else if (response.Width != 0 || response.Height != 0) throw new InvalidDataException("INVALID_IMAGE");
         }
+        if (message is RecordingStatus recording && pixelLength != 0)
+            RecordingTrial.Validate(recording, pixelLength);
         byte[] pixels = new byte[pixelLength];
         await stream.ReadExactlyAsync(pixels, token).ConfigureAwait(false);
         return new(message, pixels);

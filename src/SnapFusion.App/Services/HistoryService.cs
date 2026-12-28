@@ -9,6 +9,7 @@ namespace SnapFusion.App.Services;
 internal sealed partial class HistoryService : IAsyncDisposable
 {
     private const long MaximumQueuedPixels = 40_000_000;
+    private const int MaximumPendingImages = 12;
     private readonly object gate = new();
     private readonly SemaphoreSlim storage = new(1, 1);
     private readonly Dictionary<Guid, PendingImage> pending = [];
@@ -16,6 +17,7 @@ internal sealed partial class HistoryService : IAsyncDisposable
     private readonly Dictionary<Guid, long> currentVersions = [];
     private long nextVersion;
     private readonly string directory;
+    internal string StorePath => Path.GetFullPath(directory);
     private readonly SafeDiagnosticsLog log;
     private readonly Action<string> notice;
     private CancellationTokenSource policy = new();
@@ -26,6 +28,41 @@ internal sealed partial class HistoryService : IAsyncDisposable
     private bool enabled;
     private bool disposed;
     private bool running;
+    // At most one explicitly requested retry. It shares the queue's pixel budget
+    // and never retains an editable source, OCR text or annotations.
+    private PendingImage? retry;
+    private Guid? failedId;
+    internal event Action? WriteIssueChanged;
+    internal (Guid? Id, bool CanRetry) WriteIssue { get { lock (gate) return (failedId, retry is not null); } }
+
+    public void DismissWriteIssue()
+    {
+        lock (gate)
+        {
+            if (failedId is null) return;
+            failedId = null; retry = null;
+            WriteIssueChanged?.Invoke();
+        }
+    }
+
+    internal bool RetryWrite()
+    {
+        lock (gate)
+        {
+            if (retry is not { } item || item.Token.IsCancellationRequested || !enabled || disposed) return false;
+            return TryEnqueue(item.Id, item.Image, item.SourceKind, item.SourceApp);
+        }
+    }
+
+    private void ReportFailure(PendingImage item, string reason)
+    {
+        long pixels = (long)item.Image.PixelWidth * item.Image.PixelHeight;
+        failedId = item.Id;
+        retry = pixels <= MaximumQueuedPixels - queuedPixels
+            ? item with { Original = null, AnnotationsJson = null, Pixels = pixels } : null;
+        WriteIssueChanged?.Invoke();
+        notice($"图片已输出，但{reason}。历史可能仍保留修改前的图片和文字，请检查。");
+    }
 
     public HistoryService(string directory, SafeDiagnosticsLog log, Action<string> notice)
     { this.directory = directory; this.log = log; this.notice = notice; }
@@ -47,6 +84,7 @@ internal sealed partial class HistoryService : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             enabled = false;
+            DismissWriteIssue();
             textSearchEnabled = false;
             ocrQueue.Clear(); scheduledOcr.Clear(); scanOcrBacklog = false;
             previousPolicy = policy; previousPolicy.Cancel();
@@ -58,7 +96,7 @@ internal sealed partial class HistoryService : IAsyncDisposable
         await storage.WaitAsync().ConfigureAwait(false);
         try
         {
-            if (capacityBytes != maximumBytes) { repository?.Dispose(); repository = null; capacityBytes = maximumBytes; }
+            if (capacityBytes != maximumBytes) { repository?.SetCapacity(maximumBytes); capacityBytes = maximumBytes; }
             lock (gate)
             {
                 policy = new CancellationTokenSource();
@@ -82,14 +120,21 @@ internal sealed partial class HistoryService : IAsyncDisposable
         lock (gate)
         {
             if (disposed || !enabled) return false;
+            if (failedId == sessionId) DismissWriteIssue();
             long previous = pending.TryGetValue(sessionId, out var replacement) ? replacement.Pixels : 0;
-            if ((replacement is null && pending.Count >= 3) || pixels > MaximumQueuedPixels - (queuedPixels - previous))
+            var item = new PendingImage(sessionId, composedImage, sourceKind, pixels, policy.Token, ++nextVersion, sourceApp, original, annotationsJson);
+            if ((replacement is null && pending.Count >= MaximumPendingImages) || pixels > MaximumQueuedPixels - (queuedPixels - previous))
             {
-                notice("图片已输出；历史队列已满，本次未写入历史。"); return false;
+                // A refused replacement must also invalidate an older, not-yet-committed write.
+                InvalidatePending(sessionId);
+                ReportFailure(item, pixels > MaximumQueuedPixels ? "图片超过历史写入上限" : "历史队列已满");
+                return false;
             }
+            if (retry is not null && retry.Pixels > MaximumQueuedPixels - (queuedPixels - previous + pixels))
+            { retry = null; WriteIssueChanged?.Invoke(); }
             if (replacement is null) order.Enqueue(sessionId);
-            long version = ++nextVersion; currentVersions[sessionId] = version;
-            pending[sessionId] = new PendingImage(sessionId, composedImage, sourceKind, pixels, policy.Token, version, sourceApp, original, annotationsJson);
+            currentVersions[sessionId] = item.Version;
+            pending[sessionId] = item;
             queuedPixels += pixels - previous;
             if (!running) { running = true; worker = Task.Run(WritePendingAsync); }
             return true;
@@ -102,6 +147,7 @@ internal sealed partial class HistoryService : IAsyncDisposable
         lock (gate)
         {
             currentVersions.Remove(sessionId);
+            if (failedId == sessionId) DismissWriteIssue();
             if (pending.Remove(sessionId, out var item)) queuedPixels -= item.Pixels;
         }
     }
@@ -117,6 +163,7 @@ internal sealed partial class HistoryService : IAsyncDisposable
                 { if (pending.Remove(order.Dequeue(), out var entry)) next = entry; }
                 if (next is null) { running = false; return; }
             }
+            bool failed = false;
             try
             {
                 next.Token.ThrowIfCancellationRequested();
@@ -147,14 +194,18 @@ internal sealed partial class HistoryService : IAsyncDisposable
             catch (Exception error) when (error is not OutOfMemoryException)
             {
                 log.Write(DiagnosticEventCode.HistoryWriteFailed, error);
-                notice("图片已输出，但历史更新失败。此前的历史副本可能仍存在；请打开历史检查或永久删除。");
+                failed = true;
             }
             finally
             {
                 lock (gate)
                 {
                     queuedPixels -= next.Pixels;
-                    if (currentVersions.GetValueOrDefault(next.Id) == next.Version) currentVersions.Remove(next.Id);
+                    if (currentVersions.GetValueOrDefault(next.Id) == next.Version)
+                    {
+                        currentVersions.Remove(next.Id);
+                        if (failed && enabled && !next.Token.IsCancellationRequested) ReportFailure(next, "历史更新失败");
+                    }
                 }
             }
         }

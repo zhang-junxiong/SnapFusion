@@ -11,6 +11,50 @@ namespace SnapFusion.Tests.Integration;
 public sealed class HistoryBatchRemovalTests
 {
     [Theory]
+    [InlineData("retry")]
+    [InlineData("edit")]
+    [InlineData("privacy")]
+    [InlineData("delete")]
+    public async Task OverflowRetryIsOnlyForTheLatestApprovedComposition(string action)
+    {
+        using var directory = new TestDirectory();
+        await using var history = CreateService(directory);
+        await history.ConfigureAsync(true, 128L * 1024 * 1024);
+        var fixture = Fixture();
+        Guid id = Guid.NewGuid();
+        var ct = TestContext.Current.CancellationToken;
+        await history.ReadAsync(r =>
+        {
+            var entry = r.Save(ImageTransfer.EncodePng(fixture), new HistoryMetadata(Id: id));
+            return r.SaveOcr(id, entry.Sha256, "before");
+        }, ct);
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocker = history.ReadAsync(_ => { entered.SetResult(); release.Wait(ct); return true; }, ct);
+        try
+        {
+            await entered.Task.WaitAsync(ct);
+            for (int i = 0; i < 16; i++) history.TryEnqueue(Guid.NewGuid(), fixture, "capture");
+            Assert.False(history.TryEnqueue(id, fixture, "capture", original: fixture, annotationsJson: "{}"));
+            Assert.Equal((id, true), history.WriteIssue);
+        }
+        finally { release.Set(); await blocker; }
+        await history.DrainAsync();
+        if (action == "edit") history.InvalidatePending(id);
+        if (action == "privacy") await history.ConfigureAsync(false, 128L * 1024 * 1024);
+        if (action == "delete") await history.RemoveAsync(id, true, ct);
+        Assert.Equal(action == "retry", history.RetryWrite());
+        await history.DrainAsync();
+        Assert.False(history.WriteIssue.CanRetry);
+        if (action == "retry")
+        {
+            Assert.False((await history.ReadAsync(r => r.Get(id)!, ct)).HasEditableData);
+            Assert.Empty(await history.ReadAsync(r => r.List(10, 0, false, "before", false, true), ct));
+        }
+        if (action == "delete") Assert.Null(await history.ReadAsync(r => r.Get(id), ct));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task BatchRemovalDeduplicatesSelectionAndPreservesUnselectedHistoryAndExports(bool permanently)

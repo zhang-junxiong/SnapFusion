@@ -64,6 +64,16 @@ public sealed class UpdateView : UserControl
         var hint = UiLayout.Caption("点击“更新并重启”后，程序会下载、校验更新并从原位置重启。设置和截图历史会保留。");
         hint.Margin = new Thickness(0, 10, 0, 14);
         body.Children.Add(hint);
+        var release = new Button { Content = "查看 GitHub 发布页", HorizontalAlignment = HorizontalAlignment.Left,
+            Style = UiTheme.Style("GhostButton"), Margin = new Thickness(0, 0, 0, 8) };
+        release.Click += (_, _) =>
+        {
+            // Only navigate to our fixed download repository, never to URLs in release text.
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(GitHubUpdateClient.ReleasesUrl) { UseShellExecute = true }); }
+            catch (Exception error) when (error is Win32Exception or InvalidOperationException)
+            { status.Text = "无法打开浏览器，请检查默认浏览器设置。"; }
+        };
+        body.Children.Add(release);
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         body.Children.Add(notes);
         Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -100,7 +110,20 @@ public sealed class UpdateView : UserControl
         if (!string.Equals(downloadedHash, package?.Sha256, StringComparison.OrdinalIgnoreCase)) ForgetDownload();
         status.Text = package is null ? "当前已是所选更新通道的最新版本。" :
             $"发现{(package.IsPrerelease ? "预览" : "正式")}版本 {package.Version} · {package.Size / 1048576d:F1} MB";
-        notes.Text = package?.Notes ?? "";
+        notes.Text = PlainReleaseNotes(package?.Notes);
+    }
+
+    internal static string PlainReleaseNotes(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown)) return "";
+        var lines = markdown.ReplaceLineEndings("\n").Split('\n');
+        return string.Join(Environment.NewLine, lines.Select(line =>
+        {
+            string text = line.Trim().TrimStart('#').TrimStart();
+            if (text.StartsWith("- ", StringComparison.Ordinal) || text.StartsWith("* ", StringComparison.Ordinal))
+                text = "• " + text[2..];
+            return text.Replace("**", "").Replace("`", "");
+        })).Trim();
     }
 
     private async Task UpdateAsync(GitHubUpdateClient client, CancellationToken token)

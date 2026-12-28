@@ -193,7 +193,8 @@ public sealed class HistoryRepository : IHistoryRepository
             using var command = Connection.CreateCommand();
             command.CommandText = """
                 SELECT c.id, c.sha256 FROM captures c WHERE c.removed_at IS NULL AND
-                  NOT EXISTS(SELECT 1 FROM capture_text t WHERE t.id=c.id AND t.sha256=c.sha256)
+                  NOT EXISTS(SELECT 1 FROM capture_text t WHERE t.id=c.id AND t.sha256=c.sha256
+                    AND t.coverage NOT IN (0,5))
                 ORDER BY c.captured_at DESC, c.id DESC
                 """;
             using var reader = command.ExecuteReader();
@@ -203,20 +204,41 @@ public sealed class HistoryRepository : IHistoryRepository
         }
     }
 
-    public bool SaveOcr(Guid id, string sha256, string text)
+    public HistoryTextState GetTextState(Guid id)
+    {
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            var row = Find(id);
+            using var command = Connection.CreateCommand();
+            command.CommandText = "SELECT coverage FROM capture_text WHERE id=$id AND sha256=$sha";
+            command.Parameters.AddWithValue("$id", id.ToString("N"));
+            command.Parameters.AddWithValue("$sha", row.Sha256);
+            return (HistoryTextState)Convert.ToInt32(command.ExecuteScalar());
+        }
+    }
+
+    public bool SaveOcr(Guid id, string sha256, string text, HistoryTextState? unavailable = null)
     {
         ArgumentNullException.ThrowIfNull(text);
+        if (unavailable is not (null or HistoryTextState.TooLarge or HistoryTextState.Failed) ||
+            (unavailable is not null && text.Length != 0)) throw new ArgumentException("Invalid OCR state.");
         lock (gate)
         {
             ThrowIfDisposed();
             if (!records.TryGetValue(id, out var current) || current.RemovedAtUtc is not null ||
                 current.Sha256 != sha256) return false;
             using var command = Connection.CreateCommand();
-            // Completed empty results (images without text) should not cause repeated recognition.
-            command.CommandText = "INSERT OR REPLACE INTO capture_text(id,sha256,content) VALUES($id,$sha,$text)";
+            const int maxChars = 128 * 1024;
+            var state = unavailable ?? (text.Length > maxChars ? HistoryTextState.Partial :
+                text.Length == 0 ? HistoryTextState.Empty : HistoryTextState.Indexed);
+            int length = Math.Min(text.Length, maxChars);
+            if (length < text.Length && char.IsHighSurrogate(text[length - 1])) length--;
+            command.CommandText = "INSERT OR REPLACE INTO capture_text(id,sha256,content,coverage) VALUES($id,$sha,$text,$state)";
             command.Parameters.AddWithValue("$id", id.ToString("N"));
             command.Parameters.AddWithValue("$sha", sha256);
-            command.Parameters.AddWithValue("$text", text.Length > 16384 ? text[..16384] : text);
+            command.Parameters.AddWithValue("$text", text[..length]);
+            command.Parameters.AddWithValue("$state", (int)state);
             command.ExecuteNonQuery();
             return true;
         }
@@ -278,6 +300,24 @@ public sealed class HistoryRepository : IHistoryRepository
             records[id] = removed;
             DeleteOcrRow(id);
             Upsert(removed);
+            return true;
+        }
+    }
+
+    public bool RestoreToList(Guid id)
+    {
+        ValidateId(id);
+        lock (gate)
+        {
+            ThrowIfDisposed();
+            if (!records.TryGetValue(id, out var item) || item.PermanentDeletePending) return false;
+            if (item.RemovedAtUtc is null) return true;
+            _ = ReadVerifiedPng(item);
+            _ = ReadVerifiedEditable(item);
+            var restored = item with { RemovedAtUtc = null };
+            WriteAtomic(ManifestPath(id), Serialize(restored));
+            records[id] = restored;
+            Upsert(restored);
             return true;
         }
     }
@@ -355,7 +395,7 @@ public sealed class HistoryRepository : IHistoryRepository
                     }
                     _ = ReadVerifiedPng(manifest);
                     _ = ReadVerifiedEditable(manifest);
-                    if (manifest.EditableBytes == 0) DeleteOwnFileIfPresent(EditablePath(id));
+                    // The orphan pass below removes editable files for composition-only records.
                     records[id] = manifest;
                 }
                 catch (Exception error) when (error is InvalidDataException or JsonException or DecoderFallbackException or FileNotFoundException)
@@ -445,7 +485,7 @@ public sealed class HistoryRepository : IHistoryRepository
             PRAGMA synchronous=FULL;
             PRAGMA secure_delete=ON;
             CREATE TABLE IF NOT EXISTS capture_text(
-                id TEXT PRIMARY KEY NOT NULL, sha256 TEXT NOT NULL, content TEXT NOT NULL);
+                id TEXT PRIMARY KEY NOT NULL, sha256 TEXT NOT NULL, content TEXT NOT NULL, coverage INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS captures(
                 id TEXT PRIMARY KEY NOT NULL, captured_at TEXT NOT NULL, width INTEGER NOT NULL,
                 height INTEGER NOT NULL, png_bytes INTEGER NOT NULL, source_kind TEXT NOT NULL,
@@ -453,6 +493,20 @@ public sealed class HistoryRepository : IHistoryRepository
                 source_app TEXT NULL);
             """;
         command.ExecuteNonQuery();
+        // Retain old search results while selectively re-indexing long or truncated images.
+        // This additive column keeps the v2 captures schema and legacy inserts compatible.
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('capture_text') WHERE name='coverage'";
+        if (Convert.ToInt32(command.ExecuteScalar()) == 0)
+        {
+            command.CommandText = """
+                ALTER TABLE capture_text ADD COLUMN coverage INTEGER NOT NULL DEFAULT 0;
+                UPDATE capture_text SET coverage=CASE WHEN content='' THEN 2 ELSE 1 END
+                WHERE length(content)<16384 AND id IN (
+                  SELECT id FROM captures WHERE width<=16384 AND height<=16384 AND width*height<=16777216
+                    AND (MAX(width,height)<=1920 OR MAX(width,height)<2*MIN(width,height)));
+                """;
+            command.ExecuteNonQuery();
+        }
         command.CommandText = "SELECT name,pk FROM pragma_table_info('captures')";
         HashSet<string> columns = new(StringComparer.Ordinal);
         bool hasIdPrimaryKey = false;
@@ -576,6 +630,7 @@ public sealed class HistoryRepository : IHistoryRepository
     {
         long total = AccountedBytes() - ExistingFileLength(ImagePath(replaced)) - ExistingFileLength(ManifestPath(replaced)) - ExistingFileLength(EditablePath(replaced)) + incomingBytes;
         List<Guid> result = [];
+        if (total <= capacity) return result;
         foreach (StoreManifest candidate in records.Values.Where(item => item.Id != replaced && !item.Favorite)
                      .OrderBy(item => item.RemovedAtUtc is null ? 1 : 0).ThenBy(item => item.CapturedAtUtc).ThenBy(item => item.Id))
         {
@@ -591,13 +646,12 @@ public sealed class HistoryRepository : IHistoryRepository
     {
         long total = 0;
         foreach (string directory in new[] { images, manifests, quarantine, editables })
-            foreach (string path in EnumerateBounded(directory)) total = checked(total + ExistingFileLength(path));
+            foreach (var entry in EnumerateFiles(directory)) total = checked(total + entry.Length);
         return total;
     }
 
     private StoreManifest ReadManifest(string path, Guid expectedId)
     {
-        CheckSafePath(path);
         byte[] json = ReadBounded(path, MaximumManifestBytes);
         if (json.Length < 2) throw new InvalidDataException("Invalid history manifest length.");
         StoreManifest manifest;
@@ -610,7 +664,6 @@ public sealed class HistoryRepository : IHistoryRepository
     private byte[] ReadVerifiedPng(StoreManifest manifest)
     {
         string path = ImagePath(manifest.Id);
-        CheckSafePath(path);
         byte[] bytes = ReadBounded(path, PngValidation.MaximumEncodedBytes);
         if (bytes.LongLength != manifest.PngBytes || Convert.ToHexString(SHA256.HashData(bytes)) != manifest.Sha256)
             throw new InvalidDataException("History image checksum mismatch.");
@@ -622,7 +675,7 @@ public sealed class HistoryRepository : IHistoryRepository
     private byte[]? ReadVerifiedEditable(StoreManifest manifest)
     {
         if (manifest.EditableBytes == 0) return null;
-        string path = EditablePath(manifest.Id); CheckSafePath(path);
+        string path = EditablePath(manifest.Id);
         byte[] bytes = ReadBounded(path, EditableHistoryData.MaximumEncodedBytes);
         if (bytes.LongLength != manifest.EditableBytes || Convert.ToHexString(SHA256.HashData(bytes)) != manifest.EditableSha256)
             throw new InvalidDataException("Editable history checksum mismatch.");
@@ -749,13 +802,23 @@ public sealed class HistoryRepository : IHistoryRepository
         }
     }
 
-    private string[] EnumerateBounded(string directory)
+    private string[] EnumerateBounded(string directory) =>
+        EnumerateFiles(directory).Select(file => file.FullName).ToArray();
+
+    // Directory enumeration already supplies each child's attributes and length. Validate
+    // the common ancestors once, without following links or issuing a stat per ancestor
+    // per file. Opens and mutations still recheck the exact path via CheckSafePath.
+    private static IEnumerable<FileInfo> EnumerateFiles(string directory)
     {
         EnsureSafeAncestors(directory);
-        string[] paths = Directory.EnumerateFileSystemEntries(directory).Take(MaximumRecords * 3 + 1).ToArray();
-        if (paths.Length > MaximumRecords * 3) throw new IOException("History directory exceeds its entry limit.");
-        foreach (string path in paths) CheckSafePath(path);
-        return paths;
+        int count = 0;
+        foreach (var entry in new DirectoryInfo(directory).EnumerateFileSystemInfos())
+        {
+            if (++count > MaximumRecords * 3) throw new IOException("History directory exceeds its entry limit.");
+            if (entry is not FileInfo file || (entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("History storage expects ordinary files only.");
+            yield return file;
+        }
     }
 
     private void QuarantineFile(string path)

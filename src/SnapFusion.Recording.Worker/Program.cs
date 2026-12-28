@@ -43,7 +43,12 @@ internal static class Program
                 if (commands.Reader.TryRead(out var request))
                 {
                     var result = engine.Handle(request);
-                    WorkerWire.WriteAsync(output, result, ReadOnlyMemory<byte>.Empty, lifetime.Token).GetAwaiter().GetResult();
+                    bool takeTrial = request.Operation == RecordingOperation.TakeTrial && result.Success;
+                    try
+                    {
+                        WorkerWire.WriteAsync(output, result, takeTrial ? engine.TrialSamples : ReadOnlyMemory<byte>.Empty, lifetime.Token).GetAwaiter().GetResult();
+                    }
+                    finally { if (takeTrial) engine.ClearTrial(); }
                     if (request.Operation == RecordingOperation.Shutdown) break;
                 }
                 // A queued command takes precedence over starting another capture/encode

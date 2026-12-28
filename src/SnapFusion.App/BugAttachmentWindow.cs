@@ -31,10 +31,12 @@ internal sealed class BugAttachmentWindow:Window
     internal Task CleanupTask{get;private set;}=Task.CompletedTask;
     internal WindowWorkArea WorkAreaSizing { get; }
     internal BugAttachmentPlan CurrentPlan=>BugAttachmentExport.Plan(image ?? throw new InvalidOperationException(OutdatedMessage),notes.Text,environment.IsChecked==true);
-    public BugAttachmentWindow(BitmapSource source, Func<Action<BitmapSource>, CancellationToken, Task>? refreshSource = null)
+    public BugAttachmentWindow(BitmapSource source, Func<Action<BitmapSource>, CancellationToken, Task>? refreshSource = null,
+        string initialNotes = "")
     {
         environmentPreview.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush");
-        image=BugAttachmentExport.Plan(source,"",false).Image;
+        image=BugAttachmentExport.Plan(source,initialNotes,false).Image;
+        notes.Text = initialNotes;
         this.refreshSource = refreshSource;
         preview.Source = image;
         Title="SnapFusion · 问题附件";Width=680;Height=820;MinWidth=500;MinHeight=550;

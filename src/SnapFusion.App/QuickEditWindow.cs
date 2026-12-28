@@ -77,8 +77,8 @@ public sealed partial class QuickEditWindow : Window
 
     private readonly QuickStartupStamp fieldsStarted = QuickStartupStamp.Capture();
     private QuickStartupStamp bodyEntered, bitmapReady, chromeReady, sourceEntered, sourceReturned,
-        loadedEntered, loadedReturned, showEntered, showReturned, activated;
-    private bool keyboardFocusSetOnLoaded;
+        loadedEntered, loadedReturned, showEntered, showReturned, activated, handleReady, visibleReturned, focusReturned;
+    private bool keyboardFocusSetOnLoaded, surfaceCloaked;
     private CaptureSession session;
     private QuickEditServices services;
     private BitmapSource sourceBitmap;
@@ -241,7 +241,7 @@ public sealed partial class QuickEditWindow : Window
     internal object? LoadedLayoutState { get; private set; }
     internal object StartupDiagnostics => new { fieldsStarted, bodyEntered, bitmapReady, chromeReady,
         sourceEntered, sourceReturned, loadedEntered, loadedReturned, showEntered, showReturned, activated,
-        keyboardFocusSetOnLoaded };
+        handleReady, visibleReturned, focusReturned, keyboardFocusSetOnLoaded };
 
     public QuickEditWindow(CaptureSession captureSession, QuickEditServices editServices)
     {
@@ -572,7 +572,7 @@ public sealed partial class QuickEditWindow : Window
             dpi = actualDpi;
             scale = actualDpi / 96d;
             if (!LoadedLayoutReused) RefreshLayout();
-            keyboardFocusSetOnLoaded = IsVisible && ReferenceEquals(Keyboard.Focus(this), this);
+            keyboardFocusSetOnLoaded = started && IsVisible && ReferenceEquals(Keyboard.Focus(this), this);
             loadedReturned = QuickStartupStamp.Capture();
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(() =>
@@ -656,6 +656,19 @@ public sealed partial class QuickEditWindow : Window
         // EnsureHandle alone leaves WPF's visual attachment until Show.
         if (HwndSource.FromHwnd(preparedHandle) is { } source) source.RootVisual = this;
         UpdateLayout();
+        // Allow DWM to allocate the native layer while the WPF visual is still
+        // hidden. If cloaking is unavailable keep the ordinary hidden-HWND path.
+        const uint showWithoutActivation = 0x0040 | 0x0010 | 0x0004 | 0x0002 | 0x0001;
+        int cloak = 1;
+        if (DwmSetWindowAttribute(preparedHandle, DwmCloak, ref cloak, sizeof(int)) == 0)
+        {
+            surfaceCloaked = SetWindowPos(preparedHandle, 0, 0, 0, 0, 0, showWithoutActivation);
+            if (!surfaceCloaked)
+            {
+                cloak = 0;
+                Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(preparedHandle, DwmCloak, ref cloak, sizeof(int)));
+            }
+        }
         PreparedBeforeSelection = true;
     }
 
@@ -699,9 +712,19 @@ public sealed partial class QuickEditWindow : Window
             // The selection flow may have prepared this hidden HWND already. Show
             // only attaches the selected pixels after the final bounds are installed.
             new WindowInteropHelper(this).EnsureHandle();
+            handleReady = QuickStartupStamp.Capture();
             Show();
+            visibleReturned = QuickStartupStamp.Capture();
+            if (surfaceCloaked)
+            {
+                int cloak = 0;
+                Marshal.ThrowExceptionForHR(DwmSetWindowAttribute(handle, DwmCloak, ref cloak, sizeof(int)));
+                surfaceCloaked = false;
+                if (!IsActive) Activate();
+            }
             if (PreparedBeforeSelection && !finished)
                 keyboardFocusSetOnLoaded = ReferenceEquals(Keyboard.Focus(this), this);
+            focusReturned = QuickStartupStamp.Capture();
         }
         catch
         {
@@ -2521,6 +2544,7 @@ public sealed partial class QuickEditWindow : Window
         return 0;
     }
 
+    private const int DwmCloak = 13;
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(nint window, uint attribute, ref int value, int size);
     [DllImport("user32.dll", SetLastError = true)]

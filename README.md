@@ -6,7 +6,7 @@ SnapFusion 是面向 Windows 的本地截图与图像工具，使用 .NET 10、C
 
 [使用指南](docs/USER_GUIDE.md) · [需求入口](docs/00_START_HERE.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [ux.18 界面与交互](docs/reports/ux18-ui.md) · [下载预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases)
 
-> [下载 1.0.2-ux.19 预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.19)。本版更新了历史保存和整理、截图交接、长图识别、AI 确认和录屏试录。参见[操作入口](docs/PUBLIC_USER_GUIDE.md)和[本版变更与已知限制](docs/reports/ux19-release-notes.md)。Windows 10/11 x64 是产品目标，已执行的本机 Windows 11 验证不代表所有显示配置均已通过。
+> [下载 1.0.2-ux.20 预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.20)。本版修复了扩选时可能跳回原位的问题，支持滚轮选区、精确尺寸、框选提字、贴图原位更新、双语翻译和双向长截图。参见[操作入口](docs/PUBLIC_USER_GUIDE.md)和[本版变更与已知限制](docs/reports/ux20-release-notes.md)。Windows 11 已做本机验证，多屏混合 DPI、HDR 和远程桌面仍需进一步验证。
 
 ## 界面预览
 

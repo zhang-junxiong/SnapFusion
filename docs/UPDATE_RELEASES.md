@@ -6,6 +6,8 @@
 
 应用在“软件更新”页面由用户手动发起检查，读取公开 GitHub Releases。普通源码提交不会生成可下载版本；应先完成构建、测试、打包与验包，再发布一个新版本。没有自动触发的收费 CI，也不使用用户令牌访问公开下载。
 
+ux.20 使用已通过验收的构建，应用的产品版本为 `1.0.2-ux.20+local`，对应[本次源码快照](https://github.com/zhang-junxiong/SnapFusion/tree/29c348f84a304e5243e2f31bc63616b3a826daa0)。便携 ZIP 的 SHA-256 为 `896b8e5276570a1403534ba980a183d6f1aac37bd1f745267f7151e9b6f41d74`。参见[版本说明与验证范围](reports/ux20-release-notes.md)。
+
 ## 发布步骤
 
 在项目根目录的 PowerShell 中执行，下面版本号为示例；使用尚未存在的新版本，不覆盖已发布资产：

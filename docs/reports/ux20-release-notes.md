@@ -1,6 +1,8 @@
-# SnapFusion 1.0.2-ux.20 本地候选版
+# SnapFusion 1.0.2-ux.20 预览版
 
-适用于 Windows x64。可直接解压完整便携包到新文件夹试用。保留随包的 worker、recorder 和许可文件。日常截图仍默认进入移动模式。
+适用于 Windows x64。[下载安装版（推荐）](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.20/SnapFusion-1.0.2-ux.20-win-x64-setup.exe) · [下载便携版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.20/SnapFusion-1.0.2-ux.20-win-x64.zip)
+
+已安装 ux.8 及以上版本时，请在「软件更新」里勾选「包含预览版本」，点击「检查更新」，再选择「更新并重启」。从 ux.19 升级本次仍会下载完整包。手动安装前请保存编辑内容、结束录制并从托盘退出旧版。便携版请完整解压到新目录，运行 `SnapFusion.exe`。
 
 ## 截图和提字
 
@@ -22,4 +24,12 @@
 
 「软件更新」显示已下载量、总量、百分比和还原校验阶段。ux.20 起可使用匹配的 .sfd 增量文件，按完整 ZIP 的摘要核对还原结果。旧版缺少文件、内容不同或增量不可用时改用完整下载。主动取消不会自动重试。
 
-从 ux.19 首次升级仍使用完整包。请勿手动运行或解压 .sfd 文件。详见[使用说明](../PUBLIC_USER_GUIDE.md)和[更新维护说明](../UPDATE_RELEASES.md)。
+首次安装请选择 EXE 或 ZIP。附带的 .sfd 文件仅供支持增量更新的客户端处理，无需手动运行或解压。
+
+## 验证与已知限制
+
+- 本机 Windows 11、2560 × 1440、100% 缩放下，完整包通过 26 组验收。最后一轮独立截图浮层、工作台截图和松手到标注工具可点击的 P95 分别为 187.55、138.93 和 97.25 毫秒，每组 30 次暖样本。独立浮层含原有 80 毫秒准备时间。
+- 松手交接首轮 P95 为 102.81 毫秒，后两轮达标。高负载时响应有波动。Windows 10、混合 DPI 多屏、HDR 和远程桌面仍需进一步验证。
+- 字符位置由模型估算，关键编号和错误码请核对原图。AI 请求流程通过模拟服务验证，实际翻译质量取决于所选模型。
+
+本次沿用验收通过的构建，版本中的 `+local` 表示构建早于源码提交。[对应源码快照](https://github.com/zhang-junxiong/SnapFusion/tree/29c348f84a304e5243e2f31bc63616b3a826daa0) · [使用说明](https://github.com/zhang-junxiong/SnapFusion/blob/29c348f84a304e5243e2f31bc63616b3a826daa0/docs/PUBLIC_USER_GUIDE.md) · [更新说明](https://github.com/zhang-junxiong/SnapFusion/blob/29c348f84a304e5243e2f31bc63616b3a826daa0/docs/UPDATE_RELEASES.md)。安装包、便携包和增量文件均附有 SHA-256 校验文件。

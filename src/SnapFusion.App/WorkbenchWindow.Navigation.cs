@@ -78,7 +78,7 @@ public sealed partial class WorkbenchWindow
         var assistant = new StackPanel { Margin = new Thickness(12, 8, 12, 10) };
         var expand = new Expander
         {
-            Header = "OpenAI 截图助手 · 草稿、对比、翻译、表格", Content = assistant,
+            Header = "截图助手 · 草稿、对比、翻译、表格", Content = assistant,
             Margin = new Thickness(0, 0, 12, 0)
         };
         expand.Expanded += (_, _) => assistant.Dispatcher.InvokeAsync(() => assistant.BringIntoView(),

@@ -66,10 +66,14 @@ public sealed class WindowShadowSelectionTests
                     ShowWindow(window, 0); await G02TestSupport.Settle(token);
                     var changed = await capture.CaptureAsync(new(captureBounds), token);
                     Assert.NotEqual(frozen.GetPixel(center), changed.GetPixel(center));
-                    overlay = new CaptureOverlayWindow(frozen, includeBorders, regionOnly: includeBorders, windowMargins: margins);
+                    // Enter refreshes the pointer and can query a candidate again. Keep both inputs
+                    // bound to the real pre-hide observation, including on that second lookup.
+                    overlay = new CaptureOverlayWindow(captureBounds, includeBorders, regionOnly: includeBorders,
+                        windowMargins: margins, locator: new FrozenHit(candidate), readCursor: () => center);
+                    overlay.BindFrozenFrame(frozen);
                     Task<CaptureFrame?>? selected = includeBorders ? null : overlay.SelectAsync();
                     Task<PixelRect?>? region = includeBorders ? overlay.SelectRegionAsync() : null;
-                    await PrepareCandidates(overlay, [candidate], center, token);
+                    await G02TestSupport.UntilAsync(() => overlay.CandidateSnapshot.Count > 0, token);
                     Assert.Equal(candidate.Bounds, Assert.Single(overlay.CandidateSnapshot).Bounds);
                     Assert.Equal(expected, Hover(overlay));
                     Assert.Contains($"{expected.Width} × {expected.Height}", Field<TextBlock>(overlay, "selectionText").Text, StringComparison.Ordinal);
@@ -150,6 +154,12 @@ public sealed class WindowShadowSelectionTests
             }
             finally { overlay.Close(); }
         }, TestContext.Current.CancellationToken, null);
+
+    private sealed class FrozenHit(WindowCandidate candidate) : IWindowLocator
+    {
+        public IReadOnlyList<WindowCandidate> FindCandidates(PixelPoint point, bool includeInvisibleBorders = false) =>
+            candidate.Bounds.Contains(point) ? [candidate] : [];
+    }
 
     private static async Task PrepareCandidates(CaptureOverlayWindow overlay, IReadOnlyList<WindowCandidate> candidates, PixelPoint cursor, CancellationToken token)
     {

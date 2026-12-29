@@ -32,6 +32,7 @@ public sealed partial class WorkbenchWindow : Window
     private readonly HotkeyService pinTopmostHotkeys = new();
     private readonly HotkeyService clipboardPinHotkeys = new();
     private readonly HotkeyService quickCopyHotkeys = new();
+    private readonly HotkeyService quickTextHotkeys = new();
     private readonly HotkeyService recoverHotkeys = new();
     private readonly PinManager pins;
     private readonly ICaptureProvider captureProvider;
@@ -145,7 +146,7 @@ public sealed partial class WorkbenchWindow : Window
         history = new HistoryService(Path.Combine(this.dataDirectory, "history"), diagnostics,
             message => Dispatcher.BeginInvoke(() => { if (!exiting) status.Text = message; }));
         pinSessions = new PinSessionService(Path.Combine(this.dataDirectory, "pins"), diagnostics);
-        pins = new PinManager(bitmap => _ = CopyPinnedImageAsync(bitmap), bitmap => _ = SavePinnedImageAsync(bitmap), selectText: SelectPinTextAsync);
+        pins = new PinManager(bitmap => _ = CopyPinnedImageAsync(bitmap), bitmap => _ = SavePinnedImageAsync(bitmap), selectText: SelectPinTextAsync, edit: EditPin);
         Title = "SnapFusion · 截图工作台";
         Width = 1120; Height = 820; MinWidth = 840; MinHeight = 600;
         InitializeWorkAreaSizing();
@@ -164,6 +165,7 @@ public sealed partial class WorkbenchWindow : Window
         openImageButton = AddButton(actions, "打开图片…", () => OpenImageAsync());
         var secondary = new WrapPanel();
         AddButton(secondary, "快截复制", CaptureToClipboardAsync);
+        AddButton(secondary, "框选提字", CaptureTextAsync);
         AddButton(secondary, "当前屏幕", async () => await CaptureAsync(false, MonitorUnderPointer(), inlineOutput: true));
         AddButton(secondary, "全部屏幕", async () => await CaptureAsync(false, inlineOutput: true));
         monitors.DisplayMemberPath = "Label";
@@ -470,6 +472,7 @@ public sealed partial class WorkbenchWindow : Window
             tray.AddMenuAction("托盘截图方式与快捷键…", () => _ = GuardAsync(() => RunTrayCaptureAsync(chooseMode: true)));
             tray.AddMenuAction("剪贴板贴图", () => _ = GuardAsync(PinClipboardContentAsync));
             tray.AddMenuAction("快截复制", () => _ = GuardAsync(CaptureToClipboardAsync));
+            tray.AddMenuAction("框选提字", () => _ = GuardAsync(CaptureTextAsync));
             tray.AddMenuAction("重截上次区域", () => _ = GuardAsync(RepeatLastRegionAsync));
         tray.AddMenuAction("最近与常用选区…", () => _ = GuardAsync(OpenRegionLibraryAsync));
             tray.AddMenuAction("显示 / 隐藏所有贴图", () => RunPinAction(pins.ToggleVisibility));
@@ -483,6 +486,8 @@ public sealed partial class WorkbenchWindow : Window
         catch (Exception ex) when (ex is not OutOfMemoryException) { status.Text += " 托盘暂不可用，请保留此窗口。"; }
         clipboardPinHotkeys.Pressed += (_, _) => _ = GuardAsync(PinClipboardContentAsync);
         clipboardPinHotkeys.TrySet(Binding(settings.ClipboardPinHotkeyEnabled, settings.ClipboardPinModifiers, settings.ClipboardPinKey));
+        quickTextHotkeys.Pressed += (_, _) => _ = GuardAsync(CaptureTextAsync);
+        quickTextHotkeys.TrySet(Binding(settings.QuickTextHotkeyEnabled, settings.QuickTextModifiers, settings.QuickTextKey));
         quickCopyHotkeys.Pressed += (_, _) => _ = GuardAsync(CaptureToClipboardAsync);
         quickCopyHotkeys.TrySet(Binding(settings.QuickCopyHotkeyEnabled, settings.QuickCopyModifiers, settings.QuickCopyKey));
         pinHotkeys.Pressed += (_, _) => RunPinAction(pins.ToggleVisibility);
@@ -532,7 +537,7 @@ public sealed partial class WorkbenchWindow : Window
             checkpointTimer.Stop(); pinManagementPage?.Close(); historyPage?.Close(); advancedWindow?.Close(); scrollWindow?.Close(); comparisonWindow?.Close(); attachmentWindow?.Close(); extensionsWindow?.Close();
             lifetime.Cancel(); overlay?.Close(); captureCopyNotice?.Close(); activeQuickEdit?.CancelSession(); exitInteractions?.Complete(); exitInteractions = null;
             pins.Dispose(); tray?.Dispose(); hotkeys.Dispose();
-            pinHotkeys.Dispose(); pinTopmostHotkeys.Dispose(); recoverHotkeys.Dispose(); quickCopyHotkeys.Dispose(); clipboardPinHotkeys.Dispose(); lifetime.Dispose();
+            pinHotkeys.Dispose(); pinTopmostHotkeys.Dispose(); recoverHotkeys.Dispose(); quickCopyHotkeys.Dispose(); quickTextHotkeys.Dispose(); clipboardPinHotkeys.Dispose(); lifetime.Dispose();
             if (exitOnClose) Application.Current.Shutdown();
         };
         ScheduleCapturePreparation();
@@ -612,6 +617,7 @@ public sealed partial class WorkbenchWindow : Window
         finally { selector.Closed -= CancelPendingCopy; }
     }
 
+    private Task CaptureTextAsync() => CaptureAsync(selectRegion: true, recognizeOnRelease: true);
     private Task CaptureToClipboardAsync() => CaptureAsync(selectRegion: true, copyOnRelease: true);
 
     private string HotkeySummary() => settings.CaptureHotkeyEnabled
@@ -633,7 +639,7 @@ public sealed partial class WorkbenchWindow : Window
     }
 
     internal async Task CaptureAsync(bool selectRegion, PixelRect? target = null, bool pickColor = false, Func<bool>? confirm = null, bool inlineOutput = false,
-        bool repeatLastRegion = false, bool copyOnRelease = false, RegionCaptureRequest? regionRequest = null)
+        bool repeatLastRegion = false, bool copyOnRelease = false, RegionCaptureRequest? regionRequest = null, bool recognizeOnRelease = false)
     {
         if (exiting || regionLibraryOpen || trayCaptureChoice is not null) return;
         if (capturing)
@@ -652,6 +658,7 @@ public sealed partial class WorkbenchWindow : Window
         Window? previousWindow = previousSource is not null && previousSource.Dispatcher == Dispatcher &&
             previousSource.RootVisual is Window { IsVisible: true } visible ? visible : null;
         bool wasVisible = IsVisible;
+        bool pinEditVisible = pinEditor?.IsVisible == true;
         bool advancedWasVisible = advancedWindow?.IsVisible == true;
         bool comparisonWasVisible = comparisonWindow?.IsVisible == true;
         bool attachmentWasVisible = attachmentWindow?.IsVisible == true;
@@ -700,7 +707,7 @@ public sealed partial class WorkbenchWindow : Window
             // without synchronously creating another HWND in the render queue between them.
             if (selectRegion && !deferSelectionOverlay)
                 PrepareSelectionOverlay(target ?? geometry.GetVirtualBounds());
-            using var transitions = CaptureWindowTransitions.Disable(this, advancedWindow,
+            using var transitions = CaptureWindowTransitions.Disable(this, advancedWindow, pinEditor,
                 comparisonWindow, attachmentWindow, extensionsWindow);
             transitions.ObserveAlreadyNonAnimating(recordingWindow, scrollWindow);
             // Start the same bounded pause before synchronous UI hiding, so that work
@@ -710,7 +717,7 @@ public sealed partial class WorkbenchWindow : Window
             advancedWindow?.Hide(); 
             comparisonWindow?.SuspendForCoreCapture();
             attachmentWindow?.Hide();
-            extensionsWindow?.Hide();
+            extensionsWindow?.Hide(); pinEditor?.Hide();
             scrollWindow?.SuspendForCoreCapture();
             CaptureWindowsHiddenQpc = Stopwatch.GetTimestamp();
             async Task ObserveDesktopReadyAsync()
@@ -772,6 +779,7 @@ public sealed partial class WorkbenchWindow : Window
             }
             if (selectRegion && preparedCapture is null) PrepareSelectionOverlay(frame.Bounds);
             preparedCapture?.BindFrozenFrame(frame);
+            if (recognizeOnRelease) preparedCapture?.ConfigureQuickText();
             if (copyOnRelease && preparedCapture is { } quickSelector)
             {
                 var result = await CopyQuickSelectionAsync(quickSelector, frame, capturedApp, layout, token);
@@ -843,6 +851,8 @@ public sealed partial class WorkbenchWindow : Window
                     if (ReferenceEquals(preparedCapture, selecting)) preparedCapture = null;
                     selecting = null;
                 }
+                if (recognizeOnRelease && !token.IsCancellationRequested && activeQuickEdit is { IsVisible: true } reader)
+                    reader.RecognizeOnOpen();
                 CompleteInlineCapture(await editing);
                 ScheduleNextEditor(frame.Origin, frame.Warnings);
                 // The approved document is installed synchronously by ConfirmAdvancedAsync before
@@ -903,6 +913,7 @@ public sealed partial class WorkbenchWindow : Window
 
                 if (scrollWindow is { } scroll) RestoreWindow(scroll, scroll.ResumeAfterCoreCapture);
                 if (recordingWindow is { } recording) RestoreWindow(recording, recording.ResumeAfterCoreCapture);
+                if (pinEditVisible && pinEditor is { } editPin) RestoreWindow(editPin, editPin.Show);
                 if (advancedWasVisible && advancedWindow is { } advanced) RestoreWindow(advanced, advanced.Show);
                 if (comparisonWasVisible && comparisonWindow is { } comparison) RestoreWindow(comparison, comparison.Show);
                 if (attachmentWasVisible && attachmentWindow is { } attachment) RestoreWindow(attachment, attachment.Show);
@@ -944,6 +955,7 @@ public sealed partial class WorkbenchWindow : Window
         captureCancellation = cancellation;
         var token = cancellation.Token;
         bool opened = false;
+        bool pinEditVisible = pinEditor?.IsVisible == true;
         bool advancedWasVisible = advancedWindow?.IsVisible == true;
         bool comparisonWasVisible = comparisonWindow?.IsVisible == true;
         bool attachmentWasVisible = attachmentWindow?.IsVisible == true;
@@ -953,6 +965,7 @@ public sealed partial class WorkbenchWindow : Window
             if (exiting) return;
             
             
+            if (pinEditVisible) pinEditor?.Show();
             if (advancedWasVisible) advancedWindow?.Show();
             if (comparisonWasVisible) comparisonWindow?.Show();
             if (attachmentWasVisible) attachmentWindow?.Show();
@@ -961,11 +974,11 @@ public sealed partial class WorkbenchWindow : Window
         }
         try
         {
-            using var transitions = CaptureWindowTransitions.Disable(this, advancedWindow,
+            using var transitions = CaptureWindowTransitions.Disable(this, advancedWindow, pinEditor,
                 comparisonWindow, attachmentWindow, extensionsWindow);
             Hide(); advancedWindow?.Hide(); 
             comparisonWindow?.SuspendForCoreCapture(); attachmentWindow?.Hide();
-            extensionsWindow?.Hide();
+            extensionsWindow?.Hide(); pinEditor?.Hide();
             await Task.Delay(80, token);
             var desktop = await captureProvider.CaptureAsync(new CaptureRequest(geometry.GetVirtualBounds()), token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
@@ -1079,16 +1092,17 @@ public sealed partial class WorkbenchWindow : Window
         captureCancellation = cancellation;
         var token = cancellation.Token;
 
+        bool pinEditVisible = pinEditor?.IsVisible == true;
         bool advancedVisible = advancedWindow?.IsVisible == true;
         bool comparisonVisible = comparisonWindow?.IsVisible == true, attachmentVisible = attachmentWindow?.IsVisible == true;
         bool extensionsVisible = extensionsWindow?.IsVisible == true;
         try
         {
-            using var transitions = CaptureWindowTransitions.Disable(this, advancedWindow,
+            using var transitions = CaptureWindowTransitions.Disable(this, advancedWindow, pinEditor,
                 comparisonWindow, attachmentWindow, extensionsWindow);
             Hide(); advancedWindow?.Hide(); scrollWindow?.SuspendForCoreCapture();
             comparisonWindow?.SuspendForCoreCapture(); attachmentWindow?.Hide();
-            extensionsWindow?.Hide();
+            extensionsWindow?.Hide(); pinEditor?.Hide();
             await Task.Delay(80, token);
             var desktop = await captureProvider.CaptureAsync(new CaptureRequest(geometry.GetVirtualBounds()), token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
@@ -1108,6 +1122,7 @@ public sealed partial class WorkbenchWindow : Window
             {
                 scrollWindow?.ResumeAfterCoreCapture();
                 
+                if (pinEditVisible) pinEditor?.Show();
                 if (advancedVisible) advancedWindow?.Show();
                 if (comparisonVisible) comparisonWindow?.Show(); if (attachmentVisible) attachmentWindow?.Show();
                 if (extensionsVisible) extensionsWindow?.Show();
@@ -1173,6 +1188,7 @@ public sealed partial class WorkbenchWindow : Window
         Check("贴图显隐", pinHotkeys, settings.PinVisibilityHotkeyEnabled, settings.PinVisibilityModifiers, settings.PinVisibilityKey);
         Check("贴图置顶", pinTopmostHotkeys, settings.PinTopmostHotkeyEnabled, settings.PinTopmostModifiers, settings.PinTopmostKey);
         Check("剪贴板贴图", clipboardPinHotkeys, settings.ClipboardPinHotkeyEnabled, settings.ClipboardPinModifiers, settings.ClipboardPinKey);
+        Check("框选提字", quickTextHotkeys, settings.QuickTextHotkeyEnabled, settings.QuickTextModifiers, settings.QuickTextKey);
         Check("快截复制", quickCopyHotkeys, settings.QuickCopyHotkeyEnabled, settings.QuickCopyModifiers, settings.QuickCopyKey);
         Check("退出穿透", recoverHotkeys, settings.PinRecoverHotkeyEnabled, settings.PinRecoverModifiers, settings.PinRecoverKey);
         hotkeyWarning.Text = unavailable.Count == 0 ? string.Empty : $"{string.Join("、", unavailable)}快捷键不可用，可更换组合；界面按钮仍可使用。";
@@ -1325,7 +1341,7 @@ public sealed partial class WorkbenchWindow : Window
         }
         applyingSettings = true; UpdatePolicyLabels();
         AppSettings previousSettings = settings;
-        var services = new[] { hotkeys, pinHotkeys, pinTopmostHotkeys, recoverHotkeys, quickCopyHotkeys, clipboardPinHotkeys };
+        var services = new[] { hotkeys, pinHotkeys, pinTopmostHotkeys, recoverHotkeys, quickCopyHotkeys, clipboardPinHotkeys, quickTextHotkeys };
         var previousBindings = services.Select(x => x.Current).ToArray();
         var nextBindings = new[]
         {
@@ -1334,7 +1350,8 @@ public sealed partial class WorkbenchWindow : Window
             Binding(changed.PinTopmostHotkeyEnabled, changed.PinTopmostModifiers, changed.PinTopmostKey),
             Binding(changed.PinRecoverHotkeyEnabled, changed.PinRecoverModifiers, changed.PinRecoverKey),
             Binding(changed.QuickCopyHotkeyEnabled, changed.QuickCopyModifiers, changed.QuickCopyKey),
-            Binding(changed.ClipboardPinHotkeyEnabled, changed.ClipboardPinModifiers, changed.ClipboardPinKey)
+            Binding(changed.ClipboardPinHotkeyEnabled, changed.ClipboardPinModifiers, changed.ClipboardPinKey),
+            Binding(changed.QuickTextHotkeyEnabled, changed.QuickTextModifiers, changed.QuickTextKey)
         };
         bool restrictive = changed.SensitiveMode || !changed.HistoryEnabled || previousSettings.RestorePins && !changed.RestorePins || previousSettings.SourceAppEnabled && !changed.SourceAppEnabled ||
             previousSettings.HistoryOcrIndexEnabled && !changed.HistoryOcrIndexEnabled;
@@ -1840,6 +1857,7 @@ public sealed partial class WorkbenchWindow : Window
     internal string? UpdateBlocker()
     {
         if (exiting || applyingSettings || settingsPage?.IsSaving == true) return "当前正在保存或退出，请稍后重试更新。";
+        if (pinEditor is not null) return "请先完成或关闭贴图编辑。";
         if (recordingWindow?.BlocksUpdate == true) return "请先结束录制或等待编码完成，再点「更新并重启」。";
         if (capturing || activeQuickEdit is not null || scrollWindow is not null) return "请先完成或关闭当前截图，再点「更新并重启」。";
         if (IsImportPending || pendingOutputs.Count > 0 || advancedWindow?.IsProcessing == true ||
@@ -1855,6 +1873,7 @@ public sealed partial class WorkbenchWindow : Window
     private async Task<string?> ExitCoreAsync(Func<Task>? startUpdater)
     {
         if (startUpdater is not null && UpdateBlocker() is { } busy) return busy;
+        if (pinEditor is not null) { pinEditor.Activate(); return "请先完成或关闭贴图编辑。"; }
         if (exiting || applyingSettings || !ConfirmReplace(updating: startUpdater is not null))
             return "已暂缓重启，当前编辑已保留。准备好后再点「更新并重启」。";
         if (exitOnClose && historyPage is { HasDrafts: true } drafts && !await drafts.ResolveDraftsAsync())

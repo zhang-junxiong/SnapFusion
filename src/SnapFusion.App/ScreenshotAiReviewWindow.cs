@@ -66,6 +66,7 @@ internal sealed partial class ScreenshotAiReviewWindow : Window
         body.RowDefinitions.Add(new(){Height=new GridLength(3,GridUnitType.Star)});body.RowDefinitions.Add(new(){Height=GridLength.Auto});
         body.RowDefinitions.Add(new(){Height=new GridLength(2,GridUnitType.Star)});
         var input=new StackPanel(); sourcePanel.Content=input; body.Children.Add(sourcePanel);
+        if(kind == ScreenshotAiTask.Translate) ConfigureTranslation(input, actions);
         if(kind!=ScreenshotAiTask.Translate)
         {
             if(kind==ScreenshotAiTask.Compare)
@@ -128,7 +129,7 @@ internal sealed partial class ScreenshotAiReviewWindow : Window
     {
         hasAnswer = showingAnswer = false;
         result.Clear(); ClearTable(); ArrangeReview();
-        feedback.Text="内容已更改，尚未发送。";send.Content="确认发送到 OpenAI";
+        feedback.Text="内容已更改，尚未发送。";send.Content=SendCaption;
     }
     private void UpdateButtons()
     {
@@ -136,6 +137,7 @@ internal sealed partial class ScreenshotAiReviewWindow : Window
         if(evidence is not null){evidence.IsEnabled=!closed&&!loading&&pending is null;evidence.Content=localOcr is null?"从选区提取原文（本机 OCR）":"取消本地提字";}
         send.IsEnabled=UpdateScope(available) && available && (kind==ScreenshotAiTask.Translate? !string.IsNullOrWhiteSpace(sourceText.Text):
             current is not null &&(kind!=ScreenshotAiTask.Compare||before is not null));
+        if (kind == ScreenshotAiTask.Translate) UpdateTranslation(available);
         cancel.IsEnabled=pending is not null;copy.IsEnabled=available && result.Text.Length>0;sourceText.IsReadOnly=!available;
         if(pickBefore is not null)pickBefore.IsEnabled=available;if(dropBefore is not null)dropBefore.IsEnabled=available&&before is not null;
     }
@@ -208,9 +210,13 @@ internal sealed partial class ScreenshotAiReviewWindow : Window
             kind==ScreenshotAiTask.Compare?before?.Png:null,
             kind is ScreenshotAiTask.DefectDraft or ScreenshotAiTask.Translate ? (string.IsNullOrWhiteSpace(sourceText.Text)?null:sourceText.Text) : null);
         bool succeeded = false;
-        feedback.Text="正在请求 OpenAI…";UpdateButtons();
+        bool translate = kind == ScreenshotAiTask.Translate;
+        feedback.Text=translate && SelectedService != TranslationService.OpenAi ? "正在请求本机模型…" : "正在请求 OpenAI…";UpdateButtons();
         try{
-            var answer=await workspace.SendAsync(input,epoch,cts.Token);cts.Token.ThrowIfCancellationRequested();
+            var answer=translate
+                ? await workspace.TranslateAsync(CurrentChoice, input.Text!, epoch, cts.Token)
+                : await workspace.SendAsync(input,epoch,cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
             if(!closed){ShowAnswer(answer);succeeded=true;feedback.Text="已完成。请核对图片与原文后使用。";}
         }
         catch(OperationCanceledException){if(!closed)feedback.Text="请求已取消。已经发出的内容无法撤回。";}

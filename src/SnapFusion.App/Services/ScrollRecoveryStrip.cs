@@ -27,7 +27,9 @@ internal sealed record ScrollRecoveryStrip(BitmapSource Image, int First, int La
         }
         var image = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
         image.Freeze();
-        int last = progress.Height - progress.FooterRows;
+        int last = progress.Code is "Prepended" or "Revisited"
+            ? progress.ViewTop + rows.Height - progress.FooterRows
+            : progress.Height - progress.FooterRows;
         return new(ScrollAxis.ToScreen(image, horizontal), last - count + 1, last);
     }
 }

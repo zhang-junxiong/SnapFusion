@@ -146,6 +146,31 @@ public sealed class AnnotationDocument
         OnChanged();
     }
 
+    /// <summary>Apply one compound gesture (for example a multi-line highlight) atomically.</summary>
+    public void AddRange(IReadOnlyList<AnnotationObject> additions)
+    {
+        ArgumentNullException.ThrowIfNull(additions);
+        if (additions.Count == 0) return;
+        if (additions.Count > MaximumObjects - items.Count)
+            throw new InvalidOperationException("标注总数超过 500 个，请减少选中的行数。");
+        var validated = new List<AnnotationObject>(items.Count + additions.Count);
+        validated.AddRange(items);
+        var ids = items.Select(x => x.Id).ToHashSet();
+        int points = items.Sum(x => x.Points.Count);
+        foreach (var annotation in additions)
+        {
+            ArgumentNullException.ThrowIfNull(annotation);
+            if (!ids.Add(annotation.Id)) throw new ArgumentException("标注 ID 重复。", nameof(additions));
+            var safe = ValidateAndCopy(annotation);
+            ValidatePointBudget(points += safe.Points.Count);
+            validated.Add(safe);
+        }
+        ValidatePrivacyBudget(validated);
+        SaveUndo();
+        items = validated;
+        OnChanged();
+    }
+
     public void Replace(AnnotationObject annotation)
     {
         ArgumentNullException.ThrowIfNull(annotation);

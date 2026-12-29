@@ -16,8 +16,9 @@ namespace SnapFusion.Pin.Windows;
 public sealed partial class PinWindow : Window
 {
     private BitmapSource? original;
-    private readonly int sourceWidth;
-    private readonly int sourceHeight;
+    private int sourceWidth, sourceHeight;
+    internal long SourcePixels => (long)sourceWidth * sourceHeight;
+    private long contentRevision;
     private readonly Image image = new() { Stretch = Stretch.Fill, SnapsToDevicePixels = true };
     private readonly DisplayGeometryService geometry = new();
     private readonly Action<Guid, long> reserveSurface;
@@ -58,10 +59,12 @@ public sealed partial class PinWindow : Window
     }
 
     internal PinWindow(BitmapSource bitmap, PixelPoint? origin, Action<BitmapSource>? copy, Action<BitmapSource>? save,
-        Action<Guid, long> reserveSurface, Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText = null)
+        Action<Guid, long> reserveSurface, Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText = null,
+        Action<PinWindow>? edit = null, string? originalText = null)
     {
         this.reserveSurface = reserveSurface;
         this.selectText = selectText;
+        this.originalText = originalText;
         original = transformed = bitmap;
         sourceWidth = bitmap.PixelWidth; sourceHeight = bitmap.PixelHeight;
         Title = "SnapFusion · 贴图";
@@ -121,7 +124,7 @@ public sealed partial class PinWindow : Window
             closed = true; dragStart = null; CancelWheelZoom(); wheelTimer.Tick -= ApplyWheelZoom;
             if (IsMouseCaptured) ReleaseMouseCapture();
             source?.RemoveHook(Hook); source = null; handle = 0; image.Source = null;
-            original = null; transformed = null; Content = null;
+            originalText = null; original = null; transformed = null; Content = null;
             if (ContextMenu is { } menu) { menu.IsOpen = false; menu.Items.Clear(); }
             CloseMenuHost();
             ContextMenu = null;
@@ -159,7 +162,7 @@ public sealed partial class PinWindow : Window
             TryUpdateGeometry(() => HandleWheel(e.Delta, geometry.GetCursorPosition(), (Keyboard.Modifiers & ModifierKeys.Control) != 0));
             e.Handled = true;
         };
-        ContextMenu = BuildMenu(copy, save);
+        ContextMenu = BuildMenu(copy, save, edit);
     }
 
     internal void HandleWheel(int delta, PixelPoint anchor, bool control)
@@ -200,7 +203,7 @@ public sealed partial class PinWindow : Window
         return transformed!;
     }
     public PinSnapshot GetSnapshot() => new(Id, PhysicalBounds, Zoom, Opacity, Topmost, IsPassThrough, IsVisible,
-        rotation, mirrored, sourceWidth, sourceHeight) { GroupName = GroupName, Locked = IsLocked };
+        rotation, mirrored, sourceWidth, sourceHeight) { GroupName = GroupName, Locked = IsLocked, ContentRevision = contentRevision };
 
     public void SetGroup(string name)
     {
@@ -305,6 +308,37 @@ public sealed partial class PinWindow : Window
         if (transform.Children.Count == 0) transformed = original;
         else { var bitmap = new TransformedBitmap(original!, transform); bitmap.Freeze(); transformed = bitmap; }
         image.Source = transformed; SetZoom(Zoom);
+    }
+
+    internal void ReplaceImage(BitmapSource replacement)
+    {
+        Dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(closed, this);
+        var current = GetImage();
+        bool changedSize = current.PixelWidth != replacement.PixelWidth || current.PixelHeight != replacement.PixelHeight;
+        if (changedSize) EnsureUnlocked();
+        CancelWheelZoom();
+        if (changedSize)
+        {
+            var old = PhysicalBounds;
+            int w = Math.Max(1, checked((int)Math.Round(replacement.PixelWidth * Zoom)));
+            int h = Math.Max(1, checked((int)Math.Round(replacement.PixelHeight * Zoom)));
+            if (w > 32767 || h > 32767) throw new InvalidOperationException("请先降低贴图缩放比例。");
+            try { SetBounds(new(old.X, old.Y, w, h)); }
+            catch (Win32Exception)
+            {
+                reserveSurface(Id, (long)old.Width * old.Height);
+                bounds = old;
+                throw;
+            }
+        }
+        EndTextSelection();
+        originalText = null;
+        // Edited pixels are in their displayed orientation, including any prior mirror/rotation.
+        rotation = 0; mirrored = false;
+        original = transformed = replacement;
+        sourceWidth = replacement.PixelWidth; sourceHeight = replacement.PixelHeight;
+        image.Source = replacement;
+        contentRevision++;
     }
 
     private void SetBounds(PixelRect desired)
@@ -481,7 +515,7 @@ public sealed partial class PinWindow : Window
         menuHostOwnsForeground = false;
     }
 
-    private ContextMenu BuildMenu(Action<BitmapSource>? copy, Action<BitmapSource>? save)
+    private ContextMenu BuildMenu(Action<BitmapSource>? copy, Action<BitmapSource>? save, Action<PinWindow>? edit)
     {
         var menu = new ContextMenu();
         void Add(string text, Action action)
@@ -496,8 +530,15 @@ public sealed partial class PinWindow : Window
         }
         if (copy is not null) Add("复制图片", () => copy(GetImage()));
         if (save is not null) Add("保存图片…", () => save(GetImage()));
+        if (edit is not null) Add("编辑这张贴图…", () => Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (closed || !IsEnabled || !IsVisible) return;
+            EndTextSelection();
+            edit(this);
+        })));
         if (selectText is not null)
         {
+            Add("复制全部文字", () => _ = CopyAllTextAsync(Clipboard.SetText));
             var read = new MenuItem();
             menu.Opened += (_, _) => read.Header = TextSelectionActive ? "退出选字" : "选取文字（本地 OCR）";
             read.Click += (_, _) =>
@@ -507,7 +548,7 @@ public sealed partial class PinWindow : Window
             };
             menu.Items.Add(read);
         }
-        if (copy is not null || save is not null || selectText is not null) menu.Items.Add(new Separator());
+        if (copy is not null || save is not null || selectText is not null || edit is not null) menu.Items.Add(new Separator());
         var locked = new MenuItem { Header = "锁定位置和尺寸", IsCheckable = true };
         locked.Click += (_, _) => { if (!closed) SetLocked(locked.IsChecked); };
         menu.Items.Add(locked);

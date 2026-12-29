@@ -12,6 +12,7 @@ public sealed class PinManager : IDisposable
     private readonly List<PinWindow> windows = [];
     private readonly Action<BitmapSource>? copy;
     private readonly Action<BitmapSource>? save;
+    private readonly Action<PinWindow>? edit;
     private readonly Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText;
     private readonly int maxCount;
     private readonly long maxPixels;
@@ -28,16 +29,16 @@ public sealed class PinManager : IDisposable
 
     public PinManager(Action<BitmapSource>? copy = null, Action<BitmapSource>? save = null,
         int maxCount = 50, long maxPixels = 64_000_000, long maxSurfacePixels = DefaultMaximumTotalSurfacePixels,
-        Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText = null)
+        Func<BitmapSource, CancellationToken, Task<IReadOnlyList<PinTextLine>>>? selectText = null, Action<PinWindow>? edit = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCount);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxPixels);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxSurfacePixels);
-        this.copy = copy; this.save = save; this.selectText = selectText; this.maxCount = maxCount; this.maxPixels = maxPixels;
+        this.copy = copy; this.save = save; this.edit = edit; this.selectText = selectText; this.maxCount = maxCount; this.maxPixels = maxPixels;
         this.maxSurfacePixels = Math.Min(maxSurfacePixels, DefaultMaximumTotalSurfacePixels);
     }
 
-    public PinWindow Create(BitmapSource image, PixelPoint? origin = null)
+    public PinWindow Create(BitmapSource image, PixelPoint? origin = null, string? originalText = null)
     {
         dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(disposed, this);
         ArgumentNullException.ThrowIfNull(image);
@@ -46,20 +47,36 @@ public sealed class PinManager : IDisposable
             throw new InvalidOperationException("贴图已达到数量或像素内存上限，请先关闭部分贴图。");
         BitmapSource frozen = image.IsFrozen ? image : image.Clone();
         if (!frozen.IsFrozen) frozen.Freeze();
-        var window = new PinWindow(frozen, origin, copy, save, ReserveSurface, selectText);
+        var window = new PinWindow(frozen, origin, copy, save, ReserveSurface, selectText, edit, originalText);
         windows.Add(window); pixels += cost;
         window.Closed += (_, _) =>
         {
-            if (windows.Remove(window)) pixels -= cost;
+            if (windows.Remove(window)) pixels -= window.SourcePixels;
             ReleaseSurface(window.Id);
         };
         try { window.ShowPin(); return window; }
         catch
         {
             try { window.Close(); }
-            finally { if (windows.Remove(window)) pixels -= cost; ReleaseSurface(window.Id); }
+            finally { if (windows.Remove(window)) pixels -= window.SourcePixels; ReleaseSurface(window.Id); }
             throw;
         }
+    }
+
+    public void ReplaceImage(PinWindow pin, BitmapSource expected, BitmapSource image)
+    {
+        dispatcher.VerifyAccess(); ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(image);
+        if (!windows.Contains(pin) || !ReferenceEquals(pin.GetImage(), expected))
+            throw new InvalidOperationException("原贴图已关闭或内容发生变化，请另贴一张。");
+        long before = pin.SourcePixels;
+        long cost = checked((long)image.PixelWidth * image.PixelHeight);
+        if (cost <= 0 || cost > maxPixels - (pixels - before))
+            throw new InvalidOperationException("更新后的图片超过贴图内存上限，请先裁剪图片。");
+        var frozen = image.IsFrozen ? image : image.Clone();
+        if (!frozen.IsFrozen) frozen.Freeze();
+        pin.ReplaceImage(frozen);
+        pixels += cost - before;
     }
 
     private void ReserveSurface(Guid id, long requestedPixels)
@@ -168,4 +185,5 @@ public sealed record PinSnapshot(Guid Id, PixelRect Bounds, double Zoom, double 
 {
     public string GroupName { get; init; } = "";
     public bool Locked { get; init; }
+    public long ContentRevision { get; init; }
 }

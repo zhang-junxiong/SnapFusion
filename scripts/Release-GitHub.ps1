@@ -7,7 +7,8 @@ param(
     [string]$UpgradeLauncherPath,
     [string]$GhPath = 'gh',
     [switch]$Prerelease,
-    [switch]$UseWindowsCredential
+    [switch]$UseWindowsCredential,
+    [string[]]$DeltaPath = @()
 )
 $ErrorActionPreference = 'Stop'
 $repository = 'zhang-junxiong/SnapFusion-Releases'
@@ -74,13 +75,32 @@ foreach ($asset in @(@{Path=$InstallerPath; Suffix='setup'}, @{Path=$UpgradeLaun
     $digest = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
     $arguments += $file, (Get-ReleaseChecksum $file $digest)
 }
+$deltaArguments = @()
+foreach ($item in $DeltaPath) {
+    $file = (Resolve-Path -LiteralPath $item).Path
+    $prefix = [regex]::Escape("SnapFusion-$Version-win-x64.from-")
+    if ([IO.Path]::GetFileName($file) -cnotmatch "^${prefix}(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.sfd$") { throw 'Unexpected delta filename.' }
+    $baseVersion = $Matches[1]
+    $stream = [IO.File]::OpenRead($file)
+    try {
+        $reader = [IO.BinaryReader]::new($stream)
+        if ($reader.ReadUInt32() -ne 0x31444653 -or $stream.Length -ge $validation.zipBytes) { throw 'Invalid delta container.' }
+        $length = $reader.ReadInt32()
+        if ($length -le 0 -or $length -gt 4194304) { throw 'Invalid delta manifest length.' }
+        $header = [Text.Encoding]::UTF8.GetString($reader.ReadBytes($length)) | ConvertFrom-Json
+        if ($header.From -cne $baseVersion -or $header.To -cne $Version -or
+            $header.ZipHash -ne $sha256 -or $header.ZipLength -ne $validation.zipBytes) { throw 'Delta does not target this verified ZIP.' }
+    } finally { $stream.Dispose() }
+    $arguments += $file, (Get-ReleaseChecksum $file (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash)
+    $deltaArguments += '--delta', $file
+}
 if ($UseWindowsCredential) {
     if (-not $Prerelease -or -not $InstallerPath -or $UpgradeLauncherPath) {
-        throw 'Windows credential publishing supports a preview ZIP and setup installer plus their two checksums.'
+        throw 'Windows credential publishing supports a preview ZIP, installer, optional deltas and corresponding checksums.'
     }
     $publisher = Join-Path $PSScriptRoot 'publish_preview_assets.py'
     $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
-    & py.exe -3 -B $publisher --version $Version --notes $notes --zip $zip --installer $installer
+    & py.exe -3 -B $publisher --version $Version --notes $notes --zip $zip --installer $installer @deltaArguments
     if ($LASTEXITCODE -ne 0) { throw 'Release verification or publication did not finish. See the preceding message.' }
     return
 }

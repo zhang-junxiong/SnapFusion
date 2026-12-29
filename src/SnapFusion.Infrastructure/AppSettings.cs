@@ -34,6 +34,9 @@ public sealed record AppSettings
     public bool ClipboardPinHotkeyEnabled { get; init; }
     public uint ClipboardPinModifiers { get; init; } = 6;
     public uint ClipboardPinKey { get; init; } = 0x50;
+    public bool QuickTextHotkeyEnabled { get; init; }
+    public uint QuickTextModifiers { get; init; } = 3;
+    public uint QuickTextKey { get; init; } = 0x4F;
     public bool QuickCopyHotkeyEnabled { get; init; }
     public uint QuickCopyModifiers { get; init; } = 6;
     public uint QuickCopyKey { get; init; } = 0x51;
@@ -67,6 +70,7 @@ public sealed record AppSettings
         ValidateHotkey("贴图置顶", PinTopmostHotkeyEnabled, PinTopmostModifiers, PinTopmostKey, combinations);
         ValidateHotkey("贴图退出穿透", PinRecoverHotkeyEnabled, PinRecoverModifiers, PinRecoverKey, combinations);
         ValidateHotkey("剪贴板贴图", ClipboardPinHotkeyEnabled, ClipboardPinModifiers, ClipboardPinKey, combinations);
+        ValidateHotkey("框选提字", QuickTextHotkeyEnabled, QuickTextModifiers, QuickTextKey, combinations);
         ValidateHotkey("快截复制", QuickCopyHotkeyEnabled, QuickCopyModifiers, QuickCopyKey, combinations);
     }
 

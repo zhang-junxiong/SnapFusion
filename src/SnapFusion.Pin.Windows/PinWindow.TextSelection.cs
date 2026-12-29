@@ -22,6 +22,7 @@ public sealed partial class PinWindow
         if (selectText is null || TextSelectionActive || closed || !IsVisible || !IsEnabled || IsPassThrough) return;
         if (Content is not Grid presentation) return;
 
+        copyTextRequest?.Cancel();
         var bitmap = GetImage();
         var layer = new Grid { Background = Brushes.Transparent, ClipToBounds = true };
         var message = new TextBlock
@@ -99,8 +100,63 @@ public sealed partial class PinWindow
         args.Handled = true;
     }
 
+    // Text pins retain their exact original only in memory. An edited pin is always read
+    // from its current visible pixels, and recovery files never contain this field.
+    private string? originalText;
+    private CancellationTokenSource? copyTextRequest;
+
+    internal async Task CopyAllTextAsync(Action<string> write)
+    {
+        if (selectText is null || closed || !IsVisible || !IsEnabled || IsPassThrough || copyTextRequest is not null ||
+            Content is not Grid presentation) return;
+        EndTextSelection();
+        var source = GetImage();
+        using var request = new CancellationTokenSource();
+        copyTextRequest = request;
+        var message = new TextBlock { Text = "正在本机提取文字…", Background = Brushes.DarkSlateGray,
+            Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Top, Padding = new Thickness(5),
+            TextWrapping = TextWrapping.Wrap, IsHitTestVisible = false };
+        AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
+        presentation.Children.Add(message);
+        try
+        {
+            var text = originalText;
+            if (text is null)
+            {
+                var lines = await selectText(source, request.Token);
+                if (request.IsCancellationRequested || closed || !IsVisible || !ReferenceEquals(GetImage(), source)) return;
+                text = string.Join(Environment.NewLine, lines.Select(l => l.Text).Where(s => !string.IsNullOrWhiteSpace(s)));
+            }
+            if (text.Length == 0) message.Text = "未识别到文字，剪贴板保持不变。";
+            else
+            {
+                for (int i = 0; ; i++)
+                {
+                    request.Token.ThrowIfCancellationRequested();
+                    try { write(text); break; }
+                    catch (System.Runtime.InteropServices.COMException) when (i < 3) { await Task.Delay(60, request.Token); }
+                }
+                message.Text = "已复制全部文字。";
+            }
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        { message.Text = "提取或复制失败，请重试。"; }
+        finally
+        {
+            if (!closed && !request.IsCancellationRequested)
+            {
+                try { await Task.Delay(1400, request.Token); }
+                catch (OperationCanceledException) { }
+            }
+            presentation.Children.Remove(message);
+            if (ReferenceEquals(copyTextRequest, request)) copyTextRequest = null;
+        }
+    }
+
     internal void EndTextSelection()
     {
+        copyTextRequest?.Cancel();
         if (textLayer is not { } layer) return;
         textRequest?.Cancel();
         textRequest = null;

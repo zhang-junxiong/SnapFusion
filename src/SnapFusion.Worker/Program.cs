@@ -32,8 +32,9 @@ internal static class Program
                 case WorkerOperation.Ocr:
                     using (IOcrProvider provider = request.Language is "en" or "de" ? new TesseractOcrProvider() : new PaddleOcrProvider())
                     {
-                        var result = provider.Recognize(new OcrRequest(packet.Pixels, request.Width, request.Height, checked(request.Width * 4), request.Language));
-                        response = new(true, Lines: result.Lines.Select(line => new TextLine(line.Text, line.Box.X, line.Box.Y, line.Box.Width, line.Box.Height, line.Confidence)).ToArray());
+                        var result = provider.Recognize(new OcrRequest(packet.Pixels, request.Width, request.Height, checked(request.Width * 4), request.Language,
+                            request.RetryEmptyLine, request.PadLine, request.LocateCharacters));
+                        response = new(true, Lines: result.Lines.Select(line => new TextLine(line.Text, line.Box.X, line.Box.Y, line.Box.Width, line.Box.Height, line.Confidence, line.CharacterEdges)).ToArray());
                     }
                     break;
                 case WorkerOperation.DecodeQr:
@@ -86,14 +87,15 @@ internal static class Program
             }
             var appended = request.Operation switch
             {
+                WorkerOperation.ScrollAppend when request.Bidirectional => stitcher.TrackViewport(new(packet.Pixels, request.Width, request.Height)),
                 WorkerOperation.ScrollAppend => stitcher.Append(new(packet.Pixels, request.Width, request.Height)),
                 WorkerOperation.ScrollUndo => stitcher.UndoLastAppend(),
                 _ => throw new InvalidDataException("INVALID_SCROLL_OPERATION")
             };
-            current = new ScrollUpdate(appended.Status == ScrollAppendStatus.Appended,
+            current = new ScrollUpdate(appended.Status is ScrollAppendStatus.Appended or ScrollAppendStatus.Prepended,
                 appended.Status != ScrollAppendStatus.LimitExceeded, appended.Width, appended.Height, appended.AcceptedFrames,
                 appended.AddedRows, appended.HeaderRows, appended.FooterRows, appended.Status.ToString(),
-                appended.MeanAbsoluteError, appended.ChangedPixelFraction, stitcher.CanUndo);
+                appended.MeanAbsoluteError, appended.ChangedPixelFraction, stitcher.CanUndo, appended.ViewTop);
             await SendPreviewAsync(stitcher, current, output);
         }
     }

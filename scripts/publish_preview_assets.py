@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import re
 import ssl
@@ -41,15 +42,37 @@ class Asset:
     media_type: str
 
 
-def local_assets(version, zip_path, installer_path):
+def local_assets(version, zip_path, installer_path, deltas=()):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-ux\.[0-9]+", version):
         raise ReleaseError("Expected a preview version such as 1.0.2-ux.9.")
     assets = {}
     prefix = f"SnapFusion-{version}-win-x64"
-    for path, suffix, media_type in (
-        (zip_path, ".zip", "application/zip"),
-        (installer_path, "-setup.exe", "application/octet-stream"),
-    ):
+    packages = [(zip_path, ".zip", "application/zip"),
+                (installer_path, "-setup.exe", "application/octet-stream")]
+    for delta in deltas:
+        if not re.fullmatch(re.escape(prefix) + r"\.from-\d+\.\d+\.\d+(?:-[0-9a-zA-Z.-]+)?\.sfd", delta.name):
+            raise ReleaseError("Unexpected update delta name.")
+        packages.append((delta, delta.name[len(prefix):], "application/octet-stream"))
+    for path, suffix, media_type in packages:
+        if path.name in assets:
+            raise ReleaseError("Duplicate release asset.")
+        if suffix.endswith(".sfd"):
+            with path.open("rb") as stream:
+                if stream.read(4) != b"SFD1":
+                    raise ReleaseError("Invalid delta header.")
+                size = int.from_bytes(stream.read(4), "little")
+                if not 0 < size <= 4194304:
+                    raise ReleaseError("Invalid delta manifest size.")
+                try:
+                    manifest = json.loads(stream.read(size))
+                except ValueError as exc:
+                    raise ReleaseError("Invalid delta manifest.") from exc
+            target = assets[zip_path.name]
+            if (not isinstance(manifest, dict) or manifest.get("To") != version
+                    or manifest.get("From") != suffix[6:-4]
+                    or str(manifest.get("ZipHash")).lower() != target.digest
+                    or manifest.get("ZipLength") != target.size or path.stat().st_size >= target.size):
+                raise ReleaseError("Delta does not match the full package.")
         if path.name != prefix + suffix or not path.is_file():
             raise ReleaseError(f"Expected the file {prefix}{suffix}.")
         with path.open("rb") as data:
@@ -384,7 +407,7 @@ def verify_public(client, metadata, release_id, assets):
         present = check_assets(matches[0].get("assets"), assets, public_tag=tag)
         if present == assets.keys():
             return
-    raise ReleaseError(f"The anonymous update feed has not yet confirmed {tag} with all four assets.")
+    raise ReleaseError(f"The anonymous update feed has not yet confirmed {tag} with all expected assets.")
 
 
 def write_with_recovery(writer, label, write, lookup, *, repeat_if_sent):
@@ -485,7 +508,7 @@ def complete_preview(writer, metadata, assets):
 
     def require_all_assets(current):
         if check_assets(current.get("assets"), assets) != assets.keys():
-            raise ReleaseError("The release must contain all four verified assets before publication.")
+            raise ReleaseError("The release must contain all verified assets before publication.")
 
     require_all_assets(release)
     if release["draft"]:
@@ -504,8 +527,8 @@ def complete_preview(writer, metadata, assets):
     return release_id
 
 
-def publish(version, notes_path, zip_path, installer_path, *, zip_sha256=None, installer_sha256=None):
-    assets = local_assets(version, zip_path, installer_path)
+def publish(version, notes_path, zip_path, installer_path, *, zip_sha256=None, installer_sha256=None, deltas=()):
+    assets = local_assets(version, zip_path, installer_path, deltas)
     if (zip_sha256 is None) != (installer_sha256 is None):
         raise ReleaseError("Provide both validated artifact hashes together.")
     if zip_sha256 is not None:
@@ -526,7 +549,7 @@ def publish(version, notes_path, zip_path, installer_path, *, zip_sha256=None, i
         with session(read_token()) as writer:
             release_id = complete_preview(writer, metadata, assets)
         verify_public(public, metadata, release_id, assets)
-    print(f"Verified public preview and all four asset digests: {PUBLIC}/tag/{tag}")
+    print(f"Verified public preview and all {len(assets)} asset digests: {PUBLIC}/tag/{tag}")
 
 
 def main():
@@ -535,12 +558,13 @@ def main():
     parser.add_argument("--notes", required=True, type=Path)
     parser.add_argument("--zip", required=True, type=Path)
     parser.add_argument("--installer", required=True, type=Path)
+    parser.add_argument("--delta", type=Path, action="append", default=[])
     parser.add_argument("--zip-sha256", help="SHA-256 of the previously verified ZIP")
     parser.add_argument("--installer-sha256", help="SHA-256 of the previously verified installer")
     args = parser.parse_args()
     try:
         publish(args.version, args.notes, args.zip, args.installer,
-                zip_sha256=args.zip_sha256, installer_sha256=args.installer_sha256)
+                zip_sha256=args.zip_sha256, installer_sha256=args.installer_sha256, deltas=args.delta)
     except (ReleaseError, OSError, UnicodeError) as exc:
         print(f"Release check failed: {exc}", file=sys.stderr)
         return 1

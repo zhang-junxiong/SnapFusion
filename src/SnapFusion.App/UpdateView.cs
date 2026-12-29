@@ -58,6 +58,7 @@ public sealed class UpdateView : UserControl
             AutomationProperties.SetName(button, (string)button.Content); actions.Children.Add(button);
         }
         EmphasizeAvailableAction();
+        AutomationProperties.SetName(progress, "更新下载进度");
         panel.Children.Add(actions); panel.Children.Add(progress); panel.Children.Add(status);
         status.Margin = new Thickness(0, 6, 0, 0);
         body.Children.Add(UiLayout.Card(panel));
@@ -109,7 +110,9 @@ public sealed class UpdateView : UserControl
         package = await client.CheckAsync(currentVersion, previews.IsChecked == true, token);
         if (!string.Equals(downloadedHash, package?.Sha256, StringComparison.OrdinalIgnoreCase)) ForgetDownload();
         status.Text = package is null ? "当前已是所选更新通道的最新版本。" :
-            $"发现{(package.IsPrerelease ? "预览" : "正式")}版本 {package.Version} · {package.Size / 1048576d:F1} MB";
+            $"发现{(package.IsPrerelease ? "预览" : "正式")}版本 {package.Version} · {package.Size / 1048576d:F1} MiB";
+        if (package?.Delta is { } delta)
+            status.Text += $" · 可用增量 {delta.Size / 1048576d:F1} MiB，失败自动改用完整包";
         notes.Text = PlainReleaseNotes(package?.Notes);
     }
 
@@ -126,6 +129,18 @@ public sealed class UpdateView : UserControl
         })).Trim();
     }
 
+    internal static string DownloadStatus(long bytes, long total)
+    {
+        string size = total switch
+        {
+            >= 1048576 => $"{bytes / 1048576d:F1} / {total / 1048576d:F1} MiB",
+            >= 1024 => $"{bytes / 1024d:F1} / {total / 1024d:F1} KiB",
+            _ => $"{bytes} / {total} B"
+        };
+        return bytes == total ? $"下载完成 · {size} · 100% · 正在校验 SHA-256…"
+            : $"正在下载更新 · {size} · {bytes * 100 / total}%";
+    }
+
     private async Task UpdateAsync(GitHubUpdateClient client, CancellationToken token)
     {
         if (package is not { } selected) return;
@@ -138,13 +153,21 @@ public sealed class UpdateView : UserControl
         }
         if (!File.Exists(downloadedPath) || !string.Equals(downloadedHash, selected.Sha256, StringComparison.OrdinalIgnoreCase))
         {
-            ForgetDownload(); progress.Value = 0; status.Text = "正在下载更新…";
-            var reporter = new Progress<double>(value =>
+            ForgetDownload(); progress.Value = 0;
+            status.Text = selected.Delta is null ? DownloadStatus(0, selected.Size) : "正在准备增量更新…";
+            var reporter = new Progress<UpdateTransfer>(value =>
             {
                 if (operation?.Token != token || token.IsCancellationRequested || downloadedPath is not null) return;
-                progress.Value = value; status.Text = $"正在下载更新… {value:P0}";
+                progress.Value = value.Bytes / (double)value.Total;
+                status.Text = value.Stage switch
+                {
+                    TransferStage.Rebuilding => $"正在本机还原完整包 · {value.Bytes * 100 / value.Total}% · 完成后校验 SHA-256",
+                    TransferStage.Delta => "增量包 · " + DownloadStatus(value.Bytes, value.Total),
+                    TransferStage.Fallback => "增量不可用，改用完整包 · " + DownloadStatus(value.Bytes, value.Total),
+                    _ => DownloadStatus(value.Bytes, value.Total)
+                };
             });
-            downloadedPath = await client.DownloadAsync(selected, directory, reporter, token);
+            downloadedPath = await client.DownloadBestAsync(selected, directory, AppContext.BaseDirectory, reporter, token);
             downloadedHash = selected.Sha256;
         }
 

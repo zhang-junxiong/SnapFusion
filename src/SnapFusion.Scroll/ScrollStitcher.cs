@@ -20,8 +20,8 @@ public sealed class ScrollStitcher
     private readonly ScrollFrame initial;
     private readonly bool automaticEdges;
     private State state;
-    private State? beforeLastAppend;
-    public bool CanUndo { get { lock (gate) return beforeLastAppend is not null; } }
+    private readonly List<State> undo = [];
+    public bool CanUndo { get { lock (gate) return undo.Count != 0; } }
     private int appending;
 
     public ScrollStitcher(ScrollFrame initialFrame, ScrollOptions? options = null)
@@ -35,8 +35,14 @@ public sealed class ScrollStitcher
             this.options.FixedHeaderRows ?? 0, this.options.FixedFooterRows ?? 0, EdgesEstablished: !automaticEdges);
     }
 
-    /// <summary>Commits only a unique, fully verified downward translation. Cancellation never advances the session.</summary>
-    public ScrollAppendResult Append(ScrollFrame frame, CancellationToken cancellationToken = default)
+    /// <summary>Default auto-scroll remains forward only. Explicit manual tracking may grow either end.</summary>
+    public ScrollAppendResult Append(ScrollFrame frame, CancellationToken cancellationToken = default) =>
+        AppendCore(frame, false, cancellationToken);
+
+    public ScrollAppendResult TrackViewport(ScrollFrame frame, CancellationToken cancellationToken = default) =>
+        AppendCore(frame, true, cancellationToken);
+
+    private ScrollAppendResult AppendCore(ScrollFrame frame, bool bidirectional, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Interlocked.CompareExchange(ref appending, 1, 0) != 0) return Result(ScrollAppendStatus.Busy);
@@ -115,31 +121,72 @@ public sealed class ScrollStitcher
                     ? ScrollAppendStatus.AmbiguousOverlap : ScrollAppendStatus.NoOverlap);
             }
             if (chosen.X != 0) return Result(ScrollAppendStatus.HorizontalShift, error: new(0, 0));
-            if (chosen.Y < 0) return Result(ScrollAppendStatus.ReverseScroll, error: new(0, 0));
+            if (chosen.Y < 0 && !bidirectional) return Result(ScrollAppendStatus.ReverseScroll, error: new(0, 0));
             if (chosen.Y == 0) return Result(ScrollAppendStatus.NoMovement, error: new(0, 0));
 
-            int added = chosen.Y;
+            // ViewTop is the body's position relative to the first stitched body row.
+            // A reverse movement can simply revisit an interior region, or extend the top.
+            int position = before.ViewTop + chosen.Y;
+            int tail = before.Height - initial.Height;
+            int above = Math.Max(0, -position);
+            int below = Math.Max(0, position - tail);
+            int added = above + below;
+            int stride = checked(initial.Width * 4);
+            // The previous viewport may cover only part of the known interval. Validate the
+            // rest too, otherwise revisiting a changed row could silently corrupt the seam.
+            if (added < Math.Abs(chosen.Y))
+            {
+                int overlap = checked((bodyHeight - added) * stride);
+                var existing = before.Composed.AsSpan((header + Math.Max(0, position)) * stride, overlap);
+                if (!existing.SequenceEqual(next.Bgra32.AsSpan((header + above) * stride, overlap)))
+                    return Result(ScrollAppendStatus.DynamicContent);
+            }
+            if (added == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                lock (gate) state = before with { Previous = next, ViewTop = position };
+                return Result(ScrollAppendStatus.Revisited, error: new(0, 0));
+            }
             long height = (long)before.Height + added;
             if (height > options.MaximumOutputHeight || height * initial.Width > options.MaximumOutputPixels)
                 return Result(ScrollAppendStatus.LimitExceeded, error: new(0, 0));
-            int stride = checked(initial.Width * 4);
-            byte[] composed = new byte[checked((int)height * stride)];
-            int keepBytes = checked((before.Height - footer) * stride);
-            Buffer.BlockCopy(before.Composed, 0, composed, 0, keepBytes);
-            // Keep the initial header once, add only previously unseen body rows, then the latest footer once.
-            Buffer.BlockCopy(next.Bgra32, (next.Height - footer - added) * stride, composed, keepBytes, (added + footer) * stride);
+            byte[] composed = GC.AllocateUninitializedArray<byte>(checked((int)height * stride));
+            if (above > 0)
+            {
+                // Replace the top edge once. Keep all existing body pixels and the far footer.
+                int topBytes = checked((header + above) * stride);
+                Buffer.BlockCopy(next.Bgra32, 0, composed, 0, topBytes);
+                Buffer.BlockCopy(before.Composed, header * stride, composed, topBytes, (before.Height - header) * stride);
+            }
+            else
+            {
+                int keepBytes = checked((before.Height - footer) * stride);
+                Buffer.BlockCopy(before.Composed, 0, composed, 0, keepBytes);
+                Buffer.BlockCopy(next.Bgra32, (next.Height - footer - below) * stride, composed, keepBytes, (below + footer) * stride);
+            }
             cancellationToken.ThrowIfCancellationRequested();
             lock (gate)
             {
-                beforeLastAppend = before;
-                state = new(next, composed, (int)height, before.AcceptedFrames + 1, header, footer, EdgesEstablished: true);
+                // Always retain the latest successful seam. Small manual frames can keep
+                // additional chronological checkpoints within a bounded memory allowance.
+                if (!bidirectional) undo.Clear();
+                undo.Add(before);
+                long retained = before.Cost;
+                for (int i = undo.Count - 2; i >= 0; i--)
+                {
+                    retained += undo[i].Cost;
+                    if (retained <= 48L * 1024 * 1024) continue;
+                    undo.RemoveRange(0, i + 1);
+                    break;
+                }
+                state = new(next, composed, (int)height, before.AcceptedFrames + 1, header, footer, true, Math.Max(0, position));
             }
-            return Result(ScrollAppendStatus.Appended, added, new(0, 0));
+            return Result(above > 0 ? ScrollAppendStatus.Prepended : ScrollAppendStatus.Appended, added, new(0, 0));
         }
         finally { Volatile.Write(ref appending, 0); }
     }
 
-    /// <summary>Retains one bounded checkpoint; rejected frames never replace the last successful seam.</summary>
+    /// <summary>Only new pixels create a checkpoint. Rejected or revisited frames leave undo untouched.</summary>
     public ScrollAppendResult UndoLastAppend()
     {
         if (Interlocked.CompareExchange(ref appending, 1, 0) != 0) return Result(ScrollAppendStatus.Busy);
@@ -147,9 +194,9 @@ public sealed class ScrollStitcher
         {
             lock (gate)
             {
-                if (beforeLastAppend is null) return Result(ScrollAppendStatus.NoMovement);
-                state = beforeLastAppend;
-                beforeLastAppend = null;
+                if (undo.Count == 0) return Result(ScrollAppendStatus.NoMovement);
+                state = undo[^1];
+                undo.RemoveAt(undo.Count - 1);
                 return Result(ScrollAppendStatus.Reverted);
             }
         }
@@ -185,7 +232,7 @@ public sealed class ScrollStitcher
     private ScrollAppendResult Result(ScrollAppendStatus status, int added = 0, PixelError? error = null)
     {
         lock (gate) return new(status, added, state.HeaderRows, state.FooterRows, initial.Width, state.Height,
-            state.AcceptedFrames, error?.MeanAbsoluteError, error?.ChangedFraction);
+            state.AcceptedFrames, error?.MeanAbsoluteError, error?.ChangedFraction, state.ViewTop);
     }
 
     private static void ValidateFrame(ScrollFrame? frame)
@@ -382,7 +429,10 @@ public sealed class ScrollStitcher
         return new(absolute / (double)(pixels * 4), changed / (double)pixels);
     }
 
-    private sealed record State(ScrollFrame Previous, byte[] Composed, int Height, int AcceptedFrames, int HeaderRows, int FooterRows, bool EdgesEstablished);
+    private sealed record State(ScrollFrame Previous, byte[] Composed, int Height, int AcceptedFrames, int HeaderRows, int FooterRows, bool EdgesEstablished, int ViewTop = 0)
+    {
+        internal long Cost => Composed.LongLength + (ReferenceEquals(Composed, Previous.Bgra32) ? 0 : Previous.Bgra32.LongLength);
+    }
     private readonly record struct Alignment(int X, int Y);
     private readonly record struct ContentKey(ulong Hash, uint Background, int Width);
     private readonly record struct RowFeature(ulong FullHash, ulong ContentHash, uint Background, int FirstContent, int ContentWidth)

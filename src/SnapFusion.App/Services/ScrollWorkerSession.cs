@@ -10,7 +10,7 @@ using SnapFusion.Worker.Protocol;
 namespace SnapFusion.App.Services;
 
 internal sealed record ScrollProgress(bool Accepted, bool CanContinue, int Width, int Height, int FrameCount,
-    int AddedRows, int HeaderRows, int FooterRows, string Message, BitmapSource Preview, bool CanUndo = false, string? Code = null);
+    int AddedRows, int HeaderRows, int FooterRows, string Message, BitmapSource Preview, bool CanUndo = false, string? Code = null, int ViewTop = 0);
 
 /// <summary>Bounded persistent stitching child. Parent holds only a small preview until explicit completion.</summary>
 internal sealed class ScrollWorkerSession : IAsyncDisposable
@@ -80,10 +80,13 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
         }
     }
 
-    public async Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken = default)
+    public Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken = default) =>
+        AppendViewportAsync(frame, false, cancellationToken);
+
+    public async Task<ScrollProgress> AppendViewportAsync(CaptureFrame frame, bool bidirectional, CancellationToken cancellationToken)
     {
         ValidateFrame(frame);
-        var packet = await ExchangeAsync(new(WorkerOperation.ScrollAppend, frame.Width, frame.Height), frame.Bgra32, cancellationToken).ConfigureAwait(false);
+        var packet = await ExchangeAsync(new(WorkerOperation.ScrollAppend, frame.Width, frame.Height, Bidirectional: bidirectional), frame.Bgra32, cancellationToken).ConfigureAwait(false);
         try { return Progress = ReadProgress(packet); }
         catch (InvalidDataException)
         {
@@ -169,6 +172,9 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
             ScrollUpdate update = packet.Message.Scroll ?? throw new InvalidDataException("SCROLL_RESULT_MISSING");
             if (update.Width != frameWidth || update.Height < frameHeight || update.Height > 16384 ||
                 (long)update.Width * update.Height > WorkerWire.MaxPixels || update.FrameCount is < 1 or > 100 ||
+                update.ViewTop < 0 || update.ViewTop > update.Height - frameHeight ||
+                update.Code == "Revisited" && (update.Accepted || update.AddedRows != 0) ||
+                update.Code == "Prepended" && (!update.Accepted || update.ViewTop != 0 || update.AddedRows == 0) ||
                 update.AddedRows < 0 || update.AddedRows > frameHeight - 24 || update.HeaderRows < 0 || update.FooterRows < 0 ||
                 (long)update.HeaderRows + update.FooterRows >= frameHeight - 24 ||
                 packet.Message.Width is < 1 or > 320 || packet.Message.Height is < 1 or > 640)
@@ -183,7 +189,7 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
                 if (!valid) throw new InvalidDataException("SCROLL_RESULT_ORDER");
             }
             return new(update.Accepted, update.CanContinue, update.Width, update.Height, update.FrameCount,
-                update.AddedRows, update.HeaderRows, update.FooterRows, Describe(update.Code), ReadImage(packet), update.CanUndo, update.Code);
+                update.AddedRows, update.HeaderRows, update.FooterRows, Describe(update.Code), ReadImage(packet), update.CanUndo, update.Code, update.ViewTop);
         }
         finally { CryptographicOperations.ZeroMemory(packet.Pixels); }
     }
@@ -202,7 +208,9 @@ internal sealed class ScrollWorkerSession : IAsyncDisposable
 
     private static string Describe(string code) => code switch
     {
-        "Reverted" => "已撤回最后一段。请滚回与预览末端重叠的位置后重新采集。",
+        "Reverted" => "已撤回最后一段。请滚回上次取景位置后重新采集。",
+        "Prepended" => "已向上补齐新内容，可以继续上滚或向下接续。",
+        "Revisited" => "当前画面已截过，未重复添加。继续滚动可补齐两端。",
         "Ready" => "首帧已保存到内存，可以开始滚动。",
         "Appended" => "重叠验证通过，已追加新的内容。",
         "NoMovement" => "画面没有移动：可能已到底，或目标未响应滚动。可手动滚动后重试，也可完成现有部分。",

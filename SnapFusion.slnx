@@ -17,4 +17,5 @@
   <Project Path="tests/SnapFusion.StartupProbe/SnapFusion.StartupProbe.csproj" />
   <Project Path="tests/SnapFusion.Tests.Integration/SnapFusion.Tests.Integration.csproj" />
   <Project Path="tests/SnapFusion.Tests.Unit/SnapFusion.Tests.Unit.csproj" />
+  <Project Path="tools/SnapFusion.DeltaBuilder/SnapFusion.DeltaBuilder.csproj" />
 </Solution>

@@ -128,10 +128,53 @@ public sealed class UpdateViewTests
             foreach (var nested in Descendants<T>(child)) yield return nested;
         }
     }
+    [Fact]
+    public Task ProgressSurvivesNavigationAndUserCancelRemovesPartialDownload() =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token, _) =>
+        {
+            string folder = Path.Combine(Path.GetTempPath(),"SnapFusion-progress-" + Guid.NewGuid().ToString("N"));
+            byte[] bytes = new byte[256 * 1024];
+            using var handler = new UpdateHandler(bytes) { PauseAfterFirstBlock = true };
+            using var client = new HttpClient(handler);
+            var view = new UpdateView(folder,"1.0.0",()=>new GitHubUpdateClient(client),
+                (_,_,_)=>throw new InvalidOperationException("A cancelled download must never reach installation."));
+            var window = new Window { Content = view, Width=780,Height=530,ShowActivated=false };
+            try
+            {
+                window.Show(); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                var check=Descendants<Button>(view).Single(b=>Equals(b.Content,"检查更新"));
+                var download=Descendants<Button>(view).Single(b=>Equals(b.Content,"更新并重启"));
+                var cancel=Descendants<Button>(view).Single(b=>Equals(b.Content,"取消"));
+                var progress=Descendants<ProgressBar>(view).Single();
+                Click(check); await WaitUntil(()=>download.IsEnabled,token);
+                Click(download); await WaitUntil(()=>progress.Value>0 && progress.Value<1, token);
+                string status=Descendants<TextBlock>(view).Single(t=>t.Text.Contains("25%")).Text;
+                Assert.Contains("KiB",status); Assert.Contains("256",status);
+                view.Visibility=Visibility.Collapsed;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                view.Visibility=Visibility.Visible;
+                Assert.Equal(.25,progress.Value); Assert.Equal(2,handler.Count);
+                Click(cancel); await WaitUntil(()=>download.IsEnabled,token);
+                Assert.Empty(Directory.EnumerateFiles(folder,"*.partial",SearchOption.AllDirectories));
+                Assert.Contains(Descendants<TextBlock>(view),t=>t.Text.Contains("已取消更新"));
+                Assert.Equal(2,handler.Count);
+            }
+            finally { window.Close(); if(Directory.Exists(folder)) Directory.Delete(folder,true); }
+        }, TestContext.Current.CancellationToken, null);
+
+    private sealed class PausableStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken cancellationToken=default)
+        {
+            if (Position > 0) await Task.Delay(Timeout.Infinite,cancellationToken);
+            return await base.ReadAsync(buffer,cancellationToken);
+        }
+    }
+
     private sealed class UpdateHandler(byte[] bytes) : HttpMessageHandler
     {
         internal int Count;
-        internal bool Corrupt;
+        internal bool Corrupt, PauseAfterFirstBlock;
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Count++;
@@ -143,7 +186,7 @@ public sealed class UpdateViewTests
                         digest = "sha256:" + Convert.ToHexString(SHA256.HashData(bytes)),
                         browser_download_url = $"https://github.com/{GitHubUpdateClient.Repository}/releases/download/v1.1.0/SnapFusion-1.1.0-win-x64.zip" }
                 } }
-            })) : new ByteArrayContent(Corrupt ? new byte[bytes.Length] : bytes);
+            })) : PauseAfterFirstBlock ? new StreamContent(new PausableStream(bytes)) : new ByteArrayContent(Corrupt ? new byte[bytes.Length] : bytes);
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
         }
     }

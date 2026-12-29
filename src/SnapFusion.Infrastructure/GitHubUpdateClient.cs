@@ -7,7 +7,14 @@ using System.Text.RegularExpressions;
 namespace SnapFusion.Infrastructure;
 
 public sealed record UpdatePackage(string Version, string AssetName, Uri DownloadUrl, string Sha256,
-    long Size, string Notes, bool IsPrerelease);
+    long Size, string Notes, bool IsPrerelease)
+{
+    public UpdateDelta? Delta { get; init; }
+}
+
+public sealed record UpdateDelta(string From, string AssetName, Uri DownloadUrl, string Sha256, long Size);
+public enum TransferStage { Full, Delta, Rebuilding, Fallback }
+public readonly record struct UpdateTransfer(TransferStage Stage, long Bytes, long Total);
 
 /// <summary>Explicit, anonymous update requests only. No application data or credentials leave the device.</summary>
 public sealed class GitHubUpdateClient : IDisposable
@@ -72,7 +79,8 @@ public sealed class GitHubUpdateClient : IDisposable
                 if (candidate is not null) break;
             }
             if (candidate is null) { invalidCandidate = true; continue; }
-            result = candidate; resultVersion = version;
+            var delta = FindDelta(assets, current.ToString(), candidate);
+            result = candidate with { Delta = delta }; resultVersion = version;
         }
         if (result is null && invalidCandidate) throw new InvalidDataException("A newer release has no valid Windows package and SHA256 digest.");
         return result;
@@ -105,9 +113,103 @@ public sealed class GitHubUpdateClient : IDisposable
         return null;
     }
 
-    public async Task<string> DownloadAsync(UpdatePackage package, string directory, IProgress<double>? progress, CancellationToken token)
+    public Task<string> DownloadAsync(UpdatePackage package, string directory, IProgress<double>? progress, CancellationToken token)
     {
         Validate(package);
+        return DownloadFileAsync(package, directory, bytes => progress?.Report(bytes / (double)package.Size), token);
+    }
+
+    private static UpdateDelta? FindDelta(JsonElement assets, string from, UpdatePackage target)
+    {
+        string name = DeltaArchive.Name(from, target.Version);
+        foreach (var asset in assets.EnumerateArray())
+        {
+            if (asset.ValueKind != JsonValueKind.Object || Text(asset, "name") != name || Text(asset, "state") != "uploaded" ||
+                !asset.TryGetProperty("size", out var size) || size.ValueKind != JsonValueKind.Number ||
+                !size.TryGetInt64(out long length) || length <= 0 || length >= target.Size ||
+                !Uri.TryCreate(Text(asset, "browser_download_url"), UriKind.Absolute, out var uri)) continue;
+            string digest = Text(asset, "digest");
+            if (!digest.StartsWith("sha256:",StringComparison.Ordinal)) continue;
+            var delta = new UpdateDelta(from,name,uri,digest[7..],length);
+            try { _ = ValidateDelta(target, delta); return delta; }
+            catch (InvalidDataException) { /* An optional malformed asset cannot block a valid full ZIP. */ }
+        }
+        return null;
+    }
+
+    private static UpdatePackage ValidateDelta(UpdatePackage target, UpdateDelta delta)
+    {
+        var source = UpdateVersion.Parse(delta.From);
+        if (source is null || source.ToString() != delta.From || source.CompareTo(UpdateVersion.Parse(target.Version)) >= 0 ||
+            delta.Size >= target.Size) throw new InvalidDataException("Invalid source version or delta size.");
+        var asset = new UpdatePackage(target.Version,delta.AssetName,delta.DownloadUrl,delta.Sha256,delta.Size,"",target.IsPrerelease);
+        Validate(asset, DeltaArchive.Name(delta.From, target.Version));
+        return asset;
+    }
+
+    public async Task<string> DownloadBestAsync(UpdatePackage target, string directory, string applicationDirectory,
+        IProgress<UpdateTransfer>? progress, CancellationToken token)
+    {
+        Validate(target);
+        token.ThrowIfCancellationRequested();
+        if (target.Delta is { } delta)
+        {
+            string? patch = null;
+            bool complete = false;
+            try
+            {
+                var asset = ValidateDelta(target, delta);
+                progress?.Report(new(TransferStage.Delta, 0, delta.Size));
+                patch = await DownloadFileAsync(asset, directory, n =>
+                    progress?.Report(new(TransferStage.Delta, n, delta.Size)), token).ConfigureAwait(false);
+                var path = Path.Combine(Path.GetDirectoryName(patch)!,target.AssetName);
+                int last = -1;
+                await Task.Run(() => DeltaArchive.Rebuild(patch, applicationDirectory, path + ".partial", target, delta.From, token, bytes =>
+                {
+                    int percent = (int)(bytes * 100 / target.Size);
+                    if (last == percent) return;
+                    last = percent;
+                    progress?.Report(new(TransferStage.Rebuilding, bytes, target.Size));
+                }), token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                File.Move(path + ".partial", path);
+                complete = true;
+                return path;
+            }
+            catch (Exception error) when (!token.IsCancellationRequested &&
+                error is IOException or InvalidDataException or UnauthorizedAccessException or HttpRequestException or
+                    OperationCanceledException or ArgumentException or NotSupportedException)
+            {
+                // A mismatched installation or an unavailable patch is recoverable. Never
+                // retry on user cancellation, and never install the partial reconstruction.
+            }
+            finally
+            {
+                if (patch is not null)
+                {
+                    try
+                    {
+                        string folder = Path.GetDirectoryName(patch)!;
+                        InPlaceUpdate.EnsureRegularPath(folder);
+                        File.Delete(patch);
+                        if (!complete)
+                        {
+                            File.Delete(Path.Combine(folder, target.AssetName + ".partial"));
+                            Directory.Delete(folder);
+                        }
+                    }
+                    catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException) { }
+                }
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        var stage = target.Delta is null ? TransferStage.Full : TransferStage.Fallback;
+        progress?.Report(new(stage, 0, target.Size));
+        return await DownloadFileAsync(target,directory,n => progress?.Report(new(stage,n,target.Size)), token).ConfigureAwait(false);
+    }
+
+    private async Task<string> DownloadFileAsync(UpdatePackage package, string directory, Action<long> report, CancellationToken token)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromMinutes(15));
         token = timeout.Token;
         string destination = Path.Combine(Path.GetFullPath(directory), Guid.NewGuid().ToString("N"));
@@ -130,7 +232,7 @@ public sealed class GitHubUpdateClient : IDisposable
                     if (total > package.Size) throw new InvalidDataException("Package is larger than expected.");
                     hash.AppendData(buffer, 0, count); await file.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
                     int percent = (int)(total * 100 / package.Size);
-                    if (percent != lastPercent) { lastPercent = percent; progress?.Report(total / (double)package.Size); }
+                    if (percent != lastPercent) { lastPercent = percent; report(total); }
                 }
                 if (total != package.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(package.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("Package SHA256 or length validation failed.");
@@ -166,10 +268,10 @@ public sealed class GitHubUpdateClient : IDisposable
         }
     }
 
-    private static void Validate(UpdatePackage package)
+    private static void Validate(UpdatePackage package, string? deltaName = null)
     {
         var version = UpdateVersion.Parse(package.Version);
-        string expected = $"SnapFusion-{version}-win-x64.zip";
+        string expected = deltaName ?? $"SnapFusion-{version}-win-x64.zip";
         if (version is null || package.AssetName != expected || package.Size <= 0 || package.Size > MaximumPackageBytes ||
             !Regex.IsMatch(package.Sha256, "^[0-9a-fA-F]{64}$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)))
             throw new InvalidDataException("Invalid update package.");

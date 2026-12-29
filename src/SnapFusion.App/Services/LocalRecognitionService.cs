@@ -7,7 +7,7 @@ using SnapFusion.Worker.Protocol;
 
 namespace SnapFusion.App.Services;
 
-internal sealed record RecognitionItem(string Text, Int32Rect? Bounds);
+internal sealed record RecognitionItem(string Text, Int32Rect? Bounds, int[]? CharacterEdges = null);
 
 /// <summary>Input is the caller's final, cropped/annotated export, never the underlying capture session.</summary>
 internal static class LocalRecognitionService
@@ -23,10 +23,16 @@ internal static class LocalRecognitionService
         Math.Max(image.PixelWidth, image.PixelHeight) >= Math.Min(image.PixelWidth, image.PixelHeight) * 2;
 
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeTextAsync(BitmapSource composite, CancellationToken token) =>
+        RecognizeAsync(composite, WorkerOperation.Ocr, token, retryEmpty: true);
+
+    internal static Task<IReadOnlyList<RecognitionItem>> RecognizeTableAsync(BitmapSource composite, CancellationToken token) =>
         RecognizeAsync(composite, WorkerOperation.Ocr, token);
 
+    internal static Task<IReadOnlyList<RecognitionItem>> RecognizePaddedAsync(BitmapSource composite, CancellationToken token) =>
+        RecognizeAsync(composite, WorkerOperation.Ocr, token, padLine: true);
+
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeTextAsync(BitmapSource composite, string language, CancellationToken token) =>
-        RecognizeAsync(composite, WorkerOperation.Ocr, token, language: language);
+        RecognizeAsync(composite, WorkerOperation.Ocr, token, language: language, retryEmpty: true);
 
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeHistoryTextAsync(BitmapSource composite, CancellationToken token) =>
         RecognizeAsync(composite, WorkerOperation.Ocr, token, background: true);
@@ -34,7 +40,8 @@ internal static class LocalRecognitionService
     internal static Task<IReadOnlyList<RecognitionItem>> RecognizeQrAsync(BitmapSource composite, CancellationToken token) =>
         RecognizeAsync(composite, WorkerOperation.DecodeQr, token);
 
-    private static async Task<IReadOnlyList<RecognitionItem>> RecognizeAsync(BitmapSource composite, WorkerOperation operation, CancellationToken token, bool background = false, string language = "zh-Hans+en")
+    private static async Task<IReadOnlyList<RecognitionItem>> RecognizeAsync(BitmapSource composite, WorkerOperation operation, CancellationToken token, bool background = false,
+        string language = "zh-Hans+en", bool retryEmpty = false, bool padLine = false)
     {
         ArgumentNullException.ThrowIfNull(composite);
         token.ThrowIfCancellationRequested();
@@ -51,7 +58,8 @@ internal static class LocalRecognitionService
         try
         {
             using var worker = new WorkerClient();
-            var packet = await worker.RunAsync(new WorkerRequest(operation, width, height, Language: language), pixels, token, background).ConfigureAwait(false);
+            var packet = await worker.RunAsync(new WorkerRequest(operation, width, height, Language: language,
+                RetryEmptyLine: retryEmpty, PadLine: padLine, LocateCharacters: retryEmpty || padLine), pixels, token, background).ConfigureAwait(false);
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -67,7 +75,7 @@ internal static class LocalRecognitionService
                 var qr = packet.Message.QrCodes;
                 if (operation == WorkerOperation.Ocr)
                     return lines.Where(l => !string.IsNullOrWhiteSpace(l.Text))
-                        .Select(l => new RecognitionItem(l.Text, Box(l.X, l.Y, l.Width, l.Height, width, height))).ToArray();
+                        .Select(l => new RecognitionItem(l.Text, Box(l.X, l.Y, l.Width, l.Height, width, height), l.CharacterEdges)).ToArray();
                 if (qr is not null)
                     return qr.Where(q => !string.IsNullOrEmpty(q.Text))
                         .Select(q => new RecognitionItem(q.Text, q.Bounds is { } b ? Box(b.X,b.Y,b.Width,b.Height,width,height) : null)).ToArray();

@@ -121,6 +121,7 @@ public sealed class SettingsView : UserControl
         editors.Add(new HotkeyEditor("贴图退出穿透", "让所有贴图窗口重新接收鼠标输入。", current.PinRecoverHotkeyEnabled, current.PinRecoverModifiers, current.PinRecoverKey, defaults.PinRecoverModifiers, defaults.PinRecoverKey));
         editors.Add(new HotkeyEditor("快截复制", "松开选区后复制，返回之前的应用。", current.QuickCopyHotkeyEnabled, current.QuickCopyModifiers, current.QuickCopyKey, defaults.QuickCopyModifiers, defaults.QuickCopyKey));
         editors.Add(new HotkeyEditor("剪贴板贴图", "将剪贴板中的图片、文字或颜色贴到桌面。", current.ClipboardPinHotkeyEnabled, current.ClipboardPinModifiers, current.ClipboardPinKey, defaults.ClipboardPinModifiers, defaults.ClipboardPinKey));
+        editors.Add(new HotkeyEditor("框选提字", "松开选区后在本机识别，可直接划词复制或高亮。", current.QuickTextHotkeyEnabled, current.QuickTextModifiers, current.QuickTextKey, defaults.QuickTextModifiers, defaults.QuickTextKey));
         foreach (var editor in editors) hotkeys.Children.Add(editor.View);
         void RefreshConflicts()
         {
@@ -156,7 +157,7 @@ public sealed class SettingsView : UserControl
         pins.Children.Add(restore);
         pins.Children.Add(Help("定期在本机保存贴图快照。关闭此项或开启敏感模式会清除快照；暂停历史记录不影响贴图恢复。"));
         restore.ToolTip = "每 15 秒检查更新，退出时再次保存。恢复受数量和像素上限限制；恢复后的贴图可接收鼠标输入。敏感模式下不保存或恢复快照。";
-        pins.Children.Add(Help("已有贴图不会随编辑器更新。添加遮挡后，请关闭或重新创建此前的贴图。"));
+        pins.Children.Add(Help("已有贴图与工作台图片独立。要给贴图打码，请右键选择“编辑这张贴图”，完成后点“更新原贴图”。"));
 
         var general = Page("常规");
         var startup = Check("登录 Windows 后启动 SnapFusion", current.StartupEnabled);
@@ -214,7 +215,7 @@ public sealed class SettingsView : UserControl
         var aiStatus = Help(""); aiSection.Children.Add(aiStatus);
         void RefreshAiStatus() => aiStatus.Text = aiStore.IsConfigured
             ? "已配置。AI 仅在你点击发送后联网；OCR 提字和扫码仍在本机运行。"
-            : "未配置。OCR 提字和扫码无需密钥；可配置个人密钥，使用缺陷草稿、截图对比等 AI 功能。";
+            : "未配置。提字和扫码无需密钥。翻译可选择本机 Ollama 或 LM Studio，缺陷草稿等云端功能需配置密钥。";
         RefreshAiStatus();
         var aiConfigure = new Button { Content = "配置 OpenAI…", HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(aiConfigure, "配置 OpenAI 截图助手");
@@ -272,6 +273,7 @@ public sealed class SettingsView : UserControl
                 PinVisibilityHotkeyEnabled = editors[1].Enabled, PinVisibilityKey = editors[1].VirtualKey, PinVisibilityModifiers = editors[1].Modifiers,
                 PinTopmostHotkeyEnabled = editors[2].Enabled, PinTopmostKey = editors[2].VirtualKey, PinTopmostModifiers = editors[2].Modifiers,
                 ClipboardPinHotkeyEnabled = editors[5].Enabled, ClipboardPinKey = editors[5].VirtualKey, ClipboardPinModifiers = editors[5].Modifiers,
+                QuickTextHotkeyEnabled = editors[6].Enabled, QuickTextKey = editors[6].VirtualKey, QuickTextModifiers = editors[6].Modifiers,
                 QuickCopyHotkeyEnabled = editors[4].Enabled, QuickCopyKey = editors[4].VirtualKey, QuickCopyModifiers = editors[4].Modifiers,
                 PinRecoverHotkeyEnabled = editors[3].Enabled, PinRecoverKey = editors[3].VirtualKey, PinRecoverModifiers = editors[3].Modifiers,
                 IncludeWindowBorders = border.IsChecked == true, MagnifierScale = selectedScale, AutoNumberFiles = autoNumber.IsChecked == true,

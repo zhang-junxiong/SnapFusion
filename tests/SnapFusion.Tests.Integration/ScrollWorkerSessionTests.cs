@@ -128,6 +128,29 @@ public sealed class ScrollWorkerSessionTests
         Assert.Equal(8, stream.Position); // No JSON/pixel bytes exist: reading either would instead raise EOF.
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BidirectionalWorkerRestoresInteriorViewportAndExportsOriginalPixels(bool automatic)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var session = await ScrollWorkerSession.StartAsync(Frame(60),automatic,Header,Footer,ct);
+        async Task<ScrollProgress> Track(int y) => await session.AppendViewportAsync(Frame(y),true,ct);
+        var prepend = await Track(0);
+        Assert.True(prepend.Accepted); Assert.Equal("Prepended",prepend.Code);
+        Assert.Equal(0,prepend.ViewTop); Assert.Equal(60,prepend.AddedRows);
+        var back = await Track(45);
+        Assert.Equal("Revisited",back.Code);
+        Assert.Equal(45,back.ViewTop); Assert.Equal(2,back.FrameCount);
+        Assert.Equal(Golden(60),Pixels(await session.SnapshotAsync(ct)));
+        var next = await Track(105);
+        Assert.Equal(45,next.AddedRows);
+        Assert.Equal(Golden(105),Pixels(await session.SnapshotAsync(ct)));
+        Assert.Equal(45,(await session.UndoLastAppendAsync(ct)).ViewTop);
+        Assert.True((await Track(130)).Accepted);
+        Assert.Equal(Golden(130),Pixels(await session.FinishAsync(ct)));
+    }
+
     private static Task<ScrollWorkerSession> StartAsync(bool detectFixedBands) => ScrollWorkerSession.StartAsync(
         Frame(0), detectFixedBands, Header, Footer, TestContext.Current.CancellationToken);
 

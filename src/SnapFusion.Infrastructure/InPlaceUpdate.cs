@@ -124,7 +124,7 @@ public static class InPlaceUpdate
         }
     }
 
-    private static bool InvalidPart(string part)
+    internal static bool InvalidPart(string part)
     {
         if (part.Length == 0 || part.Length > 255 || part.EndsWith('.') || part.EndsWith(' ') ||
             part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || part.Contains(':')) return true;

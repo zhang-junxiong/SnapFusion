@@ -8,15 +8,18 @@ namespace SnapFusion.Worker.Protocol;
 public enum WorkerOperation { Ocr = 1, DecodeQr = 2, GenerateQr = 3, ScrollBegin = 4, ScrollAppend = 5, ScrollFinish = 6, Compare = 7, ScrollUndo = 8, ScrollSnapshot = 9 }
 public sealed record WorkerRequest(WorkerOperation Operation, int Width = 0, int Height = 0,
     string Language = "zh-Hans+en", string? Text = null, int? HeaderRows = null, int? FooterRows = null,
-    int SecondWidth = 0, int SecondHeight = 0, ComparisonOptions? Comparison = null);
-public sealed record TextLine(string Text, int X, int Y, int Width, int Height, double? Confidence = null);
+    int SecondWidth = 0, int SecondHeight = 0, ComparisonOptions? Comparison = null,
+    bool RetryEmptyLine = false, bool PadLine = false, bool LocateCharacters = false,
+    bool Bidirectional = false);
+public sealed record TextLine(string Text, int X, int Y, int Width, int Height, double? Confidence = null,
+    int[]? CharacterEdges = null);
 public sealed record RecognitionBounds(int X, int Y, int Width, int Height);
 public sealed record QrCodeItem(string Text, RecognitionBounds? Bounds);
 public sealed record WorkerResponse(bool Success, string? ErrorCode = null, IReadOnlyList<TextLine>? Lines = null,
     IReadOnlyList<string>? QrTexts = null, int Width = 0, int Height = 0, ScrollUpdate? Scroll = null, ComparisonMetrics? Comparison = null,
     IReadOnlyList<QrCodeItem>? QrCodes = null);
 public sealed record ScrollUpdate(bool Accepted, bool CanContinue, int Width, int Height, int FrameCount,
-    int AddedRows, int HeaderRows, int FooterRows, string Code, double? MeanAbsoluteError = null, double? ChangedPixelFraction = null, bool CanUndo = false);
+    int AddedRows, int HeaderRows, int FooterRows, string Code, double? MeanAbsoluteError = null, double? ChangedPixelFraction = null, bool CanUndo = false, int ViewTop = 0);
 public sealed record WorkerPacket<T>(T Message, byte[] Pixels);
 
 /// <summary>Length-prefixed JSON metadata followed by bounded raw BGRA pixels; no files or remote endpoints.</summary>

@@ -168,7 +168,7 @@ public sealed partial class CaptureOverlayWindow
                 fineRoot = root; finePoint = point; fineCandidates = controls;
                 tabbedCandidate = root.Handle; tabbedBounds = controls[0].Bounds;
                 ApplyCandidates(nativeSnapshot, point);
-                fineStatus = "已定位控件 · Tab 切换层级";
+                fineStatus = "已定位控件 · 滚轮 / Tab 切换层级";
             }
             else fineStatus = "未找到更小的控件，可按 Tab 或直接拖选。";
         }

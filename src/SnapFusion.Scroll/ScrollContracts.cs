@@ -18,7 +18,7 @@ public enum ScrollAppendStatus
 {
     Appended, NoMovement, AmbiguousOverlap, InsufficientTexture, NoOverlap,
     ReverseScroll, HorizontalShift, DynamicContent, FixedEdgesUncertain,
-    FixedEdgesChanged, FrameSizeChanged, LimitExceeded, Busy, Reverted
+    FixedEdgesChanged, FrameSizeChanged, LimitExceeded, Busy, Reverted, Prepended, Revisited
 }
 
 /// <summary>
@@ -27,4 +27,4 @@ public enum ScrollAppendStatus
 /// for the tested alignment, never a confidence probability. Null means no alignment was measured.
 /// </summary>
 public sealed record ScrollAppendResult(ScrollAppendStatus Status, int AddedRows, int HeaderRows, int FooterRows,
-    int Width, int Height, int AcceptedFrames, double? MeanAbsoluteError = null, double? ChangedPixelFraction = null);
+    int Width, int Height, int AcceptedFrames, double? MeanAbsoluteError = null, double? ChangedPixelFraction = null, int ViewTop = 0);

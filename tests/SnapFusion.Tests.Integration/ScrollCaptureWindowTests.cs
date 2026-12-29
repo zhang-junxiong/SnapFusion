@@ -573,10 +573,50 @@ public sealed class ScrollCaptureWindowTests
         finally { await Close(window); }
     });
 
+    [Fact]
+    public Task ManualVerticalButtonsTrackBothDirectionsAndHighlightCurrentViewport() => OnSta(async () =>
+    {
+        int start = 40;
+        BitmapSource? result = null;
+        var window = new ScrollCaptureWindow(Frame(start), image => result = image, new(
+            async (frame, detect, top, bottom, token) => new RealSession(await ScrollWorkerSession.StartAsync(frame, detect, top, bottom, token)),
+            _ => Task.FromResult(Frame(start)), _ => throw new InvalidOperationException("Manual capture must not inject a wheel event.")));
+        try
+        {
+            window.Show(); await Idle();
+            await Click(window, "应用设置并开始");
+            start = 0;
+            await Click(window, "手动添加当前画面");
+            var label = Named<TextBlock>(window,"拼接尺寸与进度");
+            Assert.Contains("向上新增 40 行",label.Text);
+            var mark = Named<Border>(window,"长图当前取景范围");
+            Assert.Equal(Visibility.Visible,mark.Visibility);
+            double old = Canvas.GetTop(mark);
+            start = 30;
+            await Click(window,"手动添加当前画面");
+            Assert.Contains("已截区域",label.Text);
+            Assert.True(Canvas.GetTop(mark) > old);
+            start = 80;
+            await Click(window,"手动添加当前画面");
+            Assert.Contains("64 × 180",label.Text);
+            await Click(window,"撤回最后一段");
+            Assert.Contains("64 × 140",label.Text);
+            start = 75;
+            await Click(window,"手动添加当前画面");
+            await Click(window,"完成回编辑器"); await Await(window.CleanupTask);
+            Assert.NotNull(result); Assert.Equal(175,result.PixelHeight);
+            byte[] actual = new byte[64 * 175 * 4]; result.CopyPixels(actual, 64 * 4, 0);
+            Assert.Equal(Frame(0,175).Bgra32, actual);
+        }
+        finally { await Close(window); }
+    });
+
     private sealed class RealSession(ScrollWorkerSession inner) : IScrollWindowSession
     {
         public ScrollProgress Progress => inner.Progress;
         public Task<ScrollProgress> AppendAsync(CaptureFrame frame, CancellationToken cancellationToken) => inner.AppendAsync(frame, cancellationToken);
+        public Task<ScrollProgress> TrackViewportAsync(CaptureFrame frame, CancellationToken token) =>
+            inner.AppendViewportAsync(frame,true,token);
         public Task<BitmapSource> FinishAsync(CancellationToken cancellationToken) => inner.FinishAsync(cancellationToken);
         public Task<ScrollProgress> UndoLastAppendAsync(CancellationToken token) => inner.UndoLastAppendAsync(token);
         public Task<BitmapSource> SnapshotAsync(CancellationToken cancellationToken) => inner.SnapshotAsync(cancellationToken);

@@ -77,20 +77,14 @@ public sealed class GdiCaptureProvider : ICaptureProvider
             if (!NativeMethods.GdiFlush())
                 throw new InvalidOperationException("截图像素同步失败，请重试。");
             cancellationToken.ThrowIfCancellationRequested();
-            // Marshal.Copy fills every byte before anything can observe this buffer. Do not pay
-            // for zero-initializing a full desktop first; unsuccessful ownership stays below.
             buffer = GC.AllocateUninitializedArray<byte>(byteCount);
-            // Normalize while each stripe is still hot, avoiding a second full-frame
-            // memory pass. The resulting array belongs exclusively to this capture.
-            const int stripe = 256 * 1024;
-            bool allBlack = true;
-            for (int offset = 0; offset < byteCount;)
+            bool allBlack;
+            // The top-down 32-bit DIB has exactly width * 4 bytes per scanline. Read it
+            // only after GdiFlush and before DeleteObject, writing each destination pixel once.
+            unsafe
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                int length = Math.Min(stripe, byteCount - offset);
-                Marshal.Copy(pixels + offset, buffer, offset, length);
-                allBlack &= NormalizeBgra32(buffer.AsSpan(offset, length), cancellationToken);
-                offset += length;
+                var source = new ReadOnlySpan<byte>((void*)pixels, byteCount);
+                allBlack = CopyOpaque(source, buffer, cancellationToken);
             }
             var warnings = new List<CaptureWarning>
             {
@@ -114,11 +108,15 @@ public sealed class GdiCaptureProvider : ICaptureProvider
     }
 
     /// <summary>Preserves every RGB bit, makes GDI's reserved alpha opaque, and detects exact black.</summary>
-    internal static bool NormalizeBgra32(Span<byte> buffer, CancellationToken cancellationToken)
+    internal static bool NormalizeBgra32(Span<byte> buffer, CancellationToken cancellationToken) =>
+        CopyOpaque(buffer, buffer, cancellationToken);
+
+    internal static bool CopyOpaque(ReadOnlySpan<byte> source, Span<byte> buffer, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if ((buffer.Length & 3) != 0) throw new ArgumentException("A BGRA buffer must contain complete pixels.", nameof(buffer));
+        if (buffer.Length != source.Length || (buffer.Length & 3) != 0) throw new ArgumentException("A BGRA buffer must contain complete pixels.", nameof(buffer));
         // Supported Windows architectures use little-endian BGRA words: alpha is the high byte.
+        var input = MemoryMarshal.Cast<byte, uint>(source);
         Span<uint> pixels = MemoryMarshal.Cast<byte, uint>(buffer);
         const uint opaqueAlpha = 0xFF000000, rgb = 0x00FFFFFF;
         const int pixelsPerCancellationCheck = 64 * 1024 / sizeof(uint);
@@ -131,7 +129,7 @@ public sealed class GdiCaptureProvider : ICaptureProvider
             int end = Math.Min(vectorEnd, offset + pixelsPerCancellationCheck);
             for (; offset < end; offset += Vector<uint>.Count)
             {
-                var original = new Vector<uint>(pixels.Slice(offset, Vector<uint>.Count));
+                var original = new Vector<uint>(input.Slice(offset, Vector<uint>.Count));
                 observed |= original;
                 (original | alpha).CopyTo(pixels.Slice(offset, Vector<uint>.Count));
             }
@@ -143,7 +141,7 @@ public sealed class GdiCaptureProvider : ICaptureProvider
             int end = Math.Min(pixels.Length, offset + pixelsPerCancellationCheck);
             for (; offset < end; offset++)
             {
-                uint original = pixels[offset]; remaining |= original;
+                uint original = input[offset]; remaining |= original;
                 pixels[offset] = original | opaqueAlpha;
             }
         }

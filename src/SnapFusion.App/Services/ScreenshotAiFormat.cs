@@ -37,7 +37,7 @@ internal static class ScreenshotAiFormat
                 Text("A：之前的截图"); Image(input.BeforePng!); Text("B：当前的截图"); Image(input.CurrentPng!);
                 break;
             case ScreenshotAiTask.Translate:
-                prompt = "将所选文字翻译成简体中文。已经是中文则保持原文。保留技术术语、BIOS 选项名、命令、路径、参数、设备标识、错误码和版本号；必要时在原术语后补中文说明。原样保留每个 [[SF…]] 技术字段占位符及出现次数，不新增、修改或漏掉占位符，只翻译周围文字。";
+                prompt = $"将所选文字逐行翻译成{TranslationChoice.Language(input.Target)}。保持原行数和顺序，已经是目标语言则保持原文。保留技术术语、BIOS 选项名、命令、路径、参数、设备标识、错误码和版本号；必要时在原术语后补目标语言说明。原样保留每个 [[SF…]] 技术字段占位符及出现次数，不新增、修改或漏掉占位符，只翻译周围文字。";
                 fields["translation"]=str;
                 translation = ProtectedText.From(input.Text!); Text(translation.Masked);
                 break;
@@ -50,7 +50,7 @@ internal static class ScreenshotAiFormat
         ct.ThrowIfCancellationRequested();
         var format = new { type="json_schema", name="snapfusion_"+input.Task.ToString().ToLowerInvariant(), strict=true,
             schema=new { type="object", properties=fields, required=fields.Keys.ToArray(), additionalProperties=false } };
-        byte[] body = JsonSerializer.SerializeToUtf8Bytes(new { model, store=false, instructions=Common + "\n" + prompt,
+        byte[] body = JsonSerializer.SerializeToUtf8Bytes(new { model, store=false, instructions=(translation is null ? Common : Common.Replace("输出简体中文，", "")) + "\n" + prompt,
             max_output_tokens=input.Task==ScreenshotAiTask.Table ? 6500 : 4000,
             input=new[]{ new { role="user", content=blocks } }, text=new { format } });
         ct.ThrowIfCancellationRequested();

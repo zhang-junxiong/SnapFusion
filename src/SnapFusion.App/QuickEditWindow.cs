@@ -354,7 +354,7 @@ public sealed partial class QuickEditWindow : Window
         undoButton.ToolTip = "撤销（Ctrl+Z）";
         redoButton.ToolTip = "重做（Ctrl+Y）";
         advancedButton.ToolTip = "高级编辑 · 裁剪、旋转与更多工具";
-        toolButtons[InlineTool.Range].ToolTip = "调整选区（R）：保留冻结画面和标注";
+        toolButtons[InlineTool.Range].ToolTip = "调整选区（R）· 输入精确尺寸（Ctrl+R）· 保留冻结画面和标注";
 
         foreach (var (name, color) in Palette)
         {
@@ -417,7 +417,6 @@ public sealed partial class QuickEditWindow : Window
         customColorControls.Children.Add(colorBox);
         propertyStrip.Children.Add(customColorControls);
         propertyStrip.Children.Add(deleteButton);
-        propertyStrip.Children.Add(rangeLabel);
 
         commandRow.ColumnDefinitions.Add(new ColumnDefinition());
         commandRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -624,6 +623,7 @@ public sealed partial class QuickEditWindow : Window
         };
         LostMouseCapture += (_, args) =>
         {
+            if (ReferenceEquals(args.OriginalSource, this) && readDragging) EndRecognitionDrag();
             if (ReferenceEquals(args.OriginalSource, this) && (dragging || pendingCrop is not null)) CancelGesture();
         };
         colorBox.LostKeyboardFocus += (_, _) => ApplyColor(colorBox.Text);
@@ -1037,8 +1037,10 @@ public sealed partial class QuickEditWindow : Window
         Canvas.SetTop(toolbar, (toolbarBounds.Y - windowBounds.Y) / scale);
         Canvas.SetLeft(toolbarBackdrop, Canvas.GetLeft(toolbar));
         Canvas.SetTop(toolbarBackdrop, Canvas.GetTop(toolbar));
-        toolbarBackdrop.Width = (toolbarBounds.Width + 1) / scale;
-        toolbarBackdrop.Height = (toolbarBounds.Height + 1) / scale;
+        // ToolbarBounds already rounds out to physical pixels. Extending the backdrop by
+        // another pixel intercepts desktop clicks below (or to the right of) an upper bar.
+        toolbarBackdrop.Width = toolbarBounds.Width / scale;
+        toolbarBackdrop.Height = toolbarBounds.Height / scale;
         UpdateGestureVisual();
         UpdateSelectionVisuals();
         UpdateCropVisuals();
@@ -1353,8 +1355,16 @@ public sealed partial class QuickEditWindow : Window
 
     private void OnMouseMove(object sender, MouseEventArgs e)
     {
-        if (recognitionOpen) { RecognitionMouseMove(e); return; }
         if (IsOutputPending || finished) return;
+        // A queued button-free move can arrive after a newer, captured move at a new coordinate.
+        // Only WM_LBUTTONUP commits the final position. A lost capture cancels the gesture.
+        if ((pendingCrop is not null || dragging || readDragging) && IsMouseCaptured &&
+            e.LeftButton != MouseButtonState.Pressed && e.StylusDevice is null)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (recognitionOpen) { RecognitionMouseMove(e); return; }
         Point point = e.GetPosition(this);
         if (pendingCrop is not null || (dragging && tool == InlineTool.Select))
         {
@@ -2034,7 +2044,8 @@ public sealed partial class QuickEditWindow : Window
         fontFamilyBox.Visibility = font ? Visibility.Visible : Visibility.Collapsed;
         fontSizeLabel.Visibility = fontFamilyLabel.Visibility = font ? Visibility.Visible : Visibility.Collapsed;
         deleteButton.Visibility = delete ? Visibility.Visible : Visibility.Collapsed;
-        rangeLabel.Visibility = tool == InlineTool.Range ? Visibility.Visible : Visibility.Collapsed;
+        if (tool == InlineTool.Range && sizeAction is null) CreateSizeAction();
+        if (sizeAction is not null) sizeAction.Visibility = tool == InlineTool.Range ? Visibility.Visible : Visibility.Collapsed;
         UpdateRangeLabel();
         propertyBand.Visibility = toolMenu.Visibility != Visibility.Visible &&
             (palette || thickness || font || delete || tool == InlineTool.Range) ? Visibility.Visible : Visibility.Collapsed;
@@ -2044,7 +2055,7 @@ public sealed partial class QuickEditWindow : Window
     {
         if (tool != InlineTool.Range) return;
         ImageCrop shownRange = pendingCrop ?? session.Crop;
-        rangeLabel.Text = $"选区 {shownRange.Width} × {shownRange.Height} 像素 · 方向键移动 · Shift + 方向键缩放";
+        rangeLabel.Text = $"选区 {shownRange.Width} × {shownRange.Height} 像素 · 输入尺寸…";
     }
 
     private int HitCropHandle(Point point)
@@ -2323,6 +2334,8 @@ public sealed partial class QuickEditWindow : Window
         if (dragging || pendingCrop is not null) return;
         if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.None)
         { e.Handled = true; SelectTool(InlineTool.Select); return; }
+        if (e.Key == Key.R && Keyboard.Modifiers == ModifierKeys.Control)
+        { e.Handled = true; if (!e.IsRepeat) EditDimensions(); return; }
         if (e.Key == Key.R && Keyboard.Modifiers == ModifierKeys.None)
         { e.Handled = true; SelectTool(InlineTool.Range); return; }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.C) { e.Handled = true; _ = CopyAsync(); return; }

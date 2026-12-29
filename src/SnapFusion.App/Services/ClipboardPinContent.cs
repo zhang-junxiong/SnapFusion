@@ -7,10 +7,17 @@ namespace SnapFusion.App.Services;
 
 internal static class ClipboardPinContent
 {
-    internal static BitmapSource Read()
+    internal static BitmapSource Read() => Read(out _);
+
+    internal static BitmapSource Read(out string? original)
     {
+        original = null;
         if (Clipboard.ContainsData("PNG") || Clipboard.ContainsImage()) return ImageTransfer.ReadClipboardImage();
-        if (Clipboard.ContainsText()) return RenderText(Clipboard.GetText());
+        if (Clipboard.ContainsText())
+        {
+            original = Clipboard.GetText();
+            return RenderText(original);
+        }
         throw new InvalidOperationException("贴图需要剪贴板里有图片、纯文本或颜色值。");
     }
 

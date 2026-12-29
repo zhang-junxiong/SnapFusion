@@ -23,7 +23,12 @@ public sealed class GdiPixelProcessingTests
         byte[] actual = new byte[pixelCount * 4];
         new Random(701 + pixelCount).NextBytes(actual);
         byte[] expected = actual.ToArray();
+        byte[] independent = new byte[actual.Length];
+        byte[] before = actual.ToArray();
         bool black = ScalarReference(expected, TestContext.Current.CancellationToken);
+        Assert.Equal(black, GdiCaptureProvider.CopyOpaque(actual, independent, TestContext.Current.CancellationToken));
+        Assert.Equal(before, actual);
+        Assert.Equal(expected, independent);
         Assert.Equal(black, GdiCaptureProvider.NormalizeBgra32(actual, TestContext.Current.CancellationToken));
         Assert.Equal(expected, actual);
     }

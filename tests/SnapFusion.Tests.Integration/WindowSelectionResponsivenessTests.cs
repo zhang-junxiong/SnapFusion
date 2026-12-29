@@ -388,6 +388,56 @@ public sealed class WindowSelectionResponsivenessTests
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }
 
+    [Fact]
+    public Task WheelUsesOnlyContainingCandidatesAndStopsAtEachEnd() =>
+        G02TestSupport.RunOnStaDispatcherAsync((_, _) =>
+        {
+            int calls = 0;
+            var overlay = Window(_ => { calls++; return []; });
+            try
+            {
+                var fine = ChildA with { Bounds = AccessibleButton };
+                Run(overlay, "ApplyCandidates", new[] { fine, ChildA, AppA }, PointA);
+                Assert.True(overlay.StepCandidateByWheel(-60));
+                Assert.Equal(2, overlay.CandidateIndex);
+                Assert.True(overlay.StepCandidateByWheel(-60));
+                Assert.Equal(1, overlay.CandidateIndex);
+                overlay.StepCandidateByWheel(-240);
+                Assert.Equal(0, overlay.CandidateIndex);
+                Run(overlay, "ApplyCandidates", new[] { fine, ChildA, AppA }, PointA);
+                Assert.Equal(0, overlay.CandidateIndex);
+                overlay.StepCandidateByWheel(120);
+                Assert.Equal(1, overlay.CandidateIndex);
+                Assert.Equal(0, calls);
+                Run(overlay, "RequestWindowSelection", false);
+                Assert.Equal(ChildA.Bounds, overlay.SelectedBounds);
+                Assert.False(overlay.StepCandidateByWheel(-120));
+            }
+            finally { overlay.Close(); }
+            return Task.CompletedTask;
+        }, TestContext.Current.CancellationToken, null);
+
+    [Fact]
+    public Task WheelRequestsAccessibleControlsOnceWhenNativeWindowHasNoChildren() =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token, _) =>
+        {
+            var overlay = Window(_ => [AppA]);
+            int calls = 0;
+            overlay.FineLookup = (_, _, _) => { calls++; return Task.FromResult<IReadOnlyList<PixelRect>>([AccessibleButton]); };
+            try
+            {
+                Run(overlay, "ApplyCandidates", new[] { AppA }, PointA);
+                Assert.True(overlay.StepCandidateByWheel(-120));
+                await G02TestSupport.UntilAsync(() => overlay.CandidateSnapshot.Count == 2, token);
+                Assert.Equal(AccessibleButton, overlay.CandidateSnapshot[overlay.CandidateIndex].Bounds);
+                overlay.StepCandidateByWheel(120);
+                Assert.Equal(AppA, overlay.CandidateSnapshot[overlay.CandidateIndex]);
+                overlay.StepCandidateByWheel(-120);
+                Assert.Equal(1, calls);
+            }
+            finally { overlay.Close(); }
+        }, TestContext.Current.CancellationToken, null);
+
     private static CaptureOverlayWindow Window(Func<PixelPoint, IReadOnlyList<WindowCandidate>> find) =>
         new(new CaptureFrame(new(0, 0), 320, 240, 320 * 4, new byte[320 * 240 * 4]), new Locator(find), () => PointA);
 

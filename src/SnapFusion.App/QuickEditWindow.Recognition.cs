@@ -11,6 +11,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using SnapFusion.App.Services;
 using SnapFusion.Core.Geometry;
+using SnapFusion.Editor;
 
 namespace SnapFusion.App;
 
@@ -25,8 +26,11 @@ public sealed partial class QuickEditWindow
     private TextBox? readText;
     private TextBlock? readStatus;
     private ComboBox? qrChoices;
-    private Button? copySelectedButton, copyAllButton, openLinkButton;
+    private Button? copySelectedButton, copyAllButton, openLinkButton, retryLineButton;
     private IReadOnlyList<RecognitionItem> readItems = [];
+    private RecognitionRun[] readRuns = [];
+    private double readStartX;
+    private Button? highlightButton;
     private int readFirst = -1, readLast = -1;
     private bool recognitionOpen, readDragging, syncingQr;
     private ReadMode readMode;
@@ -35,6 +39,14 @@ public sealed partial class QuickEditWindow
 
     internal Func<BitmapSource, CancellationToken, Task<IReadOnlyList<RecognitionItem>>> OcrReader { get; set; } = LocalRecognitionService.RecognizeTextAsync;
     internal Func<BitmapSource, CancellationToken, Task<IReadOnlyList<RecognitionItem>>> QrReader { get; set; } = LocalRecognitionService.RecognizeQrAsync;
+
+    internal void RecognizeOnOpen()
+    {
+        if (finished || IsOutputPending || recognitionOpen || dragging || pendingCrop is not null ||
+            session.Revision != 0 || textEditor is not null) return;
+        EnterRecognition();
+        _ = StartRecognition(false);
+    }
 
     internal void EnterRecognition()
     {
@@ -63,10 +75,14 @@ public sealed partial class QuickEditWindow
             return button;
         }
         ActionButton("提取文字", () => _ = StartRecognition(false));
+        retryLineButton = ActionButton("补边重识别", () => _ = StartRecognition(false, table: false, padded: true));
+        retryLineButton.ToolTip = "只在选区内取背景色，为紧贴边缘的单行文字增加上下留白后重新提字。";
         ActionButton("本地表格", () => _ = StartRecognition(false, table: true));
         ActionButton("扫码", () => _ = StartRecognition(true));
         copySelectedButton = ActionButton("复制所选", () => _ = CopyRecognitionAsync(false));
         copyAllButton = ActionButton("复制全部", () => _ = CopyRecognitionAsync(true));
+        highlightButton = ActionButton("高亮所选", HighlightRecognizedText);
+        highlightButton.ToolTip = "按图上所选范围添加荧光笔标注，多行可一起撤销。";
         openLinkButton = ActionButton("打开网页", OpenRecognizedUri);
         if (HasAiRecognitionActions())
         {
@@ -78,6 +94,7 @@ public sealed partial class QuickEditWindow
                 if (menu.Items.Count > 0) menu.IsOpen = true;
             });
         }
+        AddTranslationPreviewControls(ActionButton);
         ActionButton("返回移动", () => ExitRecognition(true));
         readStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(4,2,4,2) };
         UiTheme.SetThemeBrush(readStatus, TextBlock.ForegroundProperty, "ForegroundBrush", Colors.Black);
@@ -94,6 +111,11 @@ public sealed partial class QuickEditWindow
         readText = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             MaxHeight = 72, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(3,2,3,2) };
         AutomationProperties.SetName(readText, "已选文字，可选择其中一部分");
+        readText.SelectionChanged += (_, _) =>
+        {
+            if (highlightButton is not null && readText is not null)
+                highlightButton.IsEnabled = readText.SelectionLength == 0 && readRuns.Length > 0 && readRuns.All(r => r.Bounds.HasValue);
+        };
         readPanel.Children.Add(readText);
         SetReadingStatus("点击提取文字或扫码，仅在本机识别当前选区。Esc 返回移动。");
         SyncReadingActions();
@@ -104,6 +126,8 @@ public sealed partial class QuickEditWindow
     internal void ExitRecognition(bool redraw)
     {
         if (!recognitionOpen) return;
+        ClearTranslationPreview();
+        peekOriginal = dismissTranslation = null;
         recognitionOpen = false;
         toolbarAnchorSelection = null; // Re-anchor the shorter editing strip unless manually positioned.
         readCancellation?.Cancel(); readCancellation = null;
@@ -112,34 +136,35 @@ public sealed partial class QuickEditWindow
         if (qrChoices is not null) qrChoices.Items.Clear();
         if (readOverlay is not null) ((Canvas)Content).Children.Remove(readOverlay);
         if (readPanel is not null) recognitionToolPanel.Children.Remove(readPanel);
-        readItems = []; readFirst = readLast = -1; readMode = ReadMode.Choose;
+        readItems = []; readRuns = []; highlightButton = null; readFirst = readLast = -1; readMode = ReadMode.Choose;
         readOverlay = null; readPanel = null; readActions = null; readStatus = null;
-        readText = null; qrChoices = null; copySelectedButton = copyAllButton = openLinkButton = null;
+        readText = null; qrChoices = null; copySelectedButton = copyAllButton = openLinkButton = retryLineButton = null;
         recognitionMainTools.Visibility = Visibility.Visible;
         if (redraw && !finished) { SelectTool(InlineTool.Select); RefreshLayout(); Keyboard.Focus(this); }
     }
 
     internal Task StartRecognition(bool qr) => StartRecognition(qr, table: false);
 
-    private Task StartRecognition(bool qr, bool table)
+    private Task StartRecognition(bool qr, bool table, bool padded = false)
     {
         if (!recognitionOpen || finished || IsOutputPending) return Task.CompletedTask;
         readCancellation?.Cancel();
+        ClearTranslationPreview();
         EndRecognitionDrag();
         var cancellation = CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         readCancellation = cancellation;
         readMode = qr ? ReadMode.Qr : ReadMode.Ocr;
-        readItems = []; readFirst = readLast = -1; readOverlay!.Children.Clear();
+        readItems = []; readRuns = []; readFirst = readLast = -1; readOverlay!.Children.Clear();
         readText!.Clear(); qrChoices!.Items.Clear();
         SetReadingStatus(qr ? "正在本机识别二维码…" : "正在本机提取文字…");
         SyncReadingActions(); RefreshLayout();
         // The local OCR/QR child is exclusive. Cancellation first tears down the previous
         // worker; launching a replacement before that cleanup races its admission gate.
-        recognitionCleanup = RunRecognitionAsync(qr, table, cancellation, recognitionCleanup);
+        recognitionCleanup = RunRecognitionAsync(qr, table, padded, cancellation, recognitionCleanup);
         return recognitionCleanup;
     }
 
-    private async Task RunRecognitionAsync(bool qr, bool table, CancellationTokenSource cts, Task prior)
+    private async Task RunRecognitionAsync(bool qr, bool table, bool padded, CancellationTokenSource cts, Task prior)
     {
         var token = cts.Token;
         var current = session;
@@ -155,7 +180,10 @@ public sealed partial class QuickEditWindow
             var image = await rendering.ExportAsync(current.Document, token);
             token.ThrowIfCancellationRequested();
             if (!StillCurrent()) return;
-            var result = await (qr ? QrReader : OcrReader)(image, token);
+            var reader = qr ? QrReader : OcrReader;
+            if (table) reader = LocalRecognitionService.RecognizeTableAsync;
+            if (padded) reader = LocalRecognitionService.RecognizePaddedAsync;
+            var result = await reader(image, token);
             if (!StillCurrent()) return;
             readItems = result.Where(r => !string.IsNullOrWhiteSpace(r.Text)).ToArray();
             if (readItems.Count == 0)
@@ -163,7 +191,7 @@ public sealed partial class QuickEditWindow
             else if (table)
             {
                 var blocks = readItems;
-                var layout = await LocalTableLayout.ReadAsync(image, blocks, OcrReader, token);
+                var layout = await LocalTableLayout.ReadAsync(image, blocks, reader, token);
                 if (!StillCurrent()) return;
                 var dialog = new LocalTableWindow(image, layout) { Owner = this };
                 bool previousSuppression = suppressDeactivate;
@@ -185,7 +213,9 @@ public sealed partial class QuickEditWindow
                 SelectRecognizedRange(0, 0);
                 SetReadingStatus($"找到 {readItems.Count} 个二维码。点图中标记或从列表选择；仅在点击后打开网页。");
             }
-            else SetReadingStatus($"识别到 {readItems.Count} 行：点一行或拖过多行；可在下方只选择错误码等片段。");
+            else SetReadingStatus(readItems.Any(line => line.CharacterEdges is not null)
+                ? $"识别到 {readItems.Count} 行。单击选整行，拖动划词。没有字符位置的行按整行选择。"
+                : $"识别到 {readItems.Count} 行。点击或拖动选行，也可以在文字框里选一部分。");
             SyncReadingActions(); DrawReadBoxes(); RefreshLayout();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -227,10 +257,13 @@ public sealed partial class QuickEditWindow
     {
         if (readOverlay is null) return;
         readOverlay.Children.Clear();
+        if (DrawTranslationPreview()) return;
         for (int i = 0; i < readItems.Count; i++)
         {
             if (readItems[i].Bounds is not { Width: > 0, Height: > 0 } b) continue;
             bool selected = i >= Math.Min(readFirst,readLast) && i <= Math.Max(readFirst,readLast);
+            if (selected && readMode == ReadMode.Ocr &&
+                readRuns[i - Math.Min(readFirst, readLast)].Bounds is { } selectedBounds) b = selectedBounds;
             var box = new Rectangle { Width = b.Width/scale, Height = b.Height/scale,
                 Fill = selected ? ReadSelected : ReadTint, Stroke = selected ? Brushes.DeepSkyBlue : Brushes.DodgerBlue, StrokeThickness = selected ? 1.5 : 1 };
             Canvas.SetLeft(box,b.X/scale); Canvas.SetTop(box,b.Y/scale); readOverlay.Children.Add(box);
@@ -240,12 +273,15 @@ public sealed partial class QuickEditWindow
         }
     }
 
-    internal void SelectRecognizedRange(int first, int last)
+    internal void SelectRecognizedRange(int first, int last, double? startX = null, double? endX = null)
     {
         if (first < 0 || last < 0 || first >= readItems.Count || last >= readItems.Count) return;
-        if (readFirst == first && readLast == last) return;
+        var runs = RecognitionRun.Between(readItems, first, last, startX, endX);
+        if (readFirst == first && readLast == last && readRuns.SequenceEqual(runs)) return;
+        ClearTranslationPreview();
+        readRuns = runs;
         readFirst = first; readLast = last;
-        readText!.Text = string.Join(Environment.NewLine, readItems.Skip(Math.Min(first,last)).Take(Math.Abs(last-first)+1).Select(x=>x.Text));
+        readText!.Text = string.Join(Environment.NewLine, runs.Select(run => run.Text));
         readText.Select(0,0);
         if (readMode == ReadMode.Qr)
         {
@@ -262,6 +298,11 @@ public sealed partial class QuickEditWindow
     {
         if (!recognitionOpen) return;
         bool any = readItems.Count > 0, selected = readFirst >= 0;
+        var bounds = session.OutputBounds;
+        retryLineButton!.Visibility = readMode == ReadMode.Ocr && bounds.Height <= 48 && bounds.Width >= 6 * bounds.Height
+            ? Visibility.Visible : Visibility.Collapsed;
+        highlightButton!.Visibility = readMode == ReadMode.Ocr && selected ? Visibility.Visible : Visibility.Collapsed;
+        highlightButton.IsEnabled = readRuns.Length > 0 && readRuns.All(run => run.Bounds.HasValue) && readText!.SelectionLength == 0;
         copySelectedButton!.IsEnabled = selected;
         copyAllButton!.IsEnabled = any;
         readText!.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
@@ -336,7 +377,11 @@ public sealed partial class QuickEditWindow
         if (i < 0) return;
         Keyboard.Focus(this);
         SelectRecognizedRange(i,i);
-        if (readMode == ReadMode.Ocr) readDragging = CaptureMouse();
+        if (readMode == ReadMode.Ocr)
+        {
+            readStartX = ReadX(e.GetPosition(this));
+            readDragging = CaptureMouse();
+        }
     }
 
     private void RecognitionMouseMove(MouseEventArgs e)
@@ -348,18 +393,54 @@ public sealed partial class QuickEditWindow
             return;
         }
         if (e.LeftButton != MouseButtonState.Pressed) { EndRecognitionDrag(); return; }
-        int i = DragLineAt(e.GetPosition(this));
-        if (i >= 0 && i != readLast) SelectRecognizedRange(readFirst,i);
+        UpdateReadDrag(e.GetPosition(this));
         e.Handled = true;
     }
 
     private void RecognitionMouseUp(MouseButtonEventArgs e)
     {
         if (!readDragging) return;
-        int i = DragLineAt(e.GetPosition(this));
-        if (i >= 0) SelectRecognizedRange(readFirst, i);
+        UpdateReadDrag(e.GetPosition(this));
         EndRecognitionDrag();
         e.Handled = true;
+    }
+
+    private double ReadX(Point point) => windowBounds.X + point.X * scale - session.OutputBounds.X;
+
+    private void UpdateReadDrag(Point point)
+    {
+        int line = DragLineAt(point);
+        if (line < 0 || readFirst < 0) return;
+        double x = ReadX(point);
+        if (line == readFirst && Math.Abs(x - readStartX) < SystemParameters.MinimumHorizontalDragDistance * scale)
+            SelectRecognizedRange(readFirst, line);
+        else SelectRecognizedRange(readFirst, line, readStartX, x);
+    }
+
+    internal void HighlightRecognizedText()
+    {
+        if (readMode != ReadMode.Ocr || !recognitionOpen || finished || IsOutputPending ||
+            readRuns.Length == 0 || readText?.SelectionLength != 0 || readRuns.Any(run => run.Bounds is null)) return;
+        var crop = session.Crop;
+        var strokes = readRuns.Select(run =>
+        {
+            var b = run.Bounds!.Value;
+            double thickness = Math.Clamp(Math.Min(b.Height, b.Width), 1, 64);
+            double inset = Math.Min((b.Width - 1) / 2d, thickness / 2);
+            return new AnnotationObject
+            {
+                Kind = AnnotationKind.Highlighter, Color = highlighterColor, StrokeWidth = thickness,
+                Bounds = new(crop.X + b.X + inset, crop.Y + b.Y, b.Width - inset * 2, b.Height),
+                Points = [new(0, .5), new(1, .5)]
+            };
+        }).ToArray();
+        try { session.Document.AddRange(strokes); }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        { SetReadingStatus("未添加高亮。" + error.Message); return; }
+        session.MarkChanged();
+        ExitRecognition(true);
+        Render();
+        StatusMessage = "已高亮所选文字。按 Ctrl+Z 可一次撤销。";
     }
 
     private void EndRecognitionDrag()
@@ -371,6 +452,8 @@ public sealed partial class QuickEditWindow
 
     private void RecognitionKey(KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && translatedLines is not null)
+        { ClearTranslationPreview(); DrawReadBoxes(); RefreshLayout(); e.Handled = true; return; }
         if (e.Key == Key.Escape) { ExitRecognition(true); e.Handled = true; return; }
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.C)
         {

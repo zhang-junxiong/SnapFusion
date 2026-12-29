@@ -2,13 +2,18 @@ namespace SnapFusion.Ocr;
 
 /// <summary>Straight (not premultiplied) BGRA32 pixels. The caller owns the input until Recognize returns.</summary>
 public sealed record OcrRequest(ReadOnlyMemory<byte> Bgra32, int Width, int Height, int Stride,
-    string Language = PaddleOcrProvider.DefaultLanguage);
+    string Language = PaddleOcrProvider.DefaultLanguage, bool RetryEmptyLine = false, bool PadLine = false,
+    bool LocateCharacters = false);
 
 /// <summary>Axis-aligned bounds in input image pixels; right/bottom are exclusive.</summary>
 public readonly record struct OcrBox(int X, int Y, int Width, int Height);
 
 /// <summary>Confidence is null when the engine does not supply a calibrated probability.</summary>
-public sealed record OcrLine(string Text, OcrBox Box, double? Confidence);
+public sealed record OcrLine(string Text, OcrBox Box, double? Confidence)
+{
+    // Horizontal offsets relative to Box.X at each Unicode text-element boundary.
+    public int[]? CharacterEdges { get; init; }
+}
 
 public sealed record OcrResult(IReadOnlyList<OcrLine> Lines, string Language)
 {

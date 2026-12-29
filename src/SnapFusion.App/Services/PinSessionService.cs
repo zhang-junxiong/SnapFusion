@@ -51,8 +51,8 @@ internal sealed class PinSessionService
             frames = unrestored.Where(item => !currentIds.Contains(item.State.Id))
                 .Select(item => (State: item.State, Image: item.Image)).Concat(frames).ToArray();
         }
-        // Keep transform flags: a mirror or 180-degree rotation changes pixels without
-        // changing persisted origin, dimensions, zoom, or opacity.
+        // ContentRevision and transform flags include same-size edits such as redaction.
+        // Window geometry by itself cannot tell whether the restored pixels are current.
         string signature = JsonSerializer.Serialize(new { Current = pins.Windows.Select(pin => pin.GetSnapshot()), Unrestored = unrestored?.Select(item => item.State) });
         if (!force && signature == lastSignature) return Task.CompletedTask;
         var token = policy.Token;

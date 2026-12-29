@@ -36,6 +36,7 @@
       <Style TargetType="{x:Type local:DiscardSessionDialog}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:HistoryWindow}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:PinManagementWindow}" BasedOn="{StaticResource AppWindow}" />
+      <Style TargetType="{x:Type local:PinEditWindow}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:RecordingWindow}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:ScrollCaptureWindow}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:OpenAiSettingsDialog}" BasedOn="{StaticResource AppWindow}" />

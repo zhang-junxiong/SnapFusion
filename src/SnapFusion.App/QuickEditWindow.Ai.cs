@@ -15,7 +15,7 @@ public sealed partial class WorkbenchWindow
         if (exiting || capturing || applyingSettings || IsOutputPending) return;
         if (settings.SensitiveMode) { status.Text = "敏感模式下仅可使用本地识别和对比。"; return; }
         var workspace = GetScreenshotAi();
-        if (!workspace.Available) { OpenSettings(4); status.Text = "请先配置 OpenAI 截图助手。"; return; }
+        if (task == ScreenshotAiTask.Translate ? !workspace.CanTranslate : !workspace.Available) { OpenSettings(4); status.Text = "请先配置 OpenAI 截图助手。"; return; }
         long epoch = workspace.Epoch;
         ScreenshotAiPicture? picture = null;
         if (task != ScreenshotAiTask.Translate)
@@ -34,7 +34,7 @@ public sealed partial class WorkbenchWindow
             }, acknowledge: false, requireCurrent: true);
             if (picture is null) return;
         }
-        if (!workspace.Available || workspace.Epoch != epoch || exiting || capturing) return;
+        if ((task == ScreenshotAiTask.Translate ? !workspace.CanTranslate : !workspace.Available) || workspace.Epoch != epoch || exiting || capturing) return;
         var review = new ScreenshotAiReviewWindow(workspace, task, picture,
             task == ScreenshotAiTask.Compare ? workspace.Before : null) { Owner = this };
         status.Text = "请在助手中核对内容。确认发送前不会联网。";
@@ -46,22 +46,24 @@ public sealed partial class WorkbenchWindow
 public sealed partial class QuickEditWindow
 {
     private bool preparingAi;
-    private bool HasAiRecognitionActions() => services.AiWorkspace?.Invoke().Available == true;
+    private bool HasAiRecognitionActions() => services.AiWorkspace?.Invoke().CanTranslate == true;
 
     private void AddAiRecognitionActions(ItemCollection items, Func<string> selectedText)
     {
         var workspace=services.AiWorkspace?.Invoke();
-        if(workspace?.Available!=true)return;
+        if(workspace?.CanTranslate!=true)return;
         void Add(string name, Action action, bool enabled=true)
         {
             var item=new MenuItem{Header=name,IsEnabled=enabled};item.Click+=(_,_)=>action();items.Add(item);
         }
         foreach(var kind in new[]{ScreenshotAiTask.DefectDraft,ScreenshotAiTask.Compare,ScreenshotAiTask.Translate,ScreenshotAiTask.Table})
         {
+            if (kind != ScreenshotAiTask.Translate && !workspace.Available) continue;
             var action=kind;
             Add(ScreenshotAiReviewWindow.TitleFor(action)+"…",()=>_=OpenScreenshotAiAsync(workspace,action,selectedText()),
                 action!=ScreenshotAiTask.Translate || !string.IsNullOrWhiteSpace(selectedText()));
         }
+        if (!workspace.Available) return;
         items.Add(new Separator());
         Add("将当前选区记为对比前图（仅本机本次运行）",()=>_=OpenScreenshotAiAsync(workspace,null,""));
         if(workspace.Before is not null)Add("清除已记住的对比前图",()=>{workspace.ClearBefore();ShowNotice("已清除对比前图。");});
@@ -69,11 +71,12 @@ public sealed partial class QuickEditWindow
 
     private async Task OpenScreenshotAiAsync(ScreenshotAiWorkspace workspace,ScreenshotAiTask? kind,string selected)
     {
-        if(preparingAi || finished || IsOutputPending || !recognitionOpen || !workspace.Available)return;
+        bool Allowed() => kind == ScreenshotAiTask.Translate ? workspace.CanTranslate : workspace.Available;
+        if(preparingAi || finished || IsOutputPending || !recognitionOpen || !Allowed())return;
         long epoch=workspace.Epoch;
         var capturedSession=session; var capturedPanel=readPanel; var batch=readItems;
         int revision=capturedSession.Revision;
-        bool Valid()=>!finished && recognitionOpen && ReferenceEquals(readPanel,capturedPanel) && ReferenceEquals(readItems,batch) && ReferenceEquals(capturedSession,session) && session.Revision==revision && workspace.Available && workspace.Epoch==epoch;
+        bool Valid()=>!finished && recognitionOpen && ReferenceEquals(readPanel,capturedPanel) && ReferenceEquals(readItems,batch) && ReferenceEquals(capturedSession,session) && session.Revision==revision && Allowed() && workspace.Epoch==epoch;
         using var cts=CancellationTokenSource.CreateLinkedTokenSource(sessionToken);
         void OnClosed(object? sender,EventArgs e)=>cts.Cancel();
         void Revoke()=>cts.Cancel();
@@ -98,9 +101,16 @@ public sealed partial class QuickEditWindow
                 return;
             }
             var review=new ScreenshotAiReviewWindow(workspace,kind.Value,image,kind==ScreenshotAiTask.Compare?workspace.Before:null,selected);
+            var translationRuns = readRuns;
+            if (kind == ScreenshotAiTask.Translate && translationRuns.Length > 0 &&
+                translationRuns.All(r => r.Bounds.HasValue) &&
+                selected == string.Join(Environment.NewLine, translationRuns.Select(r => r.Text)))
+                review.EnableOverlay(selected, translationRuns.Length);
             bool was=suppressDeactivate;suppressDeactivate=true;
             try{review.Owner=this;review.ShowDialog();}
             finally{suppressDeactivate=was;}
+            if (Valid() && ReferenceEquals(translationRuns, readRuns) && review.OverlayLines is { } lines)
+                ShowTranslatedLines(workspace, lines);
         }
         catch(OperationCanceledException){ }
         catch(Exception error) when(error is not OutOfMemoryException){if(!finished)ShowNotice("无法准备 AI 输入。请缩小选区或重新选择文字，原截图已保留。");}

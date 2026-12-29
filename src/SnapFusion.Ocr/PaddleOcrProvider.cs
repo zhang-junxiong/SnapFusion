@@ -58,12 +58,50 @@ public sealed class PaddleOcrProvider : IOcrProvider
         byte[] opaque = CompositeOnWhite(region, token);
         try
         {
-            var result = engine!.Run(opaque, region.Width, region.Height,
-                sourceStride: checked(region.Width * 4), format: ImagePixelFormat.Bgra32);
-            token.ThrowIfCancellationRequested();
-            return ConvertResult(result, region.Width, region.Height, region.Language);
+            OcrResult Read(byte[] pixels, int height)
+            {
+                token.ThrowIfCancellationRequested();
+                var result = engine!.Run(pixels, region.Width, height, returnCtcAlignment: region.LocateCharacters,
+                    sourceStride: checked(region.Width * 4), format: ImagePixelFormat.Bgra32);
+                token.ThrowIfCancellationRequested();
+                return ConvertResult(result, region.Width, height, region.Language, region.LocateCharacters);
+            }
+            return ReadLineWithFallback(region, opaque, Read, token);
         }
         finally { CryptographicOperations.ZeroMemory(opaque); }
+    }
+
+    internal static OcrResult ReadLineWithFallback(OcrRequest input, byte[] opaque,
+        Func<byte[], int, OcrResult> read, CancellationToken token)
+    {
+        // Operate only on flattened, visible pixels. The two margins never sample beyond the crop.
+        if (!(input.RetryEmptyLine || input.PadLine) || input.Height > 48 || input.Width < 6 * input.Height)
+            return read(opaque, input.Height);
+        if (!input.PadLine)
+        {
+            var first = read(opaque, input.Height);
+            if (first.Lines.Count != 0) return first;
+        }
+        token.ThrowIfCancellationRequested();
+        const int margin = 48;
+        int stride = checked(input.Width * 4);
+        byte[] extended = new byte[stride * (input.Height + 2 * margin)];
+        try
+        {
+            var pixels = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(extended.AsSpan());
+            pixels.Fill(BitConverter.ToUInt32(opaque, 0));
+            opaque.CopyTo(extended, margin * stride);
+            var retry = read(extended, input.Height + 2 * margin);
+            var lines = new List<OcrLine>();
+            foreach (var line in retry.Lines)
+            {
+                int y = Math.Max(0, line.Box.Y - margin);
+                int bottom = Math.Min(input.Height, line.Box.Y + line.Box.Height - margin);
+                if (bottom > y) lines.Add(line with { Box = line.Box with { Y = y, Height = bottom - y } });
+            }
+            return new OcrResult(lines, retry.Language);
+        }
+        finally { CryptographicOperations.ZeroMemory(extended); }
     }
 
     // Keep the detector's 960px long-side rescale from reducing glyphs to a few pixels.
@@ -86,7 +124,7 @@ public sealed class PaddleOcrProvider : IOcrProvider
             int width = vertical ? request.Width : size, height = vertical ? size : request.Height;
             int offset = checked(y * request.Stride + x * 4);
             var input = new OcrRequest(request.Bgra32.Slice(offset, checked((height - 1) * request.Stride + width * 4)),
-                width, height, request.Stride, request.Language);
+                width, height, request.Stride, request.Language, LocateCharacters: request.LocateCharacters);
             int prior = merged.Count;
             foreach (var local in recognize(input, token).Lines)
             {
@@ -221,7 +259,33 @@ public sealed class PaddleOcrProvider : IOcrProvider
         }
     }
 
-    private static OcrResult ConvertResult(PaddleOcrResult result, int width, int height, string language)
+    // Estimated CTC positions are useful only if they describe the full horizontal line.
+    // Keep the text even when a vertical or uncertain run has no safe per-character mapping.
+    private static int[]? CharacterEdges(PaddleOcrLine line, OcrBox box)
+    {
+        if (box.Height > 2 * box.Width || line.Text.Length > 4096) return null;
+        var chars = line.EstimateCharacterBoxes();
+        if (chars.Length < 2 || chars.Length > box.Width) return null;
+        var starts = System.Globalization.StringInfo.ParseCombiningCharacters(line.Text);
+        if (starts.Length != chars.Length) return null;
+        var edges = new int[chars.Length + 1];
+        double previous = 0;
+        for (int i = 0; i < chars.Length; i++)
+        {
+            var c = chars[i];
+            int end = i + 1 == chars.Length ? line.Text.Length : starts[i + 1];
+            if (!line.Text.AsSpan(starts[i], end - starts[i]).SequenceEqual(c.Text)) return null;
+            double center = (c.X1 + c.X2 + c.X3 + c.X4) / 4d - box.X;
+            if (!double.IsFinite(center) || i > 0 && center <= previous) return null;
+            if (i > 0)
+                edges[i] = Math.Clamp((int)Math.Round((previous + center) / 2), edges[i-1] + 1, box.Width - (chars.Length - i));
+            previous = center;
+        }
+        edges[^1] = box.Width;
+        return edges;
+    }
+
+    private static OcrResult ConvertResult(PaddleOcrResult result, int width, int height, string language, bool locateCharacters)
     {
         if (result.Lines.Length > MaxLines) throw new OcrException(OcrErrorCode.RecognitionFailed);
         var lines = new List<OcrLine>(result.Lines.Length);
@@ -245,7 +309,11 @@ public sealed class PaddleOcrProvider : IOcrProvider
             int endX = (int)Math.Ceiling(Math.Clamp(right, 0, width)), endY = (int)Math.Ceiling(Math.Clamp(bottom, 0, height));
             if (endX <= x || endY <= y) throw new OcrException(OcrErrorCode.RecognitionFailed);
             // Upstream 2.0.0 fused CTC exposes average raw projection logits; never present them as a probability.
-            lines.Add(new OcrLine(line.Text, new OcrBox(x, y, endX - x, endY - y), Confidence: null));
+            var box = new OcrBox(x, y, endX - x, endY - y);
+            lines.Add(new OcrLine(line.Text, box, Confidence: null)
+            {
+                CharacterEdges = locateCharacters ? CharacterEdges(line, box) : null
+            });
         }
         return new OcrResult(lines.AsReadOnly(), language);
     }

@@ -97,6 +97,22 @@ internal sealed class ScreenshotAiWorkspace
     internal ScreenshotAiWorkspace(Func<bool> configured, Func<bool> allowed, Func<ScreenshotAiInput,CancellationToken,Task<string>> send)
         => (this.configured,this.allowed,this.send)=(configured,allowed,send);
     internal bool Available => allowed() && configured();
+    internal bool CanTranslate => allowed();
+    internal TranslationChoice? LastTranslation { get; private set; }
+    internal LocalTranslationClient LocalTranslator { get; init; } = new();
+
+    internal async Task<string> TranslateAsync(TranslationChoice choice, string text, long epoch, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!CanTranslate || epoch != Epoch) throw new InvalidOperationException("当前不能翻译，请检查敏感模式。");
+        var answer = choice.Service == TranslationService.OpenAi
+            ? await SendAsync(new ScreenshotAiInput(ScreenshotAiTask.Translate, Text: text) { Target = choice.Target }, epoch, token)
+            : await LocalTranslator.TranslateAsync(choice, text, token);
+        token.ThrowIfCancellationRequested();
+        if (!CanTranslate || epoch != Epoch) throw new OperationCanceledException();
+        LastTranslation = choice;
+        return answer;
+    }
     internal ScreenshotAiPicture? Before => Available ? before : null;
     internal bool Remember(ScreenshotAiPicture image, long epoch)
     {
@@ -106,7 +122,7 @@ internal sealed class ScreenshotAiWorkspace
     internal void ClearBefore() => before = null;
     internal void Revoke()
     {
-        before = null; Epoch++;
+        before = null; LastTranslation = null; Epoch++;
         Revoked?.Invoke();
     }
     internal Task<string> SendAsync(ScreenshotAiInput request, long epoch, CancellationToken token)

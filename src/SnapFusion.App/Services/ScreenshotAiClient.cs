@@ -13,6 +13,7 @@ internal enum ScreenshotAiTask { DefectDraft, Compare, Translate, Table }
 /// <summary>Only confirmed final-composition PNGs or explicitly selected OCR text are valid here.</summary>
 internal sealed record ScreenshotAiInput(ScreenshotAiTask Task, byte[]? CurrentPng = null, byte[]? BeforePng = null, string? Text = null)
 {
+    internal TranslationTarget Target { get; init; }
     public override string ToString() => $"Screenshot AI input ({Task})";
 }
 

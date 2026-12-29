@@ -1,4 +1,4 @@
-param([string]$Version, [switch]$PublicRelease, [switch]$Installer)
+param([string]$Version, [switch]$PublicRelease, [switch]$Installer, [string[]]$DeltaFromVersion = @())
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -64,6 +64,17 @@ try {
     }
     Compress-Archive -Path (Join-Path $packageRoot '*') -DestinationPath $zipPath
     Get-FileHash -LiteralPath $zipPath -Algorithm SHA256
+    foreach ($baseVersion in $DeltaFromVersion) {
+        if ($baseVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid delta source version.' }
+        $baseDirectory = Join-Path $projectRoot "artifacts/packages/SnapFusion-$baseVersion-win-x64"
+        $delta = Join-Path $projectRoot "artifacts/packages/$packageName.from-$baseVersion.sfd"
+        if (-not (Test-Path -LiteralPath $baseDirectory -PathType Container)) { throw "Missing unpacked base: $baseDirectory" }
+        if (Test-Path -LiteralPath "$delta.sha256") { throw 'Delta checksum already exists.' }
+        & (Join-Path $env:DOTNET_ROOT 'dotnet.exe') run --project tools/SnapFusion.DeltaBuilder -c Release -- $baseVersion $baseDirectory $Version $zipPath
+        if ($LASTEXITCODE -ne 0) { throw 'Delta creation or byte-for-byte ZIP verification failed.' }
+        $digest = (Get-FileHash -LiteralPath $delta -Algorithm SHA256).Hash.ToLowerInvariant()
+        [IO.File]::WriteAllText("$delta.sha256", "$digest  $([IO.Path]::GetFileName($delta))`n")
+    }
     if ($Installer) {
         # The ZIP stays the in-app updater asset; the setup.exe is the download for people.
         & (Join-Path $PSScriptRoot 'Build-Installer.ps1') -Version $Version -PackageRoot $packageRoot -OutputDirectory (Join-Path $projectRoot 'artifacts/packages')

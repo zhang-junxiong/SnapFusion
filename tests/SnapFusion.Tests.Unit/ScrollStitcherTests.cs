@@ -387,6 +387,56 @@ public sealed class ScrollStitcherTests
         AssertFrame(first, stitcher.Export());
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(18, false)]
+    [InlineData(18, true)]
+    public void TrackingExtendsBothEndsWithoutDuplicatingBodyOrEdges(int fixedRows, bool detect)
+    {
+        var page = Pattern(176,950);
+        var head = Pattern(176, fixedRows, 55);
+        var foot = Pattern(176, fixedRows, 101);
+        ScrollFrame View(int start, int height = 192) =>
+            Join(head, Slice(page,start,height - 2 * fixedRows), foot);
+        var stitcher = new ScrollStitcher(View(275), detect ? null :
+            new ScrollOptions { FixedHeaderRows=fixedRows, FixedFooterRows=fixedRows });
+        ScrollAppendResult Track(int row) => stitcher.TrackViewport(View(row), TestContext.Current.CancellationToken);
+        Assert.Equal(ScrollAppendStatus.Prepended, Track(223).Status);
+        var old = Track(275);
+        Assert.Equal(ScrollAppendStatus.Revisited, old.Status);
+        Assert.Equal(2,old.AcceptedFrames); Assert.Equal(52,old.ViewTop);
+        Assert.Equal(ScrollAppendStatus.Appended,Track(327).Status);
+        Assert.Equal(ScrollAppendStatus.Appended,Track(379).Status);
+        Assert.Equal(ScrollAppendStatus.Revisited,Track(327).Status);
+        var last = Track(431);
+        Assert.Equal(52,last.AddedRows); Assert.Equal(5,last.AcceptedFrames);
+        Assert.Equal(View(223,400).Bgra32,stitcher.Export().Bgra32);
+        Assert.Equal(ScrollAppendStatus.Reverted,stitcher.UndoLastAppend().Status);
+        Assert.Equal(View(223,348).Bgra32,stitcher.Export().Bgra32);
+        Assert.Equal(ScrollAppendStatus.Reverted,stitcher.UndoLastAppend().Status);
+        Assert.Equal(View(223,296).Bgra32,stitcher.Export().Bgra32);
+        stitcher.UndoLastAppend();
+        stitcher.UndoLastAppend();
+        Assert.Equal(View(275).Bgra32,stitcher.Export().Bgra32);
+        Assert.False(stitcher.CanUndo);
+    }
+
+    [Fact]
+    public void RevisitChecksPreviouslyStoredContentOutsideTheMostRecentFrame()
+    {
+        var page=Pattern(95,500);
+        var s=new ScrollStitcher(Slice(page,30,120),new() { FixedHeaderRows=0, FixedFooterRows=0 });
+        var ct=TestContext.Current.CancellationToken;
+        Assert.Equal(ScrollAppendStatus.Appended, s.TrackViewport(Slice(page,100,120),ct).Status);
+        var changed=Slice(page,60,120);
+        changed.Bgra32[15] ^= 0x3c;
+        Assert.Equal(ScrollAppendStatus.DynamicContent,s.TrackViewport(changed,ct).Status);
+        Assert.Equal(Slice(page,30,190).Bgra32,s.Export().Bgra32);
+        Assert.Equal(ScrollAppendStatus.Revisited,s.TrackViewport(Slice(page,60,120),ct).Status);
+        Assert.Equal(ScrollAppendStatus.Prepended,s.TrackViewport(Slice(page,0,120),ct).Status);
+        Assert.Equal(Slice(page,0,220).Bgra32,s.Export().Bgra32);
+    }
+
     private static ScrollAppendResult Append(ScrollStitcher stitcher, ScrollFrame frame) => stitcher.Append(frame, TestContext.Current.CancellationToken);
     private static ScrollOptions ExplicitEdges(int header = 0, int footer = 0) => new() { FixedHeaderRows = header, FixedFooterRows = footer };
     private static void AssertFrame(ScrollFrame expected, ScrollFrame actual)

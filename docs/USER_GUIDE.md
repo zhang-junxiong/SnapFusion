@@ -1,6 +1,6 @@
 # SnapFusion 使用说明
 
-## ux.21 开发版入口
+## ux.21 预览版入口
 
 | 要做的事 | 操作 | 需要留意 |
 |---|---|---|
@@ -17,7 +17,9 @@
 
 完整离线 ZIP 自带运行时。名称含 `-lite` 的 ZIP 需要预先安装 .NET 10 Desktop Runtime x64，同样包含离线识别组件。轻量版使用应用内更新会切换到完整离线包。
 
-**ux.20 预览版**　滚轮选区、精确尺寸、框选提字、贴图回写、本机翻译、双向长截图和增量更新操作见[随包指南](PUBLIC_USER_GUIDE.md)与[变更说明](reports/ux20-release-notes.md)。下列早期版本的验收范围仅适用于对应版本。
+[下载 ux.21](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.21) · [随包指南](PUBLIC_USER_GUIDE.md) · [本版变更与限制](reports/ux21-release-notes.md) · [ux.20 变更说明](reports/ux20-release-notes.md)
+
+下列早期版本的验收范围仅适用于对应版本。
 
 下文保留 2026-11-20 的基础体验说明。1.0.0 包内指南保持原样。当时的验收范围与待验项见[精修实施报告](reports/UX-Polish-Implementation-2026-11-19.md)。侧栏在同一主窗口切换工作台、屏幕录制、历史、贴图、工具箱、软件更新和设置；切页保留正在编辑的图片、标注和未保存设置。
 

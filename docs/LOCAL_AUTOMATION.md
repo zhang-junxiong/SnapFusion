@@ -1,6 +1,6 @@
 # 本地自动化
 
-适用于 Windows x64 的 SnapFusion 1.0.2-ux.21 候选包。程序目录中的 `SnapFusion.Cli.exe` 支持单次命令和 MCP 标准输入输出，不监听网络端口。使用前请阅读权限范围。
+适用于 Windows x64 的 SnapFusion 1.0.2-ux.21 预览版。程序目录中的 `SnapFusion.Cli.exe` 支持单次命令和 MCP 标准输入输出，不监听网络端口。使用前请阅读权限范围。
 
 ## 首次授权
 

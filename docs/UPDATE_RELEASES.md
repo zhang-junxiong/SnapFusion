@@ -6,6 +6,16 @@
 
 应用在“软件更新”页面由用户手动发起检查，读取公开 GitHub Releases。普通源码提交不会生成可下载版本；应先完成构建、测试、打包与验包，再发布一个新版本。没有自动触发的收费 CI，也不使用用户令牌访问公开下载。
 
+## ux.21 预览版
+
+本次发布使用已完成桌面验收的 `1.0.2-ux.21+local` 构建。构建早于源码提交，清单中的 head 是构建时的 Git 基线，exactCommit 为空。发布前将清单的 669 个输入文件与[对应源码快照 3543c11](https://github.com/zhang-junxiong/SnapFusion/tree/3543c1120e8673192738c271d10fa99406bd4206) 逐项核对，除文本换行符外无差异。[发布页](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.21) · [本版变更与验证范围](reports/ux21-release-notes.md)
+
+- 完整 ZIP 的 SHA-256 为 `fa2e90c8556f09d95687d61ca8e25a8cb46375196a5529c9f359f67bf35592e8`。从 ux.20 可通过 .sfd 还原完整 ZIP，ux.19 使用完整下载。
+- [SHA256SUMS](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.21/SHA256SUMS) 覆盖安装版、两种 ZIP、增量文件、各自的摘要文件、[发布清单](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.21/SnapFusion-1.0.2-ux.21-win-x64.release.json)与 [SPDX 组件清单](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.21/SnapFusion-1.0.2-ux.21-win-x64.spdx.json)。
+- 本版没有 Windows 代码签名、分离签名或 GitHub 构建证明。请按[查验说明](WINDOWS_RELEASE_INTEGRITY.md)核对。仅在运行器上手动构建的对应文件可获得相应的 GitHub 证明。
+
+## ux.20 预览版
+
 ux.20 使用已通过验收的构建，应用的产品版本为 `1.0.2-ux.20+local`，对应[本次源码快照](https://github.com/zhang-junxiong/SnapFusion/tree/29c348f84a304e5243e2f31bc63616b3a826daa0)。便携 ZIP 的 SHA-256 为 `896b8e5276570a1403534ba980a183d6f1aac37bd1f745267f7151e9b6f41d74`。参见[版本说明与验证范围](reports/ux20-release-notes.md)。
 
 ## 发布步骤
@@ -59,12 +69,14 @@ ux.20 使用已通过验收的构建，应用的产品版本为 `1.0.2-ux.20+loc
 下面的示例仅在本地构建。前提是曾保留相应旧版的完整打包目录，例如 `artifacts/packages/SnapFusion-1.0.2-ux.20-win-x64`。版本号按实际情况调整。
 
 ```powershell
-./scripts/Publish.ps1 -Version '1.0.2-ux.21' -PublicRelease -Installer -DeltaFromVersion '1.0.2-ux.20'
+./scripts/Publish.ps1 -Version '1.0.2-ux.21' -PublicRelease -Installer -IncludeLite -DeltaFromVersion '1.0.2-ux.20'
 ```
 
 `SnapFusion.DeltaBuilder` 逐一比较本机旧文件压缩后的字节与新 ZIP。能精确复现的片段在清单中登记路径和摘要，其他内容原样放入 .sfd。生成器使用客户端同一重建代码，还原验证整个 ZIP 的 SHA-256，验证通过才提交增量文件。压缩算法或运行时变化可能降低复用率。增量包不会覆盖旧程序，也不能直接运行。
 
 使用原发布脚本时，可通过 `-DeltaPath` 额外指定生成的 .sfd 路径。每份增量带独立 .sha256，须和对应完整 ZIP 一起核验。未指定时仍按原有资产集合发布。不要把增量文件重命名为 ZIP。
+
+发布包含轻量版和组件清单的完整附件集时，先运行 `Test-ReleaseInventory.ps1` 验证 `-release` 目录。原发布脚本只处理主包、安装版及增量等基础附件。完整发布应先创建 GitHub 草稿，上传该目录中的全部文件，逐个核对远端文件名、大小及 SHA-256 后再公开。
 
 客户端只在用户点击更新后下载，优先使用已验证缓存。完整 ZIP 的发布摘要仍是最终核对依据。增量下载失败、旧文件不符或还原结果不一致时，清理临时文件并改用完整下载。用户主动取消会停止更新。校验完成后沿用原有解包、版本检查和回滚。
 

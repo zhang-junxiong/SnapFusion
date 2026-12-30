@@ -6,18 +6,18 @@ SnapFusion 是面向 Windows 的本地截图与图像工具，使用 .NET 10、C
 
 [使用指南](docs/USER_GUIDE.md) · [需求入口](docs/00_START_HERE.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [ux.18 界面与交互](docs/reports/ux18-ui.md) · [下载预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases)
 
-> [下载 1.0.2-ux.20 预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.20)。本版修复了扩选时可能跳回原位的问题，支持滚轮选区、精确尺寸、框选提字、贴图原位更新、双语翻译和双向长截图。参见[操作入口](docs/PUBLIC_USER_GUIDE.md)和[本版变更与已知限制](docs/reports/ux20-release-notes.md)。Windows 11 已做本机验证，多屏混合 DPI、HDR 和远程桌面仍需进一步验证。
+## [1.0.2-ux.21 预览版](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.21)
 
-## 本地开发版
+[安装版 EXE](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.21/SnapFusion-1.0.2-ux.21-win-x64-setup.exe) · [完整离线版 ZIP](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.21/SnapFusion-1.0.2-ux.21-win-x64.zip) · [轻量版 ZIP](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.21/SnapFusion-1.0.2-ux.21-win-x64-lite.zip) · [版本说明与已知限制](docs/reports/ux21-release-notes.md)
 
-ux.21 正在本地验证。上方预览下载仍指向 ux.20。
+本版适用于 Windows x64，未做 Windows 代码签名。轻量版需要 .NET 10 Desktop Runtime x64。ux.20 用户可在「软件更新」中勾选「包含预览版本」，自动使用匹配的增量包。请核对 [SHA256SUMS](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/download/v1.0.2-ux.21/SHA256SUMS)。
 
 | 场景 | 新入口 |
 |---|---|
-| 控件边界识别、截图吸附与多图编辑 | [截图快捷键与草稿](docs/USER_GUIDE.md#ux21-开发版入口) |
+| 控件边界识别、截图吸附与多图编辑 | [截图快捷键与草稿](docs/USER_GUIDE.md#ux21-预览版入口) |
 | 错误码、打码、测试取证与前后图对比 | [工作流与隐私说明](docs/PUBLIC_USER_GUIDE.md#本版新增操作) |
 | 在专用目录处理测试截图 | [本地 CLI 和 MCP](docs/LOCAL_AUTOMATION.md) |
-| 验证来源、签名和发布组件 | [Windows 候选包校验](docs/WINDOWS_RELEASE_INTEGRITY.md) |
+| 验证来源、签名和发布组件 | [Windows 发布文件校验](docs/WINDOWS_RELEASE_INTEGRITY.md) |
 
 ## 界面预览
 

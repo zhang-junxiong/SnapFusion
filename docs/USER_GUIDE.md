@@ -1,6 +1,8 @@
 # SnapFusion 使用说明
 
-## ux.21 预览版入口
+## ux.22 预览版入口
+
+连续添加编号和荧光笔时，已有标注会保留在画面上。新马赛克生成期间只有打码区会临时变灰。复制或保存会等遮挡处理完成。
 
 | 要做的事 | 操作 | 需要留意 |
 |---|---|---|
@@ -17,7 +19,7 @@
 
 完整离线 ZIP 自带运行时。名称含 `-lite` 的 ZIP 需要预先安装 .NET 10 Desktop Runtime x64，同样包含离线识别组件。轻量版使用应用内更新会切换到完整离线包。
 
-[下载 ux.21](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.21) · [随包指南](PUBLIC_USER_GUIDE.md) · [本版变更与限制](reports/ux21-release-notes.md) · [ux.20 变更说明](reports/ux20-release-notes.md)
+[下载 ux.22](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.22) · [随包指南](PUBLIC_USER_GUIDE.md) · [本版变更与限制](reports/ux22-release-notes.md) · [ux.21 变更说明](reports/ux21-release-notes.md)
 
 下列早期版本的验收范围仅适用于对应版本。
 

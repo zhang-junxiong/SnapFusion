@@ -6,6 +6,12 @@
 
 应用在“软件更新”页面由用户手动发起检查，读取公开 GitHub Releases。普通源码提交不会生成可下载版本；应先完成构建、测试、打包与验包，再发布一个新版本。没有自动触发的收费 CI，也不使用用户令牌访问公开下载。
 
+## ux.22 预览版
+
+[下载 ux.22](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.22) · [本版变更与验证范围](reports/ux22-release-notes.md) · [构建源码 f793849](https://github.com/zhang-junxiong/SnapFusion/tree/f7938491c1141872af70bbd8f8cfd3b2400fabc1)
+
+本次从干净的源码提交构建，发布清单中的 exactCommit 与程序的产品版本一致。完整 ZIP 的 SHA-256 为 `9dfe27b2c4e69d548603552c857a609970442d37a9b3c4f01f63ab62c64de9f7`。ux.21 可使用增量更新，较早支持应用内更新的版本使用完整下载。安装器和应用均未做 Windows 代码签名。
+
 ## ux.21 预览版
 
 本次发布使用已完成桌面验收的 `1.0.2-ux.21+local` 构建。构建早于源码提交，清单中的 head 是构建时的 Git 基线，exactCommit 为空。发布前将清单的 669 个输入文件与[对应源码快照 3543c11](https://github.com/zhang-junxiong/SnapFusion/tree/3543c1120e8673192738c271d10fa99406bd4206) 逐项核对，除文本换行符外无差异。[发布页](https://github.com/zhang-junxiong/SnapFusion-Releases/releases/tag/v1.0.2-ux.21) · [本版变更与验证范围](reports/ux21-release-notes.md)

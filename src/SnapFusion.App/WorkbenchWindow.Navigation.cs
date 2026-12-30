@@ -33,9 +33,9 @@ public sealed partial class WorkbenchWindow
 
     private static string PageTitle(WorkbenchPage page) => page switch
     {
-        WorkbenchPage.History => "历史记录", WorkbenchPage.Pins => "贴图管理",
-        WorkbenchPage.Tools => "工具箱", WorkbenchPage.Settings => "偏好设置", WorkbenchPage.Recording => "屏幕录制",
-        WorkbenchPage.Updates => "软件更新", _ => "工作台"
+        WorkbenchPage.History => UiText.T("历史记录"), WorkbenchPage.Pins => UiText.T("贴图管理"),
+        WorkbenchPage.Tools => UiText.T("工具箱"), WorkbenchPage.Settings => UiText.T("偏好设置"), WorkbenchPage.Recording => UiText.T("屏幕录制"),
+        WorkbenchPage.Updates => UiText.T("软件更新"), _ => UiText.T("工作台")
     };
 
     internal void NavigateTo(WorkbenchPage page)
@@ -54,6 +54,7 @@ public sealed partial class WorkbenchWindow
     {
         if (exiting || settingsPage?.IsSaving == true) return;
         CurrentPage = page;
+        UpdateDraftEntry();
         longOcr.Visibility = page == WorkbenchPage.Home && hasLongImage ? Visibility.Visible : Visibility.Collapsed;
         foreach (var (key, content) in pages)
             content.Visibility = key == page ? Visibility.Visible : Visibility.Collapsed;
@@ -63,22 +64,22 @@ public sealed partial class WorkbenchWindow
             else button.SetCurrentValue(Control.BackgroundProperty, Brushes.Transparent);
             button.SetResourceReference(Control.ForegroundProperty, key == page ? "PrimaryBrush" : "ForegroundBrush");
             button.FontWeight = key == page ? FontWeights.SemiBold : FontWeights.Normal;
-            AutomationProperties.SetItemStatus(button, key == page ? "当前页面" : "");
+            AutomationProperties.SetItemStatus(button, key == page ? UiText.T("当前页面") : "");
         }
-        Title = "SnapFusion · " + (page == WorkbenchPage.Home ? "截图工作台" : PageTitle(page));
+        Title = "SnapFusion · " + (page == WorkbenchPage.Home ? UiText.T("截图工作台") : PageTitle(page));
         refreshShell?.Invoke();
     }
 
     private FrameworkElement BuildToolbox(WrapPanel tools)
     {
         var content = new StackPanel { Margin = new Thickness(20, 16, 8, 12) };
-        content.Children.Add(UiLayout.PageTitle("工具箱"));
+        content.Children.Add(UiLayout.PageTitle(UiText.T("工具箱")));
         PrepareTiles(tools);
         content.Children.Add(tools);
         var assistant = new StackPanel { Margin = new Thickness(12, 8, 12, 10) };
         var expand = new Expander
         {
-            Header = "截图助手 · 草稿、对比、翻译、表格", Content = assistant,
+            Header = UiText.T("截图助手 · 草稿、对比、翻译、表格"), Content = assistant,
             Margin = new Thickness(0, 0, 12, 0)
         };
         expand.Expanded += (_, _) => assistant.Dispatcher.InvokeAsync(() => assistant.BringIntoView(),
@@ -95,24 +96,35 @@ public sealed partial class WorkbenchWindow
         assistant.Children.Add(actions);
         var scroll = new ScrollViewer { Content = content, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        scroll.SizeChanged+=(_,e)=>
+        {
+            if(!e.HeightChanged)return;
+            bool compact=e.NewSize.Height<430;
+            foreach(var tile in tools.Children.OfType<Button>())
+            {
+                tile.MinHeight=compact?68:94;
+                tile.Padding=compact?new Thickness(10,5,10,5):new Thickness(14,10,14,10);
+                tile.Margin=new Thickness(0,0,12,compact?6:12);
+            }
+        };
         return scroll;
     }
 
     private FrameworkElement BuildRecordingPage()
     {
         var body = new StackPanel { Margin = new Thickness(20, 16, 8, 12) };
-        body.Children.Add(UiLayout.PageTitle("屏幕录制"));
-        var hint = UiLayout.Caption("选择录制范围，再设置帧率和尺寸。录制期间仍可截图。");
+        body.Children.Add(UiLayout.PageTitle(UiText.T("屏幕录制")));
+        var hint = UiLayout.Caption(UiText.T("选择录制范围，再设置帧率和尺寸。录制期间仍可截图。"));
         hint.Margin = new Thickness(0, 6, 0, 0);
         body.Children.Add(hint);
         var choices = new WrapPanel();
         PrepareTiles(choices);
-        AddToolCard(choices, "录制区域…", "录制区域", "拖动选择桌面上的一块区域", "capture", () => StartRecordingAsync(false));
-        AddToolCard(choices, "录制窗口…", "录制窗口", "选择一个窗口作为录制目标", "window", () => StartRecordingAsync(true));
+        AddToolCard(choices, UiText.T("录制区域…"), UiText.T("录制区域"), UiText.T("拖动选择桌面上的一块区域"), "capture", () => StartRecordingAsync(false));
+        AddToolCard(choices, UiText.T("录制窗口…"), UiText.T("录制窗口"), UiText.T("选择一个窗口作为录制目标"), "window", () => StartRecordingAsync(true));
         body.Children.Add(choices);
         var recovery = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
         AddButton(recovery, "录制恢复…", () => { OpenRecording(null); return Task.CompletedTask; });
-        var recoverHint = UiLayout.Caption("查看本机暂存的录制，继续导出 GIF 或 MP4。");
+        var recoverHint = UiLayout.Caption(UiText.T("查看本机暂存的录制，继续导出 GIF 或 MP4。"));
         recoverHint.VerticalAlignment = VerticalAlignment.Center;
         recoverHint.Margin = new Thickness(4, 0, 0, 4);
         recovery.Children.Add(recoverHint);

@@ -99,6 +99,24 @@ public sealed class CaptureGeometryTests
         Assert.Throws<ArgumentOutOfRangeException>(() => frame.Crop(new PixelRect(-3, -2, 1, 1)));
     }
 
+    [Theory]
+    [InlineData(0, 0, 640, 480, 0)]
+    [InlineData(0, 15, 640, 300, 0)]
+    [InlineData(0, 15, 640, 300, 12)]
+    [InlineData(30, 40, 600, 400, 16)]
+    public void LargeCropsCopyEveryChannelWithoutIncludingAdjacentRowsOrPadding(int x,int y,int width,int height,int padding)
+    {
+        int stride=640*4+padding;
+        var data=new byte[480*stride];
+        new Random(712).NextBytes(data);
+        var frame=new CaptureFrame(new(-640,-90),640,480,stride,data);
+        var crop=frame.Crop(new(-640+x,-90+y,width,height));
+        Assert.NotSame(data,crop.Bgra32);
+        Assert.Equal(width*height*4,crop.Bgra32.Length);
+        for(int row=0;row<height;row++)
+            Assert.True(data.AsSpan(stride*(row+y)+x*4,width*4).SequenceEqual(crop.Bgra32.AsSpan(row*width*4,width*4)));
+    }
+
     [Fact]
     public void FrameRejectsMalformedBuffersAndStrides()
     {

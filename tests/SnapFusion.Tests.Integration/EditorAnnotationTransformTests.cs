@@ -61,6 +61,21 @@ public sealed class EditorAnnotationTransformTests
             var presentation = view.Document.Presentation;
             var moveStart = new Point(item.Bounds.X + item.Bounds.Width / 2, item.Bounds.Y + item.Bounds.Height / 2);
             var moveDelta = new Vector(14, 11);
+            if (kind == AnnotationKind.Pen)
+            {
+                // The centre of this V is blank. Verify it never grabs the pen,
+                // then drag through the midpoint of the first painted segment.
+                Assert.Null(view.Document.HitTest(moveStart,4 / zoom));
+                mouse(0x0201,moveStart,1);
+                mouse(0x0200,moveStart+moveDelta,1);
+                mouse(0x0202,moveStart+moveDelta,0);
+                Assert.Equal(item.Bounds,Single(view).Bounds);
+                Assert.Equal(created,Pixels(view.Export()));
+                var a=item.Points[0];var b=item.Points[1];
+                moveStart=new Point(item.Bounds.X+(a.X+b.X)*item.Bounds.Width/2,
+                    item.Bounds.Y+(a.Y+b.Y)*item.Bounds.Height/2);
+                Assert.Equal(item.Id,view.Document.HitTest(moveStart,4 / zoom)?.Id);
+            }
             mouse(0x0201, moveStart, 1);
             mouse(0x0200, moveStart + moveDelta, 1);
             mouse(0x0202, moveStart + moveDelta, 0);

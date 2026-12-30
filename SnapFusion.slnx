@@ -1,6 +1,7 @@
 <Solution>
   <Project Path="src/SnapFusion.App/SnapFusion.App.csproj" />
   <Project Path="src/SnapFusion.Capture.Windows/SnapFusion.Capture.Windows.csproj" />
+  <Project Path="src/SnapFusion.Cli/SnapFusion.Cli.csproj" />
   <Project Path="src/SnapFusion.Compare/SnapFusion.Compare.csproj" />
   <Project Path="src/SnapFusion.Core/SnapFusion.Core.csproj" />
   <Project Path="src/SnapFusion.Editor/SnapFusion.Editor.csproj" />

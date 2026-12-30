@@ -56,7 +56,9 @@ public sealed partial class AsyncOutputTests
         window.NavigateTo(WorkbenchPage.Tools); await LayoutIdle();
         var content = window.ActivePageContent;
         Assert.True(content.ActualHeight >= ((FrameworkElement)window.Content).ActualHeight - 50);
-        Assert.Equal(4, Buttons(content).Count(button => button.IsVisible));
+        string[] expected=["文字与二维码","屏幕取色","图片对比","问题附件","截图工作流"];
+        Assert.Equal(expected.Order(),Buttons(content).Where(button=>button.IsVisible)
+            .Select(button=>AutomationProperties.GetName(button)).Order());
         Assert.DoesNotContain(Buttons(content), button => Equals(button.Content, "当前屏幕") || Equals(button.Content, "文件贴图…") || Equals(button.Content, "退出"));
         Assert.False(EditableChoice(window).IsVisible);
     });

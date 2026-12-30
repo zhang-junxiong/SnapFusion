@@ -1,0 +1,55 @@
+name: Build and attest a Windows candidate
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  candidate:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build from the checked-out revision
+        shell: pwsh
+        run: |
+          ./scripts/Bootstrap.ps1
+          ./scripts/Build.ps1
+          & ./.tools/dotnet/dotnet.exe test tests/SnapFusion.Tests.Unit -c Release --no-build
+          if ($LASTEXITCODE) { throw 'Unit tests failed' }
+          $compiler = @($env:INNO_SETUP_ISCC, "$env:LOCALAPPDATA/Programs/Inno Setup 6/ISCC.exe", "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe",
+            "${env:ProgramFiles}/Inno Setup 6/ISCC.exe", "$env:LOCALAPPDATA/Programs/Inno Setup 7/ISCC.exe",
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+          if (!$compiler) { Write-Warning "Inno Setup unavailable. Only ZIPs and their metadata will be built and attested." }
+          ./scripts/Publish.ps1 -PublicRelease -IncludeLite -Installer:([bool]$compiler)
+          $folders = @(Get-ChildItem artifacts/packages -Directory -Filter '*-release')
+          if ($folders.Count -ne 1) { throw 'Expected one release inventory' }
+          $dir = $folders[0].FullName
+          $manifest = Get-ChildItem -LiteralPath $dir -Filter '*.release.json' | Get-Content -Raw | ConvertFrom-Json
+          if ($manifest.source.modified -or $manifest.source.exactCommit -ne $env:GITHUB_SHA) { throw 'Unexpected source revision' }
+          ./scripts/Test-ReleaseInventory.ps1 -Directory $dir
+          "folder=$dir" >> $env:GITHUB_OUTPUT
+          "sbom=$((Get-ChildItem -LiteralPath $dir -Filter '*.spdx.json').FullName)" >> $env:GITHUB_OUTPUT
+        id: build
+      - name: Attest the release files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-checksums: '${{ steps.build.outputs.folder }}/SHA256SUMS'
+      - name: Attest the component inventory
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: '${{ steps.build.outputs.folder }}/*.zip'
+          sbom-path: '${{ steps.build.outputs.sbom }}'
+      - name: Keep the candidate for desktop validation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: SnapFusion-windows-candidate
+          path: '${{ steps.build.outputs.folder }}'
+          if-no-files-found: error
+          compression-level: 0

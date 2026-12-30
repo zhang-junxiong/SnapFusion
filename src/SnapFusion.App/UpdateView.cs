@@ -10,13 +10,13 @@ namespace SnapFusion.App;
 
 public sealed class UpdateView : UserControl
 {
-    private readonly Button check = new() { Content = "检查更新" };
-    private readonly Button update = new() { Content = "更新并重启", IsEnabled = false };
-    private readonly Button cancel = new() { Content = "取消", Visibility = Visibility.Collapsed };
-    private readonly TextBlock status = new() { Text = "尚未检查更新。", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 12) };
+    private readonly Button check = new() { Content = UiText.T("检查更新") };
+    private readonly Button update = new() { Content = UiText.T("更新并重启"), IsEnabled = false };
+    private readonly Button cancel = new() { Content = UiText.T("取消"), Visibility = Visibility.Collapsed };
+    private readonly TextBlock status = new() { Text = UiText.T("尚未检查更新。"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 12) };
     private readonly TextBlock notes = new() { TextWrapping = TextWrapping.Wrap };
     private readonly ProgressBar progress = new() { Height = 5, Minimum = 0, Maximum = 1, Visibility = Visibility.Collapsed };
-    private readonly CheckBox previews = new() { Content = "包含预览版本", Margin = new Thickness(0, 14, 0, 18) };
+    private readonly CheckBox previews = new() { Content = UiText.T("包含预览版本"), Margin = new Thickness(0, 14, 0, 18) };
     private readonly string directory;
     private readonly Func<GitHubUpdateClient> createClient;
     private readonly Func<string, UpdatePackage, CancellationToken, Task<string?>> install;
@@ -38,7 +38,7 @@ public sealed class UpdateView : UserControl
         directory = Path.Combine(dataDirectory, "updates");
         previews.IsChecked = UpdateVersion.Parse(currentVersion)?.Prerelease.Length > 0;
         var body = new StackPanel { Margin = new Thickness(20, 16, 20, 10), MaxWidth = 820 };
-        var title = UiLayout.PageTitle("软件更新");
+        var title = UiLayout.PageTitle(UiText.T("软件更新"));
         title.Margin = new Thickness(0, 0, 0, 14);
         body.Children.Add(title);
         var panel = new StackPanel();
@@ -58,14 +58,14 @@ public sealed class UpdateView : UserControl
             AutomationProperties.SetName(button, (string)button.Content); actions.Children.Add(button);
         }
         EmphasizeAvailableAction();
-        AutomationProperties.SetName(progress, "更新下载进度");
+        AutomationProperties.SetName(progress, UiText.T("更新下载进度"));
         panel.Children.Add(actions); panel.Children.Add(progress); panel.Children.Add(status);
         status.Margin = new Thickness(0, 6, 0, 0);
         body.Children.Add(UiLayout.Card(panel));
         var hint = UiLayout.Caption("点击“更新并重启”后，程序会下载、校验更新并从原位置重启。设置和截图历史会保留。");
         hint.Margin = new Thickness(0, 10, 0, 14);
         body.Children.Add(hint);
-        var release = new Button { Content = "查看 GitHub 发布页", HorizontalAlignment = HorizontalAlignment.Left,
+        var release = new Button { Content = UiText.T("查看 GitHub 发布页"), HorizontalAlignment = HorizontalAlignment.Left,
             Style = UiTheme.Style("GhostButton"), Margin = new Thickness(0, 0, 0, 8) };
         release.Click += (_, _) =>
         {
@@ -106,10 +106,10 @@ public sealed class UpdateView : UserControl
 
     private async Task CheckAsync(GitHubUpdateClient client, CancellationToken token)
     {
-        package = null; notes.Text = ""; status.Text = "正在检查 GitHub Release…";
+        package = null; notes.Text = ""; status.Text = UiText.T("正在检查 GitHub Release…");
         package = await client.CheckAsync(currentVersion, previews.IsChecked == true, token);
         if (!string.Equals(downloadedHash, package?.Sha256, StringComparison.OrdinalIgnoreCase)) ForgetDownload();
-        status.Text = package is null ? "当前已是所选更新通道的最新版本。" :
+        status.Text = package is null ? UiText.T("当前已是所选更新通道的最新版本。") :
             $"发现{(package.IsPrerelease ? "预览" : "正式")}版本 {package.Version} · {package.Size / 1048576d:F1} MiB";
         if (package?.Delta is { } delta)
             status.Text += $" · 可用增量 {delta.Size / 1048576d:F1} MiB，失败自动改用完整包";

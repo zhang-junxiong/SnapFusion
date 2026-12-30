@@ -15,6 +15,7 @@ public sealed record AppSettings
     public uint CaptureKey { get; init; } = 0x41;
     public TrayCaptureMode? TrayCapture { get; init; }
     public bool IncludeWindowBorders { get; init; }
+    public bool SnapToEdges { get; init; }
     public int WindowShadowLeft { get; init; }
     public int WindowShadowTop { get; init; }
     public int WindowShadowRight { get; init; }
@@ -48,6 +49,7 @@ public sealed record AppSettings
     public bool StartupEnabled { get; init; }
     public bool SourceAppEnabled { get; init; }
     public bool AutoNumberFiles { get; init; }
+    public string Language { get; init; } = "zh-CN";
     public string Theme { get; init; } = "Light";
     public string? QuickAnnotationColor { get; init; }
     public double? QuickAnnotationWidth { get; init; }
@@ -55,6 +57,7 @@ public sealed record AppSettings
 
     public void Validate()
     {
+        if (Language is not ("zh-CN" or "zh-TW" or "en-US")) throw new InvalidDataException("不支持的界面语言。");
         if (TrayCapture is { } mode && !Enum.IsDefined(mode)) throw new InvalidDataException("托盘截图方式无效。");
         if (SchemaVersion != CurrentSchemaVersion) throw new InvalidDataException("不支持的配置版本。");
         if (MagnifierScale is < 2 or > 16) throw new InvalidDataException("放大镜倍率应为 2–16。");

@@ -21,7 +21,7 @@ using SnapFusion.Editor;
 
 namespace SnapFusion.App;
 
-public enum InlineEditOutcomeKind { Cancelled, Advanced, Copied, Pinned, Saved }
+public enum InlineEditOutcomeKind { Cancelled, Advanced, Copied, Pinned, Saved, Workflow }
 
 public sealed record InlineEditOutcome(InlineEditOutcomeKind Kind, BitmapSource? Composed, string Message, PixelPoint? Origin = null,
     BitmapSource? Original = null, AnnotationDocument? Document = null, Guid? SessionId = null);
@@ -153,7 +153,7 @@ public sealed partial class QuickEditWindow : Window
     private readonly Button deleteButton;
     private readonly WrapPanel propertyStrip;
     private readonly Border propertyBand;
-    private readonly TextBlock colorLabel = new() { Text = "颜色", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
+    private readonly TextBlock colorLabel = new() { Text = UiText.T("颜色"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) };
     private readonly StackPanel palettePanel = new() { Orientation = Orientation.Horizontal };
     private readonly Dictionary<string, (Button Button, Border Ring)> colorSwatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Button customColorButton;
@@ -171,10 +171,10 @@ public sealed partial class QuickEditWindow : Window
         Text = DefaultColor, MaxLength = 7, Margin = new Thickness(4, 0, 4, 0), VerticalContentAlignment = VerticalAlignment.Center,
         Visibility = Visibility.Collapsed
     };
-    private readonly TextBlock fontSizeLabel = new() { Text = "字号", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
-    private readonly TextBlock fontFamilyLabel = new() { Text = "字体", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+    private readonly TextBlock fontSizeLabel = new() { Text = UiText.T("字号"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
+    private readonly TextBlock fontFamilyLabel = new() { Text = UiText.T("字体"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 2, 0) };
     private readonly TextBlock rangeLabel = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
-    private readonly TextBlock thicknessLabel = new() { Text = "线宽", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
+    private readonly TextBlock thicknessLabel = new() { Text = UiText.T("线宽"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 2, 0) };
     private readonly Dictionary<InlineTool, Button> toolButtons = [];
     private readonly Border toolbar;
     private readonly double preferredToolbarWidth;
@@ -279,8 +279,8 @@ public sealed partial class QuickEditWindow : Window
         gripBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
         gripBorder.AppendChild(gripVisual);
         toolbarGrip.Template = new ControlTemplate(typeof(Thumb)) { VisualTree = gripBorder };
-        toolbarGrip.ToolTip = "拖动工具栏，移开遮挡内容";
-        AutomationProperties.SetName(toolbarGrip, "移动快捷工具栏");
+        toolbarGrip.ToolTip = UiText.T("拖动工具栏，移开遮挡内容");
+        AutomationProperties.SetName(toolbarGrip, UiText.T("移动快捷工具栏"));
         toolbarGrip.DragDelta += (_, args) =>
         {
             if (IsOutputPending || finished) return;
@@ -300,39 +300,39 @@ public sealed partial class QuickEditWindow : Window
         }
         foreach (var (kind, name, icon) in DrawingTools)
         {
-            var toolButton = ToolbarButton(name, icon, () => SelectTool(kind));
+            var toolButton = ToolbarButton(UiText.T(name), icon, () => SelectTool(kind));
             if (kind == InlineTool.Select)
             {
-                const string help = "移动（V）：拖动空白处移动选区，拖动标注移动对象";
+                string help = UiText.T("移动（V）：拖动空白处移动选区，拖动标注移动对象");
                 toolButton.ToolTip = help;
                 AutomationProperties.SetHelpText(toolButton, help);
             }
             toolButtons[kind] = toolButton;
             tools.Children.Add(toolButton);
         }
-        moreToolsButton = ToolbarButton("更多标注工具", "settings", ToggleToolMenu);
-        moreToolsButton.ToolTip = "选择工具或固定到工具栏";
+        moreToolsButton = ToolbarButton(UiText.T("更多标注工具"), "settings", ToggleToolMenu);
+        moreToolsButton.ToolTip = UiText.T("选择工具或固定到工具栏");
         tools.Children.Add(moreToolsButton);
         outputButtons.Add(moreToolsButton);
         LoadPinnedTools(services.InitialPinnedTools);
         var historyTools = AddGroup();
-        var rangeButton = ToolbarButton("调整范围", "crop", () => SelectTool(InlineTool.Range));
+        var rangeButton = ToolbarButton(UiText.T("调整范围"), "crop", () => SelectTool(InlineTool.Range));
         toolButtons.Add(InlineTool.Range, rangeButton);
         historyTools.Children.Add(rangeButton);
-        undoButton = ToolbarButton("撤销", "undo", Undo);
-        redoButton = ToolbarButton("重做", "redo", Redo);
+        undoButton = ToolbarButton(UiText.T("撤销"), "undo", Undo);
+        redoButton = ToolbarButton(UiText.T("重做"), "redo", Redo);
         historyTools.Children.Add(undoButton);
         historyTools.Children.Add(redoButton);
-        deleteButton = ToolbarButton("删除对象", "trash", () => DeleteSelected());
-        deleteButton.ToolTip = "删除选中的标注（Delete）";
+        deleteButton = ToolbarButton(UiText.T("删除对象"), "trash", () => DeleteSelected());
+        deleteButton.ToolTip = UiText.T("删除选中的标注（Delete）");
         UiTheme.SetThemeBrush(deleteButton, Control.ForegroundProperty, "DangerBrush", Colors.Firebrick);
-        var pinButton = ToolbarButton("贴图", "pin", () => _ = PinAsync());
-        var copyButton = ToolbarButton("复制", "copy", () => _ = CopyAsync());
+        var pinButton = ToolbarButton(UiText.T("贴图"), "pin", () => _ = PinAsync());
+        var copyButton = ToolbarButton(UiText.T("复制"), "copy", () => _ = CopyAsync());
         UiTheme.SetThemeBrush(copyButton, Control.ForegroundProperty, "PrimaryBrush", Colors.DodgerBlue);
-        var saveButton = ToolbarButton("保存…", "save", () => _ = SaveAsync());
-        var advancedButton = ToolbarButton("高级编辑", "edit", () => _ = OpenAdvancedAsync());
-        var closeButton = ToolbarButton("关闭", "close", CancelSession);
-        closeButton.ToolTip = "放弃并关闭截图";
+        var saveButton = ToolbarButton(UiText.T("保存…"), "save", () => _ = SaveAsync());
+        var advancedButton = ToolbarButton(UiText.T("高级编辑"), "edit", () => _ = OpenAdvancedAsync());
+        var closeButton = ToolbarButton(UiText.T("关闭"), "close", CancelSession);
+        closeButton.ToolTip = UiText.T("放弃并关闭截图");
         var primaryDivider = new Border { Width = 1, Height = 16, Margin = new Thickness(6, 0, 6, 0) };
         primaryDivider.SetResourceReference(Border.BackgroundProperty, "BorderBrush");
         primaryActions.Children.Add(primaryDivider);
@@ -344,17 +344,17 @@ public sealed partial class QuickEditWindow : Window
         outputButtons.AddRange([pinButton, copyButton, saveButton, advancedButton]);
         var utility = AddGroup();
         utility.Children.Add(advancedButton);
-        var recognitionEntry = ToolbarButton("识别", "scan", () => { CloseToolMenu(); EnterRecognition(); });
-        recognitionEntry.Content = new TextBlock { Text = "识别", FontSize = 11 };
-        recognitionEntry.ToolTip = "从当前选区提取文字或识别二维码";
+        var recognitionEntry = ToolbarButton(UiText.T("识别"), "scan", () => { CloseToolMenu(); EnterRecognition(); });
+        recognitionEntry.Content = new TextBlock { Text = UiText.T("识别"), FontSize = 11 };
+        recognitionEntry.ToolTip = UiText.T("从当前选区提取文字或识别二维码");
         utility.Children.Add(recognitionEntry); outputButtons.Add(recognitionEntry);
-        pinButton.ToolTip = "贴图（Ctrl+T）";
-        copyButton.ToolTip = "复制（Enter / Ctrl+C）";
-        saveButton.ToolTip = "保存（Ctrl+S）";
-        undoButton.ToolTip = "撤销（Ctrl+Z）";
-        redoButton.ToolTip = "重做（Ctrl+Y）";
-        advancedButton.ToolTip = "高级编辑 · 裁剪、旋转与更多工具";
-        toolButtons[InlineTool.Range].ToolTip = "调整选区（R）· 输入精确尺寸（Ctrl+R）· 保留冻结画面和标注";
+        pinButton.ToolTip = UiText.T("贴图（Ctrl+T）");
+        copyButton.ToolTip = UiText.T("复制（Enter / Ctrl+C）");
+        saveButton.ToolTip = UiText.T("保存（Ctrl+S）");
+        undoButton.ToolTip = UiText.T("撤销（Ctrl+Z）");
+        redoButton.ToolTip = UiText.T("重做（Ctrl+Y）");
+        advancedButton.ToolTip = UiText.T("高级编辑 · 裁剪、旋转与更多工具");
+        toolButtons[InlineTool.Range].ToolTip = UiText.T("调整选区（R）· 输入精确尺寸（Ctrl+R）· 保留冻结画面和标注");
 
         foreach (var (name, color) in Palette)
         {
@@ -378,7 +378,7 @@ public sealed partial class QuickEditWindow : Window
             palettePanel.Children.Add(swatch);
         }
         UpdateColorSwatches();
-        customColorButton = ToolbarButton("自定义颜色", "palette", () =>
+        customColorButton = ToolbarButton(UiText.T("自定义颜色"), "palette", () =>
         {
             SetCustomColorOpen(!customColorOpen);
             if (customColorOpen) { colorBox.Focus(); colorBox.SelectAll(); }
@@ -386,22 +386,22 @@ public sealed partial class QuickEditWindow : Window
         customColorButton.Width = 28;
         customColorButton.Height = 28;
         customColorButton.Margin = new Thickness(6, 0, 1, 0);
-        customColorButton.ToolTip = "自定义颜色（十六进制）";
+        customColorButton.ToolTip = UiText.T("自定义颜色（十六进制）");
         thicknessBox = NumberCombo([1, 2, 3, 4, 6, 8, 12, 16, 24, 32], currentThickness, 62);
-        AutomationProperties.SetName(thicknessBox, "线宽");
+        AutomationProperties.SetName(thicknessBox, UiText.T("线宽"));
         fontSizeBox = NumberCombo([12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96], currentFontSize, 62);
-        AutomationProperties.SetName(fontSizeBox, "字号");
+        AutomationProperties.SetName(fontSizeBox, UiText.T("字号"));
         fontFamilyBox = PropertyCombo(150);
         foreach (var family in new[] { DefaultFontFamily, "Segoe UI", "Arial", "Consolas", "SimSun" }) fontFamilyBox.Items.Add(family);
         fontFamilyBox.Text = currentFontFamily;
-        AutomationProperties.SetName(fontFamilyBox, "字体");
+        AutomationProperties.SetName(fontFamilyBox, UiText.T("字体"));
         EnsureEditableCombo(thicknessBox);
         EnsureEditableCombo(fontSizeBox);
         EnsureEditableCombo(fontFamilyBox);
         propertyStrip = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left };
         propertyStrip.Children.Add(colorLabel);
         propertyStrip.Children.Add(palettePanel);
-        AutomationProperties.SetName(colorBox, "颜色值");
+        AutomationProperties.SetName(colorBox, UiText.T("颜色值"));
         colorBox.ToolTip = "输入 #RRGGBB，Enter 应用，Esc 取消";
         propertyStrip.Children.Add(thicknessLabel);
         propertyStrip.Children.Add(thicknessBox);
@@ -449,7 +449,7 @@ public sealed partial class QuickEditWindow : Window
                 TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 4, 0, 0)
             };
             UiTheme.SetThemeBrush(details, TextBlock.ForegroundProperty, "MutedForegroundBrush", Colors.Gray);
-            var captureInfo = ToolbarButton("截图说明", "info", () =>
+            var captureInfo = ToolbarButton(UiText.T("截图说明"), "info", () =>
             {
                 details.Visibility = details.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
                 RefreshLayout();
@@ -468,7 +468,7 @@ public sealed partial class QuickEditWindow : Window
             var warning = new TextBlock { Text = warnings, TextWrapping = TextWrapping.Wrap,
                 FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
             UiTheme.SetThemeBrush(warning, TextBlock.ForegroundProperty, "WarningBrush", Color.FromRgb(180, 83, 9));
-            AutomationProperties.SetName(warning, "截图限制提示");
+            AutomationProperties.SetName(warning, UiText.T("截图限制提示"));
             toolPanel.Children.Add(warning);
         }
         var toolbarContent = new DockPanel();
@@ -713,6 +713,7 @@ public sealed partial class QuickEditWindow : Window
             // only attaches the selected pixels after the final bounds are installed.
             new WindowInteropHelper(this).EnsureHandle();
             handleReady = QuickStartupStamp.Capture();
+            PresentationTiming.Begin(this);
             Show();
             visibleReturned = QuickStartupStamp.Capture();
             if (surfaceCloaked)
@@ -1534,9 +1535,9 @@ public sealed partial class QuickEditWindow : Window
 
     private static string ToolLabel(InlineTool kind) => kind switch
     {
-        InlineTool.Ellipse => "椭圆", InlineTool.Arrow => "箭头", InlineTool.Pen => "画笔",
-        InlineTool.Number => "编号", InlineTool.Highlighter => "荧光笔",
-        InlineTool.Text => "文字", InlineTool.Mosaic => "马赛克", _ => "矩形"
+        InlineTool.Ellipse => UiText.T("椭圆"), InlineTool.Arrow => UiText.T("箭头"), InlineTool.Pen => UiText.T("画笔"),
+        InlineTool.Number => UiText.T("编号"), InlineTool.Highlighter => UiText.T("荧光笔"),
+        InlineTool.Text => UiText.T("文字"), InlineTool.Mosaic => UiText.T("马赛克"), _ => UiText.T("矩形")
     };
 
     private static AnnotationKind AnnotationKindFor(InlineTool tool) => tool switch
@@ -2004,7 +2005,7 @@ public sealed partial class QuickEditWindow : Window
     private void UpdatePropertyStrip()
     {
         bool palette = false, thickness = false, font = false, delete = false;
-        string thicknessName = "线宽";
+        string thicknessName = UiText.T("线宽");
         switch (tool)
         {
             case InlineTool.Rectangle:
@@ -2017,7 +2018,7 @@ public sealed partial class QuickEditWindow : Window
             case InlineTool.Number:
                 palette = true; font = true; break;
             case InlineTool.Mosaic:
-                thickness = true; thicknessName = "遮挡强度"; break;
+                thickness = true; thicknessName = UiText.T("遮挡强度"); break;
             case InlineTool.Select:
                 if (Selected is { } selected)
                 {
@@ -2025,7 +2026,7 @@ public sealed partial class QuickEditWindow : Window
                     {
                         case AnnotationKind.Text:
                         case AnnotationKind.Number: palette = true; font = true; break;
-                        case AnnotationKind.Mosaic: thickness = true; thicknessName = "遮挡强度"; break;
+                        case AnnotationKind.Mosaic: thickness = true; thicknessName = UiText.T("遮挡强度"); break;
                         default: palette = true; thickness = true; break;
                     }
                     delete = true;
@@ -2403,7 +2404,7 @@ public sealed partial class QuickEditWindow : Window
     private async Task RunOperationAsync(InlineEditOutcomeKind kind, int revision, CancellationTokenSource cancellation)
     {
         var token = cancellation.Token;
-        suppressDeactivate = kind is InlineEditOutcomeKind.Saved or InlineEditOutcomeKind.Advanced;
+        suppressDeactivate = kind is InlineEditOutcomeKind.Saved or InlineEditOutcomeKind.Advanced or InlineEditOutcomeKind.Workflow;
         try
         {
             token.ThrowIfCancellationRequested();
@@ -2429,6 +2430,17 @@ public sealed partial class QuickEditWindow : Window
                     ShowNotice("编辑内容已变化，尚未输出；当前版本已保留，请重试。");
                     return;
                 }
+                if (kind == InlineEditOutcomeKind.Workflow)
+                {
+                    var workflow = WorkflowWindow.Open(this,bitmap,token);
+                    if (workflow.Completed is { } done) { Finish(kind,done); return; }
+                    token.ThrowIfCancellationRequested();
+                    if (!workflow.CopyOriginal || session.Revision!=revision)
+                    {
+                        Activate(); ShowNotice("已返回，截图和标注保留。"); return;
+                    }
+                    kind = InlineEditOutcomeKind.Copied;
+                }
                 if (kind == InlineEditOutcomeKind.Copied) await services.CopyAsync(bitmap, token);
                 else if (kind == InlineEditOutcomeKind.Pinned) await services.PinAsync(bitmap, origin, token);
                 else
@@ -2451,10 +2463,10 @@ public sealed partial class QuickEditWindow : Window
             // A completed commit takes precedence over a late cancellation request: never claim it produced no output.
             Finish(kind, kind switch
             {
-                InlineEditOutcomeKind.Copied => "已复制合成后的 PNG 与位图。",
-                InlineEditOutcomeKind.Pinned => "已贴出合成图片。",
-                InlineEditOutcomeKind.Advanced => "已送入完整编辑器，可继续修改标注。",
-                _ => "合成图片已保存。"
+                InlineEditOutcomeKind.Copied => UiText.T("已复制合成后的 PNG 与位图。"),
+                InlineEditOutcomeKind.Pinned => UiText.T("已贴出合成图片。"),
+                InlineEditOutcomeKind.Advanced => UiText.T("已送入完整编辑器，可继续修改标注。"),
+                _ => UiText.T("合成图片已保存。")
             });
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

@@ -48,8 +48,9 @@ public partial class App : Application
             catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
             Shutdown(exit); return;
         }
-        if (e.Args.Length == 2 && e.Args[0] == "--navigation-layout")
+        if (e.Args.Length == 2 && e.Args[0] is "--navigation-layout" or "--navigation-en" or "--navigation-tw")
         {
+            UiText.Initialize(e.Args[0] switch {"--navigation-en"=>"en-US","--navigation-tw"=>"zh-TW",_=>"zh-CN"});
             int exit;
             try { exit = await NavigationProbe.RunAsync(Path.GetFullPath(e.Args[1])); }
             catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
@@ -59,6 +60,20 @@ public partial class App : Application
         {
             int exit;
             try { exit = await InlineUxProbe.RunAsync(Path.GetFullPath(e.Args[1]), e.Args[0] == "--inline-ux-latency"); }
+            catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
+            Shutdown(exit); return;
+        }
+        if (e.Args.Length == 2 && e.Args[0] == "--workflow-layout")
+        {
+            int exit;
+            try { exit = await WorkflowProbe.RunAsync(Path.GetFullPath(e.Args[1])); }
+            catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
+            Shutdown(exit); return;
+        }
+        if (e.Args.Length == 2 && e.Args[0] == "--session-perf")
+        {
+            int exit;
+            try { exit = await SessionPerformanceProbe.RunAsync(Path.GetFullPath(e.Args[1])); }
             catch (Exception error) when (error is not OutOfMemoryException) { exit = 2; }
             Shutdown(exit); return;
         }
@@ -311,9 +326,10 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) => log.Write(DiagnosticEventCode.UnhandledError, args.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, args) => log.Write(DiagnosticEventCode.UnhandledError, args.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, args) => log.Write(DiagnosticEventCode.UnhandledError, args.Exception);
-        var window = new WorkbenchWindow();
+        var window = WorkbenchWindow.CreatePrimary();
         MainWindow = window;
         window.Show();
+        window.StartAutomation();
         try{activation=new InstanceActivation(InstanceActivation.CurrentPipeName,()=>Dispatcher.InvokeAsync(window.ShowWorkbench).Task);}
         catch(Exception error)when(error is IOException or UnauthorizedAccessException){log.Write(DiagnosticEventCode.UnhandledError,error);}
     }

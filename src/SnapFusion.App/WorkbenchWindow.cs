@@ -47,8 +47,8 @@ public sealed partial class WorkbenchWindow : Window
     private readonly DispatcherTimer checkpointTimer = new() { Interval = TimeSpan.FromSeconds(15) };
     private readonly Button sensitiveButton;
     private readonly Button historyPauseButton;
-    private readonly Button longOcr = new() { Content = "识别长图…", Visibility = Visibility.Collapsed, Padding = new(7, 2, 7, 2),
-        ToolTip = "整张识别或框选局部，使用当前合成图" };
+    private readonly Button longOcr = new() { Content = UiText.T("识别长图…"), Visibility = Visibility.Collapsed, Padding = new(7, 2, 7, 2),
+        ToolTip = UiText.T("整张识别或框选局部，使用当前合成图") };
     private bool hasLongImage;
     private readonly TextBlock captureHint = new() { FontSize = 12, TextAlignment = TextAlignment.Center,
         TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
@@ -56,7 +56,7 @@ public sealed partial class WorkbenchWindow : Window
     private readonly Expander moreTools = new() { Margin = new Thickness(0, 0, 0, 8) };
     private readonly CheckBox retainEditable = new()
     {
-        Content = "下次输出保留可编辑原图（被遮挡内容可恢复）", Margin = new Thickness(0, 2, 0, 2),
+        Content = UiText.T("下次输出保留可编辑原图（被遮挡内容可恢复）"), Margin = new Thickness(0, 2, 0, 2),
         ToolTip = "仅下次成功复制、保存或贴图时保存到本地历史。原图含裁剪、遮挡前内容；默认关闭。再次只存合成图会回收同条历史的可编辑原图。"
     };
     private HistoryView? historyPage;
@@ -109,6 +109,7 @@ public sealed partial class WorkbenchWindow : Window
     };
     internal void CancelCurrentOutput() => outputCancellation?.Cancel();
     private readonly TrayService? tray;
+    internal bool IsTrayRegistered => tray?.IsRegistered == true;
     private AppSettings settings;
     private BitmapSource? image;
     private EditorView? editor;
@@ -131,26 +132,36 @@ public sealed partial class WorkbenchWindow : Window
     private Button? themeButton;
     private Action? refreshShell;
 
+    internal static WorkbenchWindow CreatePrimary()
+    {
+        var dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SnapFusion");
+        var store=new AppSettingsStore(Path.Combine(dir,"config.json"));
+        var loaded=store.Load();
+        UiText.Initialize(loaded.Settings.Language);
+        return new(true,dir,new GdiCaptureProvider(),null,store,loaded);
+    }
+
     public WorkbenchWindow(bool exitOnClose = true, string? dataDirectory = null)
         : this(exitOnClose, dataDirectory, new GdiCaptureProvider()) { }
 
-    internal WorkbenchWindow(bool exitOnClose, string? dataDirectory, ICaptureProvider captureProvider, Func<PixelPoint>? captureCursor = null)
+    internal WorkbenchWindow(bool exitOnClose, string? dataDirectory, ICaptureProvider captureProvider, Func<PixelPoint>? captureCursor = null,
+        AppSettingsStore? initialStore = null, SettingsLoadResult? initialSettings = null)
     {
         this.captureProvider = captureProvider ?? throw new ArgumentNullException(nameof(captureProvider));
         this.captureCursor = captureCursor;
         this.exitOnClose = exitOnClose;
         persistenceEnabled = exitOnClose || dataDirectory is not null;
         this.dataDirectory = dataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SnapFusion");
-        settingsStore = new AppSettingsStore(Path.Combine(this.dataDirectory, "config.json"));
+        settingsStore = initialStore ?? new AppSettingsStore(Path.Combine(this.dataDirectory, "config.json"));
         diagnostics = new SafeDiagnosticsLog(Path.Combine(this.dataDirectory, "logs"));
         history = new HistoryService(Path.Combine(this.dataDirectory, "history"), diagnostics,
             message => Dispatcher.BeginInvoke(() => { if (!exiting) status.Text = message; }));
         pinSessions = new PinSessionService(Path.Combine(this.dataDirectory, "pins"), diagnostics);
         pins = new PinManager(bitmap => _ = CopyPinnedImageAsync(bitmap), bitmap => _ = SavePinnedImageAsync(bitmap), selectText: SelectPinTextAsync, edit: EditPin);
-        Title = "SnapFusion · 截图工作台";
+        Title = UiText.T("SnapFusion · 截图工作台");
         Width = 1120; Height = 820; MinWidth = 840; MinHeight = 600;
         InitializeWorkAreaSizing();
-        var loaded = settingsStore.Load(); settings = loaded.Settings;
+        var loaded = initialSettings ?? settingsStore.Load(); settings = loaded.Settings;
         if (loaded.IsReadOnly || loaded.WarningCode == "CONFIG_READ_FAILED") settings = settings with { SensitiveMode = true, HistoryEnabled = false };
         UiTheme.Apply(UiTheme.Parse(settings.Theme));
         var layout = new DockPanel();
@@ -184,28 +195,30 @@ public sealed partial class WorkbenchWindow : Window
             button.ContentTemplate = new DataTemplate { VisualTree = text };
             button.ToolTip ??= button.Content;
         }
-        CompactCaption(captureButton, "新建截图");
-        CompactCaption(regionLibraryButton, "常用选区");
-        CompactCaption(repeatRegionButton, "重截");
-        CompactCaption(openImageButton, "打开图片");
-        CompactCaption(copyButton, "复制");
-        CompactCaption(saveButton, "保存");
-        CompactCaption(pinButton, "贴图");
+        CompactCaption(captureButton, UiText.T("新建截图"));
+        CompactCaption(regionLibraryButton, UiText.T("常用选区"));
+        CompactCaption(repeatRegionButton, UiText.T("重截"));
+        CompactCaption(openImageButton, UiText.T("打开图片"));
+        CompactCaption(copyButton, UiText.T("复制"));
+        CompactCaption(saveButton, UiText.T("保存"));
+        CompactCaption(pinButton, UiText.T("贴图"));
         cancelOutputButton = AddButton(outputs, "取消输出", () => { CancelCurrentOutput(); return Task.CompletedTask; }); cancelOutputButton.IsEnabled = false;
         cancelOutputButton.Visibility = Visibility.Collapsed;
         cancelImportButton = AddButton(outputs, "取消导入", () => { CancelCurrentImport(); return Task.CompletedTask; });
         cancelImportButton.IsEnabled = false; cancelImportButton.Visibility = Visibility.Collapsed;
         AddButton(preferences, "本地扩展…", () => { OpenDataExtensions(); return Task.CompletedTask; });
+        AddButton(preferences, "本地自动化…", OpenAutomationAsync);
+        AddButton(preferences, "性能概览…", () => { captureMetrics.Open(this); return Task.CompletedTask; });
         AddButton(preferences, "导出诊断…", ExportDiagnosticsAsync);
         AddButton(preferences, "退出", () => { Exit(); return Task.CompletedTask; });
         var commandRow = new WrapPanel { Margin = new Thickness(12, 8, 12, 2) };
         commandRow.Children.Add(actions); commandRow.Children.Add(Rule()); commandRow.Children.Add(outputs);
         var extraTools = new StackPanel();
-        extraTools.Children.Add(Section("屏幕选择", secondary));
+        extraTools.Children.Add(Section(UiText.T("屏幕选择"), secondary));
         var captureModes = new WrapPanel();
-        captureModes.Children.Add(new Label { Content = "截图延时（秒）", Target = captureDelay }); captureModes.Children.Add(captureDelay);
+        captureModes.Children.Add(new Label { Content = UiText.T("截图延时（秒）"), Target = captureDelay }); captureModes.Children.Add(captureDelay);
         AddButton(captureModes, "长截图…", StartScrollCaptureAsync);
-        extraTools.Children.Add(Section("延时与长截图", captureModes));
+        extraTools.Children.Add(Section(UiText.T("延时与长截图"), captureModes));
         var imports = new WrapPanel();
         AddButton(imports, "剪贴板贴图", PinClipboardContentAsync);
         filePinButton = AddButton(imports, "文件贴图…", () => OpenImageAsync(asPin: true));
@@ -213,10 +226,11 @@ public sealed partial class WorkbenchWindow : Window
         AddButton(imports, "显示 / 隐藏贴图", () => { pins.ToggleVisibility(); return Task.CompletedTask; });
         AddButton(imports, "恢复穿透贴图", () => { RecoverPins(); return Task.CompletedTask; });
         var toolActions = new WrapPanel();
-        AddToolCard(toolActions, "文字识别 / 二维码…", "文字与二维码", "提取文字、识别或生成二维码", "scan", OpenAdvancedToolsAsync);
-        AddToolCard(toolActions, "屏幕取色", "屏幕取色", "选取屏幕像素，查看颜色值", "pipette", async () => await CaptureAsync(true, pickColor: true));
-        AddToolCard(toolActions, "图片对比…", "图片对比", "对照两张图片，定位不同之处", "compare", OpenComparisonAsync);
-        AddToolCard(toolActions, "问题附件…", "问题附件", "整理截图和环境信息，导出附件", "attachment", OpenAttachmentAsync);
+        AddToolCard(toolActions, UiText.T("文字识别 / 二维码…"), UiText.T("文字与二维码"), UiText.T("提取文字、识别或生成二维码"), "scan", OpenAdvancedToolsAsync);
+        AddToolCard(toolActions, UiText.T("屏幕取色"), UiText.T("屏幕取色"), UiText.T("选取屏幕像素，查看颜色值"), "pipette", async () => await CaptureAsync(true, pickColor: true));
+        AddToolCard(toolActions, UiText.T("图片对比…"), UiText.T("图片对比"), UiText.T("对照两张图片，定位不同之处"), "compare", OpenComparisonAsync);
+        AddToolCard(toolActions, UiText.T("问题附件…"), UiText.T("问题附件"), UiText.T("整理截图和环境信息，导出附件"), "attachment", OpenAttachmentAsync);
+        AddToolCard(toolActions, UiText.T("截图工作流…"), UiText.T("截图工作流"), UiText.T("复制错误码、取证、对比或打码"), "workflow", OpenWorkflowAsync);
         var persistenceActions = new WrapPanel();
         historyPauseButton = AddButton(persistenceActions, "", async () => await ApplyQuickSettingAsync(settings with { HistoryEnabled = !settings.HistoryEnabled }));
         sensitiveButton = AddButton(persistenceActions, "", async () => await ApplyQuickSettingAsync(settings with { SensitiveMode = !settings.SensitiveMode }));
@@ -231,7 +245,7 @@ public sealed partial class WorkbenchWindow : Window
         brandRow.Children.Add(BrandIdentity.CreateMark(34));
         var brandText = new StackPanel { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         brandText.Children.Add(new TextBlock { Text = "SnapFusion", FontFamily = new FontFamily("Segoe UI Variable Display, Segoe UI, Microsoft YaHei UI"), FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap });
-        var brandCaption = new TextBlock { Text = "捕捉 · 标注 · 分享", FontSize = 10, Margin = new Thickness(0, 3, 0, 0) };
+        var brandCaption = new TextBlock { Text = UiText.T("捕捉 · 标注 · 分享"), FontSize = 10, Margin = new Thickness(0, 3, 0, 0) };
         brandCaption.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush");
         brandText.Children.Add(brandCaption);
         brandRow.Children.Add(brandText);
@@ -242,7 +256,7 @@ public sealed partial class WorkbenchWindow : Window
         var statusDot = new System.Windows.Shapes.Ellipse { Width = 6, Height = 6, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
         statusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "MutedForegroundBrush");
         themeButton = RailButton(UiTheme.IsDark ? "sun" : "moon", UiTheme.IsDark ? "切换到浅色主题" : "切换到深色主题", () => { ToggleTheme(); return Task.CompletedTask; });
-        var homeTitle = new TextBlock { Text = "工作台", FontSize = 16, FontWeight = FontWeights.SemiBold,
+        var homeTitle = new TextBlock { Text = UiText.T("工作台"), FontSize = 16, FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 16, 5) };
         commandRow.Children.Insert(0, homeTitle);
         foreach (Button button in new[] { copyButton, saveButton, pinButton }) button.Style = UiTheme.Style("GhostButton");
@@ -250,7 +264,7 @@ public sealed partial class WorkbenchWindow : Window
         header.Children.Add(commandScroll);
         header.Children.Add(moreTools);
         var warningRow = new DockPanel();
-        var fixHotkeys = new Button { Content = "更换快捷键", MinHeight = 28, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(12, 0, 0, 0) };
+        var fixHotkeys = new Button { Content = UiText.T("更换快捷键"), MinHeight = 28, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(12, 0, 0, 0) };
         fixHotkeys.Click += (_, _) =>
         {
             if (CaptureShortcutUnavailable) _ = GuardAsync(() => RunTrayCaptureAsync(chooseMode: true));
@@ -260,7 +274,7 @@ public sealed partial class WorkbenchWindow : Window
         hotkeyBanner.Child = warningRow;
         UiTheme.SetThemeBrush(hotkeyBanner, Border.BackgroundProperty, "SurfaceAltBrush", Colors.WhiteSmoke);
         UiTheme.SetThemeBrush(hotkeyWarning, TextBlock.ForegroundProperty, "WarningBrush", Colors.DarkOrange);
-        System.Windows.Automation.AutomationProperties.SetName(hotkeyBanner, "快捷键冲突提示");
+        System.Windows.Automation.AutomationProperties.SetName(hotkeyBanner, UiText.T("快捷键冲突提示"));
         System.Windows.Automation.AutomationProperties.SetLiveSetting(hotkeyWarning, System.Windows.Automation.AutomationLiveSetting.Polite);
         header.Children.Add(hotkeyBanner);
         // The consent control stays a direct child of the header so it is always visible and reachable.
@@ -276,10 +290,10 @@ public sealed partial class WorkbenchWindow : Window
         outputs.Children.Remove(cancelImportButton);
         var feedback = new DockPanel { Margin = new Thickness(12, 4, 12, 6), LastChildFill = true };
         var writeIssue = new StackPanel { Orientation = Orientation.Horizontal, Visibility = Visibility.Collapsed };
-        var reviewIssue = new Button { Content = "历史未更新 · 查看", ToolTip = "历史可能仍保留修改前的图片和文字，点击检查历史记录。" };
+        var reviewIssue = new Button { Content = UiText.T("历史未更新 · 查看"), ToolTip = "历史可能仍保留修改前的图片和文字，点击检查历史记录。" };
         reviewIssue.SetResourceReference(Control.ForegroundProperty, "WarningBrush");
-        var retryIssue = new Button { Content = "重试写入", ToolTip = "仅重试最近失败的合成图片，不保留可编辑原图。" };
-        var dismissIssue = new Button { Content = "忽略", ToolTip = "放弃本次重试，不删除已有历史。" };
+        var retryIssue = new Button { Content = UiText.T("重试写入"), ToolTip = "仅重试最近失败的合成图片，不保留可编辑原图。" };
+        var dismissIssue = new Button { Content = UiText.T("忽略"), ToolTip = "放弃本次重试，不删除已有历史。" };
         reviewIssue.Click += (_, _) => OpenHistory();
         retryIssue.Click += (_, _) => { if (history.RetryWrite()) status.Text = "已重新提交合成图，正在更新历史。"; };
         dismissIssue.Click += (_, _) => history.DismissWriteIssue();
@@ -294,13 +308,14 @@ public sealed partial class WorkbenchWindow : Window
         DockPanel.SetDock(cancelOutputButton, Dock.Right); feedback.Children.Add(cancelOutputButton);
         DockPanel.SetDock(cancelImportButton, Dock.Right); feedback.Children.Add(cancelImportButton);
         longOcr.Click += async (_, _) => await GuardAsync(OpenAdvancedToolsAsync);
+        DockPanel.SetDock(holdDraft, Dock.Right); feedback.Children.Add(holdDraft);
         DockPanel.SetDock(longOcr, Dock.Right); feedback.Children.Add(longOcr);
         DockPanel.SetDock(statusDot, Dock.Left); feedback.Children.Add(statusDot);
         feedback.Children.Add(feedbackScroll);
         emptyState.Margin = new Thickness(20);
         var welcomeMark = BrandIdentity.CreateMark(60);
         emptyState.Children.Add(welcomeMark);
-        var welcomeTitle = new TextBlock { Text = "截取屏幕或打开图片", FontSize = 22, FontWeight = FontWeights.SemiBold,
+        var welcomeTitle = new TextBlock { Text = UiText.T("截取屏幕或打开图片"), FontSize = 22, FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 4) };
         emptyState.Children.Add(welcomeTitle);
         var welcomeActions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 6) };
@@ -311,12 +326,12 @@ public sealed partial class WorkbenchWindow : Window
         UiTheme.SetButtonIcon(startImage, "open");
         emptyState.Children.Add(welcomeActions);
         var paste = AddButton(welcomeActions, "粘贴图片", () => PasteImageAsync());
-        paste.ToolTip = "从剪贴板粘贴图片到工作台  Ctrl+V";
+        paste.ToolTip = UiText.T("从剪贴板粘贴图片到工作台  Ctrl+V");
         UiTheme.SetButtonIcon(paste, "clipboard");
         UiTheme.SetThemeBrush(captureHint, TextBlock.ForegroundProperty, "MutedForegroundBrush", Colors.Gray);
         emptyState.Children.Add(captureHint);
         var canvas = new Grid(); canvas.Children.Add(preview); canvas.Children.Add(emptyState);
-        var canvasFrame = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(10), Margin = new Thickness(12), Child = canvas,
+        var canvasFrame = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(10), Margin = new Thickness(12), Child = WithDrafts(canvas),
             BorderThickness = new Thickness(1) };
         UiTheme.SetThemeBrush(canvasFrame, Border.BackgroundProperty, "SurfaceBrush", Colors.White);
         UiTheme.SetThemeBrush(canvasFrame, Border.BorderBrushProperty, "BorderBrush", Colors.LightGray);
@@ -337,8 +352,8 @@ public sealed partial class WorkbenchWindow : Window
             return button;
         }
         var navigationFooter = new StackPanel();
-        pageButtons[WorkbenchPage.Updates] = NavigationButton(navigationFooter, "软件更新", "download", () => { NavigateTo(WorkbenchPage.Updates); return Task.CompletedTask; });
-        pageButtons[WorkbenchPage.Settings] = NavigationButton(navigationFooter, "偏好设置", "settings", () => { NavigateTo(WorkbenchPage.Settings); return Task.CompletedTask; });
+        pageButtons[WorkbenchPage.Updates] = NavigationButton(navigationFooter, UiText.T("软件更新"), "download", () => { NavigateTo(WorkbenchPage.Updates); return Task.CompletedTask; });
+        pageButtons[WorkbenchPage.Settings] = NavigationButton(navigationFooter, UiText.T("偏好设置"), "settings", () => { NavigateTo(WorkbenchPage.Settings); return Task.CompletedTask; });
         navigationFooter.Children.Add(themeButton);
         themeButton.HorizontalAlignment = HorizontalAlignment.Left;
         DockPanel.SetDock(navigationFooter, Dock.Bottom); navigation.Children.Add(navigationFooter);
@@ -372,8 +387,8 @@ public sealed partial class WorkbenchWindow : Window
                     button.Padding = new Thickness(pad, 5, pad, 5);
                     button.Margin = new Thickness(0, 0, narrow ? 2 : 6, 4);
                 }
-                CompactCaption(regionLibraryButton, narrow ? "选区" : "常用选区");
-                CompactCaption(openImageButton, narrow ? "打开" : "打开图片");
+                CompactCaption(regionLibraryButton, narrow ? UiText.T("选区") : UiText.T("常用选区"));
+                CompactCaption(openImageButton, narrow ? UiText.T("打开") : UiText.T("打开图片"));
             }
             welcomeMark.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
             welcomeTitle.Visibility = tight ? Visibility.Collapsed : Visibility.Visible;
@@ -469,18 +484,18 @@ public sealed partial class WorkbenchWindow : Window
         try
         {
             tray = new TrayService(() => _ = GuardAsync(() => RunTrayCaptureAsync()), ShowWorkbench, Exit);
-            tray.AddMenuAction("托盘截图方式与快捷键…", () => _ = GuardAsync(() => RunTrayCaptureAsync(chooseMode: true)));
-            tray.AddMenuAction("剪贴板贴图", () => _ = GuardAsync(PinClipboardContentAsync));
-            tray.AddMenuAction("快截复制", () => _ = GuardAsync(CaptureToClipboardAsync));
-            tray.AddMenuAction("框选提字", () => _ = GuardAsync(CaptureTextAsync));
-            tray.AddMenuAction("重截上次区域", () => _ = GuardAsync(RepeatLastRegionAsync));
-        tray.AddMenuAction("最近与常用选区…", () => _ = GuardAsync(OpenRegionLibraryAsync));
-            tray.AddMenuAction("显示 / 隐藏所有贴图", () => RunPinAction(pins.ToggleVisibility));
-            tray.AddMenuAction("切换所有贴图置顶", () => RunPinAction(pins.ToggleTopmost));
-            tray.AddMenuAction("退出所有穿透模式", () => RunPinAction(RecoverPins));
-            tray.AddMenuAction("关闭所有贴图", () => RunPinAction(pins.CloseAll));
-            tray.AddMenuAction("本地历史", OpenHistory);
-            tray.AddMenuAction("切换敏感模式", () => _ = GuardAsync(() => ApplyQuickSettingAsync(settings with { SensitiveMode = !settings.SensitiveMode })));
+            tray.AddMenuAction(UiText.T("托盘截图方式与快捷键…"), () => _ = GuardAsync(() => RunTrayCaptureAsync(chooseMode: true)));
+            tray.AddMenuAction(UiText.T("剪贴板贴图"), () => _ = GuardAsync(PinClipboardContentAsync));
+            tray.AddMenuAction(UiText.T("快截复制"), () => _ = GuardAsync(CaptureToClipboardAsync));
+            tray.AddMenuAction(UiText.T("框选提字"), () => _ = GuardAsync(CaptureTextAsync));
+            tray.AddMenuAction(UiText.T("重截上次区域"), () => _ = GuardAsync(RepeatLastRegionAsync));
+        tray.AddMenuAction(UiText.T("最近与常用选区…"), () => _ = GuardAsync(OpenRegionLibraryAsync));
+            tray.AddMenuAction(UiText.T("显示 / 隐藏所有贴图"), () => RunPinAction(pins.ToggleVisibility));
+            tray.AddMenuAction(UiText.T("切换所有贴图置顶"), () => RunPinAction(pins.ToggleTopmost));
+            tray.AddMenuAction(UiText.T("退出所有穿透模式"), () => RunPinAction(RecoverPins));
+            tray.AddMenuAction(UiText.T("关闭所有贴图"), () => RunPinAction(pins.CloseAll));
+            tray.AddMenuAction(UiText.T("本地历史"), OpenHistory);
+            tray.AddMenuAction(UiText.T("切换敏感模式"), () => _ = GuardAsync(() => ApplyQuickSettingAsync(settings with { SensitiveMode = !settings.SensitiveMode })));
             if (!tray.IsRegistered) status.Text += " 托盘暂不可用，关闭窗口将退出程序。";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { status.Text += " 托盘暂不可用，请保留此窗口。"; }
@@ -532,9 +547,12 @@ public sealed partial class WorkbenchWindow : Window
             exiting = true;
             ReleaseIdleCaptureOverlay();
             ReleaseIdleEditor();
+            inactiveDrafts.Clear(); documentTabs.Children.Clear();
             screenshotAi?.Revoke();
             UiTheme.Changed -= OnThemeChanged;
             checkpointTimer.Stop(); pinManagementPage?.Close(); historyPage?.Close(); advancedWindow?.Close(); scrollWindow?.Close(); comparisonWindow?.Close(); attachmentWindow?.Close(); extensionsWindow?.Close();
+            pendingClipboard?.Dispose(); pendingClipboard = null;
+            desktopChannel?.Dispose(); desktopChannel=null;
             lifetime.Cancel(); overlay?.Close(); captureCopyNotice?.Close(); activeQuickEdit?.CancelSession(); exitInteractions?.Complete(); exitInteractions = null;
             pins.Dispose(); tray?.Dispose(); hotkeys.Dispose();
             pinHotkeys.Dispose(); pinTopmostHotkeys.Dispose(); recoverHotkeys.Dispose(); quickCopyHotkeys.Dispose(); quickTextHotkeys.Dispose(); clipboardPinHotkeys.Dispose(); lifetime.Dispose();
@@ -545,7 +563,7 @@ public sealed partial class WorkbenchWindow : Window
 
     private Button AddButton(Panel panel, string text, Func<Task> action, string? style = null)
     {
-        var button = new Button { Content = text };
+        var button = new Button { Content = UiText.T(text) };
         if (style is not null) button.Style = UiTheme.Style(style);
         if (UiTheme.SuggestIcon(text) is { } icon) UiTheme.SetButtonIcon(button, icon);
         button.Click += async (_, _) => { PendingCommand = GuardAsync(action); await PendingCommand; };
@@ -561,7 +579,7 @@ public sealed partial class WorkbenchWindow : Window
         try
         {
             if (!settingsStore.IsReadOnly) settingsStore.Save(settings);
-            status.Text = next == AppTheme.Dark ? "已切换为深色主题。" : "已切换为浅色主题。";
+            status.Text = next == AppTheme.Dark ? UiText.T("已切换为深色主题。") : UiText.T("已切换为浅色主题。");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -688,6 +706,7 @@ public sealed partial class WorkbenchWindow : Window
             var plan = CaptureOverlayPlan(bounds, pickColor);
             preparedCapture = !pickColor ? TakeIdleCaptureOverlay(plan) : null;
             preparedCapture ??= plan.Create(captureCursor);
+            preparedCapture.SnapToEdges = settings.SnapToEdges;
             overlay = preparedCapture;
             preparedCapture.Closed += (sender, _) =>
             {
@@ -748,6 +767,12 @@ public sealed partial class WorkbenchWindow : Window
             // Snapshot monitor identity/physical bounds at readback. In the ordinary region path this
             // replaces GetVirtualBounds' own display enumeration; no extra desktop read or layout query.
             var layout = !pickColor && (selectRegion || inlineOutput) ? CaptureDisplayLayout.From(geometry.GetDisplays()) : null;
+            if (captureProvider is GdiCaptureProvider) preparedCapture?.ObserveSystemPanel();
+            if (preparedCapture is not null && !pickColor && captureDelay.SelectedItem is null or 0)
+            {
+                preparedCapture.Metrics = captureMetrics;
+                preparedCapture.CaptureStart = CapturePreparationStartedQpc;
+            }
             var frame = await captureProvider.CaptureAsync(new CaptureRequest(target ?? layout?.Bounds ?? geometry.GetVirtualBounds()), token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
             if (deferSelectionOverlay)
@@ -783,7 +808,7 @@ public sealed partial class WorkbenchWindow : Window
             if (copyOnRelease && preparedCapture is { } quickSelector)
             {
                 var result = await CopyQuickSelectionAsync(quickSelector, frame, capturedApp, layout, token);
-                if (result is null) { status.Text = "已取消快截。"; return; }
+                if (result is null) { status.Text = UiText.T("已取消快截。"); return; }
                 CompleteInlineCapture(result);
                 if (quickSelector.IsVisible)
                     previousFocus.TryRestore(new WindowInteropHelper(quickSelector).Handle, previousWindow);
@@ -838,7 +863,7 @@ public sealed partial class WorkbenchWindow : Window
                             RestoreFocusAfterCopy, layout);
                     });
                     if (region is not { IsEmpty: false } || editing is null)
-                    { status.Text = image is null ? "已取消截图。" : "已取消截图，上一张图片保留。"; return; }
+                    { status.Text = image is null ? UiText.T("已取消截图。") : UiText.T("已取消截图，上一张图片保留。"); return; }
                 }
                 finally
                 {
@@ -864,7 +889,7 @@ public sealed partial class WorkbenchWindow : Window
                 overlay = preparedCapture ?? throw new InvalidOperationException("The capture overlay was not prepared.");
                 var selected = await overlay.SelectAsync(); overlay = null;
                 token.ThrowIfCancellationRequested();
-                if (selected is null) { status.Text = image is null ? "已取消截图。" : "已取消截图，上一张图片保留。"; return; }
+                if (selected is null) { status.Text = image is null ? UiText.T("已取消截图。") : UiText.T("已取消截图，上一张图片保留。"); return; }
                 frame = selected;
             }
             if (exiting) return;
@@ -881,7 +906,7 @@ public sealed partial class WorkbenchWindow : Window
             var captured = ImageTransfer.ToBitmap(frame);
             showResult = true;
             if (!(confirm is null ? ConfirmReplace() : ConfirmReplace(confirm)))
-            { status.Text = "已取消替换，当前图片和编辑内容保留。"; return; }
+            { status.Text = UiText.T("已取消替换，当前图片和编辑内容保留。"); return; }
             token.ThrowIfCancellationRequested();
             SetImage(captured, frame.Origin, sourceApp: capturedApp, captureLayout: layout);
             status.Text = $"{frame.Width} × {frame.Height} 像素 · 可标注、复制、保存或贴图。 " + string.Join(" ", frame.Warnings.Select(x => x.Message));
@@ -919,18 +944,40 @@ public sealed partial class WorkbenchWindow : Window
                 if (attachmentWasVisible && attachmentWindow is { } attachment) RestoreWindow(attachment, attachment.Show);
                 if (extensionsWasVisible && extensionsWindow is { } extensions) RestoreWindow(extensions, extensions.Show);
                 if (!keepWorkbenchHidden && (wasVisible || showResult)) RestoreWindow(this, copied is null ? ShowWorkbench : Show);
-                if (copied is not null && !exiting) ShowCaptureCopyNotice(copied.Origin);
+                var receipt = pendingClipboard; pendingClipboard = null;
+                if (copied is not null && !exiting) ShowCaptureCopyNotice(copied.Origin,receipt);
+                else receipt?.Dispose();
             });
             if (selectRegion && !pickColor) ScheduleCapturePreparation();
         }
     }
 
-    private void ShowCaptureCopyNotice(PixelPoint? origin)
+    private readonly CaptureMetrics captureMetrics = new();
+    private ClipboardReceipt? pendingClipboard;
+
+    private async Task CopyWithFeedbackAsync(BitmapSource bitmap, CancellationToken token, bool deferred = false)
+    {
+        captureCopyNotice?.Close();
+        pendingClipboard?.Dispose(); pendingClipboard = null;
+        long start = Stopwatch.GetTimestamp();
+        var receipt = await ClipboardReceipt.CopyAsync(bitmap, settings.SensitiveMode, token);
+        captureMetrics.Record(CaptureStage.ClipboardWrite, start, Stopwatch.GetTimestamp());
+        if (exiting || settings.SensitiveMode || token.IsCancellationRequested)
+        {
+            receipt?.Dispose();
+            return;
+        }
+        if (deferred && capturing) pendingClipboard = receipt;
+        else if (!capturing) ShowCaptureCopyNotice(null,receipt);
+        else receipt?.Dispose();
+    }
+
+    private void ShowCaptureCopyNotice(PixelPoint? origin, ClipboardReceipt? receipt = null)
     {
         try
         {
             captureCopyNotice?.Close();
-            var notice = new CaptureCopyNotice(geometry, origin);
+            var notice = new CaptureCopyNotice(geometry, origin, receipt);
             captureCopyNotice = notice;
             notice.Closed += (_, _) =>
             {
@@ -940,6 +987,7 @@ public sealed partial class WorkbenchWindow : Window
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
+            receipt?.Dispose();
             // Clipboard commitment predates this optional visual confirmation.
             captureCopyNotice?.Close();
         }
@@ -983,7 +1031,7 @@ public sealed partial class WorkbenchWindow : Window
             var desktop = await captureProvider.CaptureAsync(new CaptureRequest(geometry.GetVirtualBounds()), token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
             overlay = new CaptureOverlayWindow(desktop, settings.IncludeWindowBorders, settings.MagnifierScale,
-                aspectWidth: settings.CaptureAspectWidth, aspectHeight: settings.CaptureAspectHeight);
+                aspectWidth: settings.CaptureAspectWidth, aspectHeight: settings.CaptureAspectHeight) { SnapToEdges = settings.SnapToEdges };
             var selected = await overlay.SelectAsync(); overlay = null;
             token.ThrowIfCancellationRequested();
             if (selected is null) { status.Text = "已取消长截图选区。"; return; }
@@ -1019,6 +1067,31 @@ public sealed partial class WorkbenchWindow : Window
         }
         pinManagementPage.Refresh(); SelectPage(WorkbenchPage.Pins); ShowWorkbench();
     }
+    private async Task OpenWorkflowAsync()
+    {
+        if (image is null)
+        {
+            var chooser = new Microsoft.Win32.OpenFileDialog { Title="选择工作流输入图片",Filter="图片|*.png;*.jpg;*.jpeg;*.bmp" };
+            if (chooser.ShowDialog(this)!=true) return;
+            var source = await ImageTransfer.LoadFileAsync(chooser.FileName,cancellationToken:lifetime.Token);
+            await Run(source,lifetime.Token);
+            return;
+        }
+        await OutputCurrentAsync((bitmap,_,token)=>Run(bitmap,token),acknowledge:false,requireCurrent:true);
+
+        async Task<bool> Run(BitmapSource bitmap,CancellationToken token)
+        {
+            var workflow=WorkflowWindow.Open(this,bitmap,token);
+            if (workflow.CopyOriginal)
+            {
+                await CopyWithFeedbackAsync(bitmap,token);
+                status.Text=UiText.T("合成图片已复制。");
+            }
+            else status.Text=workflow.Completed ?? "已返回，原图和标注保留。";
+            return true;
+        }
+    }
+
     private async Task OpenAdvancedToolsAsync()
     {
         if (exiting) return;
@@ -1107,7 +1180,7 @@ public sealed partial class WorkbenchWindow : Window
             var desktop = await captureProvider.CaptureAsync(new CaptureRequest(geometry.GetVirtualBounds()), token).WaitAsync(token);
             token.ThrowIfCancellationRequested();
             overlay = new CaptureOverlayWindow(desktop, settings.IncludeWindowBorders, settings.MagnifierScale,
-                aspectWidth: settings.CaptureAspectWidth, aspectHeight: settings.CaptureAspectHeight);
+                aspectWidth: settings.CaptureAspectWidth, aspectHeight: settings.CaptureAspectHeight) { SnapToEdges = settings.SnapToEdges };
             var selection = await overlay.SelectAsync(); overlay = null;
             token.ThrowIfCancellationRequested();
             if (selection is null) { status.Text = "已取消录制选区。"; return; }
@@ -1144,7 +1217,7 @@ public sealed partial class WorkbenchWindow : Window
         byte[] bytes = new byte[4]; pixel.CopyPixels(bytes, 4, 0);
         string hex = $"#{bytes[2]:X2}{bytes[1]:X2}{bytes[0]:X2}";
         string rgb = $"RGB({bytes[2]}, {bytes[1]}, {bytes[0]})";
-        var colorWindow = new Window { Title = "屏幕取色", Owner = this, Width = 360, Height = 220,
+        var colorWindow = new Window { Title = UiText.T("屏幕取色"), Owner = this, Width = 360, Height = 220,
             ResizeMode = ResizeMode.NoResize, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         var content = new StackPanel { Margin = new Thickness(20) };
         content.Children.Add(new Border { Height = 45, Background = new SolidColorBrush(Color.FromRgb(bytes[2], bytes[1], bytes[0])), Margin = new Thickness(0, 0, 0, 12) });
@@ -1184,22 +1257,22 @@ public sealed partial class WorkbenchWindow : Window
         var unavailable = new List<string>();
         void Check(string label, HotkeyService service, bool enabled, uint modifiers, uint key)
         { if (enabled && service.Current != new Hotkey(modifiers, key)) unavailable.Add(label); }
-        Check("截图", hotkeys, settings.CaptureHotkeyEnabled, settings.CaptureModifiers, settings.CaptureKey);
+        Check(UiText.T("截图"), hotkeys, settings.CaptureHotkeyEnabled, settings.CaptureModifiers, settings.CaptureKey);
         Check("贴图显隐", pinHotkeys, settings.PinVisibilityHotkeyEnabled, settings.PinVisibilityModifiers, settings.PinVisibilityKey);
         Check("贴图置顶", pinTopmostHotkeys, settings.PinTopmostHotkeyEnabled, settings.PinTopmostModifiers, settings.PinTopmostKey);
-        Check("剪贴板贴图", clipboardPinHotkeys, settings.ClipboardPinHotkeyEnabled, settings.ClipboardPinModifiers, settings.ClipboardPinKey);
-        Check("框选提字", quickTextHotkeys, settings.QuickTextHotkeyEnabled, settings.QuickTextModifiers, settings.QuickTextKey);
-        Check("快截复制", quickCopyHotkeys, settings.QuickCopyHotkeyEnabled, settings.QuickCopyModifiers, settings.QuickCopyKey);
+        Check(UiText.T("剪贴板贴图"), clipboardPinHotkeys, settings.ClipboardPinHotkeyEnabled, settings.ClipboardPinModifiers, settings.ClipboardPinKey);
+        Check(UiText.T("框选提字"), quickTextHotkeys, settings.QuickTextHotkeyEnabled, settings.QuickTextModifiers, settings.QuickTextKey);
+        Check(UiText.T("快截复制"), quickCopyHotkeys, settings.QuickCopyHotkeyEnabled, settings.QuickCopyModifiers, settings.QuickCopyKey);
         Check("退出穿透", recoverHotkeys, settings.PinRecoverHotkeyEnabled, settings.PinRecoverModifiers, settings.PinRecoverKey);
-        hotkeyWarning.Text = unavailable.Count == 0 ? string.Empty : $"{string.Join("、", unavailable)}快捷键不可用，可更换组合；界面按钮仍可使用。";
+        hotkeyWarning.Text = unavailable.Count == 0 ? string.Empty : string.Format(UiText.T("{0}快捷键不可用，可更换组合；界面按钮仍可使用。"),string.Join(UiText.Language=="en-US"?", ":"、",unavailable.Select(UiText.T)));
         hotkeyBanner.Visibility = unavailable.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        string shortcut = settings.CaptureHotkeyEnabled && !CaptureShortcutUnavailable ? $"截图 {HotkeyLabel()} · " : "";
-        captureHint.Text = shortcut + "Ctrl+V 粘贴图片 · Enter 复制 · Esc 取消";
+        string shortcut = settings.CaptureHotkeyEnabled && !CaptureShortcutUnavailable ? $"{UiText.T("截图")} {HotkeyLabel()} · " : "";
+        captureHint.Text = shortcut + UiText.T("Ctrl+V 粘贴图片 · Enter 复制 · Esc 取消");
     }
 
     private bool RegisterConfiguredHotkey() => hotkeys.TrySet(settings.CaptureHotkeyEnabled ? new Hotkey(settings.CaptureModifiers, settings.CaptureKey) : null);
     private static Hotkey? Binding(bool enabled, uint modifiers, uint key) => enabled ? new Hotkey(modifiers, key) : null;
-    private string ReadyMessage() => settings.CaptureHotkeyEnabled ? $"截图快捷键：{HotkeyLabel()}" : "全局快捷键已禁用";
+    private string ReadyMessage() => settings.CaptureHotkeyEnabled ? $"{UiText.T("截图快捷键：")}{HotkeyLabel()}" : UiText.T("全局快捷键已禁用");
     private string HotkeyLabel()
     {
         var parts = new List<string>();
@@ -1224,7 +1297,7 @@ public sealed partial class WorkbenchWindow : Window
             view.CloseRequested += saved =>
             {
                 SelectPage(WorkbenchPage.Home); settingsHost.Children.Remove(view); view.DetachToolbar(); settingsPage = null;
-                status.Text = saved ? "设置已保存。" : "已取消设置修改。";
+                status.Text = saved ? UiText.T("设置已保存。") : UiText.T("已取消设置修改。");
             };
             settingsHost.Children.Add(view);
         }
@@ -1233,14 +1306,14 @@ public sealed partial class WorkbenchWindow : Window
     }
     private void UpdatePolicyLabels()
     {
-        historyPauseButton.Content = settings.HistoryEnabled ? "暂停历史记录" : "恢复历史记录";
+        historyPauseButton.Content = settings.HistoryEnabled ? UiText.T("暂停历史记录") : UiText.T("恢复历史记录");
         UiTheme.SetButtonIcon(historyPauseButton, settings.HistoryEnabled ? "pause" : "play");
-        sensitiveButton.Content = settings.SensitiveMode ? "敏感模式：开" : "敏感模式：关";
+        sensitiveButton.Content = settings.SensitiveMode ? UiText.T("敏感模式：开") : UiText.T("敏感模式：关");
         UiTheme.SetButtonIcon(sensitiveButton, "lock");
         sensitiveButton.FontWeight = settings.SensitiveMode ? FontWeights.Bold : FontWeights.Normal;
         historyPauseButton.IsEnabled = !applyingSettings;
         sensitiveButton.IsEnabled = !applyingSettings;
-        moreTools.Header = "截图选项";
+        moreTools.Header = UiText.T("截图选项");
         retainEditable.IsEnabled = persistenceEnabled && settings.HistoryEnabled && !settings.SensitiveMode && !applyingSettings;
         if (!retainEditable.IsEnabled) { retainEditable.IsChecked = false; editablePolicyVersion++; }
     }
@@ -1337,6 +1410,7 @@ public sealed partial class WorkbenchWindow : Window
         if (changed.SensitiveMode)
         {
             screenshotAi?.Revoke();
+            captureCopyNotice?.Close(); pendingClipboard?.Dispose(); pendingClipboard = null;
             if (!settings.SensitiveMode) ClearRegionSession();
         }
         applyingSettings = true; UpdatePolicyLabels();
@@ -1397,9 +1471,12 @@ public sealed partial class WorkbenchWindow : Window
                 settingsStore.Save(changed);
             });
             settings = changed;
+            if (previousSettings.QuickAnnotationColor != settings.QuickAnnotationColor) lastQuickAnnotationColor = null;
+            if (previousSettings.QuickAnnotationWidth != settings.QuickAnnotationWidth) lastQuickAnnotationWidth = null;
+            if (previousSettings.QuickToolbarPinnedTools != settings.QuickToolbarPinnedTools) lastQuickPinnedTools = null;
             if (!string.Equals(previousSettings.Theme, settings.Theme, StringComparison.Ordinal)) UiTheme.Apply(UiTheme.Parse(settings.Theme));
             UpdateThemeLabel();
-            if (!settings.SourceAppEnabled || settings.SensitiveMode) sourceApplication = null;
+            if (!settings.SourceAppEnabled || settings.SensitiveMode) ForgetSourceDetails();
             if (historyPolicyChanged) await history.ConfigureAsync(settings.HistoryEnabled && !settings.SensitiveMode, settings.HistoryMaxMiB * 1024L * 1024, settings.HistoryOcrIndexEnabled);
             if (pinPolicyChanged) await pinSessions.ConfigureAsync(settings.RestorePins && !settings.SensitiveMode, clearExisting: false);
             diagnostics.Write(DiagnosticEventCode.ConfigurationSaved);
@@ -1425,7 +1502,7 @@ public sealed partial class WorkbenchWindow : Window
                 HistoryEnabled = previousSettings.HistoryEnabled && changed.HistoryEnabled, RestorePins = previousSettings.RestorePins && changed.RestorePins,
                 SourceAppEnabled = previousSettings.SourceAppEnabled && changed.SourceAppEnabled,
                 HistoryOcrIndexEnabled = previousSettings.HistoryOcrIndexEnabled && changed.HistoryOcrIndexEnabled } : previousSettings;
-            if (!settings.SourceAppEnabled || settings.SensitiveMode) sourceApplication = null;
+            if (!settings.SourceAppEnabled || settings.SensitiveMode) ForgetSourceDetails();
             // Only policies that remain explicitly allowed may resume; a failed privacy tightening is retained in memory.
             if (historyPolicyChanged) await history.ConfigureAsync(settings.HistoryEnabled && !settings.SensitiveMode, settings.HistoryMaxMiB * 1024L * 1024, settings.HistoryOcrIndexEnabled);
             if (pinPolicyChanged) await pinSessions.ConfigureAsync(settings.RestorePins && !settings.SensitiveMode, clearExisting: false);
@@ -1436,6 +1513,7 @@ public sealed partial class WorkbenchWindow : Window
         {
             if (settings.SensitiveMode || !settings.RestorePins) unrestoredPins = [];
             else RestorePendingPins();
+            if (desktopChannelEnabled) ReloadAutomation();
             applyingSettings = false; UpdatePolicyLabels(); UpdateHotkeyWarning(); comparisonWindow?.RefreshAiAvailability();
             if (persistenceStartup?.IsCompletedSuccessfully == true && !exiting) checkpointTimer.Start();
         }
@@ -1450,7 +1528,9 @@ public sealed partial class WorkbenchWindow : Window
             {
                 if (exiting || !ConfirmReplace()) return;
                 SetImage(bitmap, kind: "other", sessionId: entry.RemovedAtUtc is null ? entry.Id : null);
-                status.Text = entry.RemovedAtUtc is null ? "已打开历史图片，成功复制、保存或贴图后将更新同一条历史。" : "已移除的项目作为新副本打开；旧内部副本仍保留。";
+                status.Text = entry.RemovedAtUtc is not null ? "已移除的项目作为新副本打开；旧内部副本仍保留。" :
+                    captureSessionId!=entry.Id ? "这张历史图片已经在其他标签打开，本页将作为独立副本输出。" :
+                    "已打开历史图片，成功复制、保存或贴图后将更新同一条历史。";
                 ShowWorkbench();
             },
             bitmap => { if (!exiting) pins.Create(bitmap); }, diagnostics, (entry, original, document) =>
@@ -1474,8 +1554,8 @@ public sealed partial class WorkbenchWindow : Window
 
     private Task CopyAsync() => CopyCurrentAsync(async (bitmap, token) =>
     {
-        await ImageTransfer.CopyAsync(bitmap, token);
-        status.Text = "合成图片已复制。";
+        await CopyWithFeedbackAsync(bitmap, token);
+        status.Text = UiText.T("合成图片已复制。");
     });
 
     internal Task CopyCurrentAsync(Func<BitmapSource, CancellationToken, Task> copy)
@@ -1491,10 +1571,10 @@ public sealed partial class WorkbenchWindow : Window
     }
 
     private Task OutputCurrentAsync(Func<BitmapSource, PixelPoint?, CancellationToken, Task<bool>> output, bool acknowledge = true,
-        bool requireCurrent = false, CancellationToken cancellationToken = default)
+        bool requireCurrent = false, CancellationToken cancellationToken = default, bool savedFile = false)
     {
         if (image is null || exiting || IsOutputPending) return Task.CompletedTask;
-        return TrackOutputAsync(operation => RunCurrentOutputAsync(output, acknowledge, operation, requireCurrent), cancellationToken);
+        return TrackOutputAsync(operation => RunCurrentOutputAsync(output, acknowledge, operation, requireCurrent,savedFile), cancellationToken);
     }
 
     private async Task TrackOutputAsync(Func<CancellationTokenSource, Task> action, CancellationToken cancellationToken = default)
@@ -1508,7 +1588,7 @@ public sealed partial class WorkbenchWindow : Window
         finally { pendingOutputs.Remove(operation); cleanup.TrySetResult(); }
     }
 
-    private async Task RunCurrentOutputAsync(Func<BitmapSource, PixelPoint?, CancellationToken, Task<bool>> output, bool acknowledge, CancellationTokenSource operation, bool requireCurrent)
+    private async Task RunCurrentOutputAsync(Func<BitmapSource, PixelPoint?, CancellationToken, Task<bool>> output, bool acknowledge, CancellationTokenSource operation, bool requireCurrent,bool savedFile)
     {
         outputCancellation = operation; UpdateOutputButtons();
         var currentEditor = editor;
@@ -1545,7 +1625,11 @@ public sealed partial class WorkbenchWindow : Window
             if (capturedArea is { } area) RememberSuccessfulCapture(area, layout);
             // A completed side effect cannot be undone by a late cancellation.
             if (ReferenceEquals(editor, currentEditor) && editRevision == revision && editor?.HasPendingEdits != true && !exiting)
-            { exportedRevision = revision; unsavedCapture = false; RecordOutput(bitmap, session, kind, keepEditable && editablePolicy == editablePolicyVersion ? currentEditor : null); }
+            {
+                exportedRevision = revision; unsavedCapture = false;
+                if(savedFile){savedAt=revision;RefreshTabs();}
+                RecordOutput(bitmap, session, kind, keepEditable && editablePolicy == editablePolicyVersion ? currentEditor : null);
+            }
             else if (!exiting) status.Text = "所选版本已输出；当前编辑内容已变化，本次未更新历史。请重新输出当前图片以保存新版本。";
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
@@ -1578,7 +1662,8 @@ public sealed partial class WorkbenchWindow : Window
     internal Task CopyPinnedImageAsync(BitmapSource bitmap, Func<BitmapSource, CancellationToken, Task>? copy = null) =>
         RunPinOutputAsync(async token =>
         {
-            await (copy ?? ImageTransfer.CopyAsync)(bitmap, token);
+            if (copy is not null) await copy(bitmap,token);
+            else await CopyWithFeedbackAsync(bitmap,token);
             if (!exiting) status.Text = "贴图已复制。";
         });
 
@@ -1610,7 +1695,18 @@ public sealed partial class WorkbenchWindow : Window
     internal void SetImage(BitmapSource bitmap, PixelPoint? origin = null, string kind = "capture", Guid? sessionId = null, string? sourceApp = null, AnnotationDocument? document = null,
         CaptureDisplayLayout? captureLayout = null)
     {
+        CheckDraftCapacity(bitmap);
         var next = document is null ? new EditorView(bitmap) : new EditorView(bitmap, document);
+        if (activeOrder!=0)
+        {
+            inactiveDrafts.Add(Snapshot());
+            // Opening a flattened and an editable view of the same history entry must
+            // never let output in one tab overwrite the other tab's record.
+            if (sessionId is Guid id && inactiveDrafts.Any(d=>d.Session==id)) sessionId=null;
+            activeOrder=++lastOrder;
+        }
+        currentFile=null;
+        savedAt=kind=="file" || (sessionId is not null && document?.HasEdits!=true) ? 0 : null;
         retainEditable.IsChecked = false;
         if (editor is not null) editor.Document.Changed -= OnEditorDocumentChanged;
         image = bitmap; editor = next; imageOrigin = origin; preview.Content = next;
@@ -1622,6 +1718,7 @@ public sealed partial class WorkbenchWindow : Window
         InvalidateToolImages();
         unsavedCapture = sessionId is null && kind is "capture" or "other";
         next.Document.Changed += OnEditorDocumentChanged;
+        RefreshTabs();
         emptyState.Visibility = Visibility.Collapsed;
         SelectPage(WorkbenchPage.Home);
         refreshShell?.Invoke();
@@ -1634,6 +1731,7 @@ public sealed partial class WorkbenchWindow : Window
         // Only the current document may change this session's revision or pending history.
         if (exiting || !ReferenceEquals(sender, editor?.Document)) return;
         editRevision++; history.InvalidatePending(captureSessionId);
+        if(activeOrder!=0 && savedAt==editRevision-1) RefreshTabs();
         InvalidateToolImages();
     }
 
@@ -1746,10 +1844,15 @@ public sealed partial class WorkbenchWindow : Window
             // Decoding may take time: confirm against the current editor, not the one present at selection.
             if (exiting) return;
             if (!asPin && !(confirm is null ? ConfirmReplace() : ConfirmReplace(confirm)))
-            { status.Text = "已取消替换，当前图片和编辑内容保留。"; return; }
+            { status.Text = UiText.T("已取消替换，当前图片和编辑内容保留。"); return; }
             operation.Token.ThrowIfCancellationRequested();
             if (asPin) { pins.Create(bitmap); RecordOutput(bitmap, Guid.NewGuid(), "file"); }
-            else SetImage(bitmap, kind: "file");
+            else
+            {
+                SetImage(bitmap, kind: "file");
+                currentFile=settings.SensitiveMode ? null : Path.GetFileName(path);
+                if(activeOrder!=0)RefreshTabs();
+            }
             status.Text = $"已打开 {bitmap.PixelWidth} × {bitmap.PixelHeight} 像素图片。";
         }
         catch (OperationCanceledException) when (operation.IsCancellationRequested)
@@ -1764,18 +1867,19 @@ public sealed partial class WorkbenchWindow : Window
         cancelImportButton.Visibility = IsImportPending ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private bool ConfirmReplace(bool updating = false) => ConfirmReplace(() =>
+    private bool ConfirmReplace(bool updating = false, bool leaving = false) => ConfirmReplace(() =>
     {
         ShowWorkbench();
-        string prompt = updating ? "重启会结束当前编辑并关闭工具窗口。如需保留当前内容，请取消并先保存。" :
+        string prompt = leaving && activeOrder!=0 ? $"退出会关闭 {DraftCount} 个暂存标签，未保存的编辑不会恢复。确认继续？" : updating ? "重启会结束当前编辑并关闭工具窗口。如需保留当前内容，请取消并先保存。" :
             "当前标注仍在内存中。继续将结束此编辑会话；如需保留，请先保存。";
         return MessageBox.Show(this, prompt, "结束当前编辑？", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK;
-    }, requireConfirmation: updating && (unsavedCapture || advancedWindow is not null || attachmentWindow is not null || comparisonWindow is not null || (pins.Count > 0 && (!settings.RestorePins || settings.SensitiveMode))));
+    }, requireConfirmation: (leaving && activeOrder!=0) || updating && (unsavedCapture || advancedWindow is not null || attachmentWindow is not null || comparisonWindow is not null || (pins.Count > 0 && (!settings.RestorePins || settings.SensitiveMode))));
 
     internal bool ConfirmReplace(Func<bool> confirm, bool requireConfirmation = false)
     {
         ArgumentNullException.ThrowIfNull(confirm);
         if (confirmingReplacement || exiting || lifetime.IsCancellationRequested) return false;
+        if (!requireConfirmation && activeOrder!=0) return editor!.TryCommitInteraction();
         if (!requireConfirmation && (editor is null || (!editor.HasPendingEdits && (!editor.HasEdits || editRevision == exportedRevision)))) return true;
         var current = editor; long revision = editRevision;
         confirmingReplacement = true;
@@ -1793,17 +1897,17 @@ public sealed partial class WorkbenchWindow : Window
     internal Task SaveCurrentAsync(Func<BitmapSource, CancellationToken, Task<bool>> save)
     {
         ArgumentNullException.ThrowIfNull(save);
-        return OutputCurrentAsync((bitmap, _, token) => save(bitmap, token));
+        return OutputCurrentAsync((bitmap, _, token) => save(bitmap, token), savedFile:true);
     }
 
     internal Task SaveCurrentAsync(Func<BitmapSource, bool> save)
     {
         ArgumentNullException.ThrowIfNull(save);
-        return OutputCurrentAsync((bitmap, _, _) => Task.FromResult(save(bitmap)));
+        return OutputCurrentAsync((bitmap, _, _) => Task.FromResult(save(bitmap)), savedFile:true);
     }
 
     private Task<bool> SaveImageAsync(BitmapSource bitmap, CancellationToken cancellationToken) =>
-        SaveImageAsync(bitmap, cancellationToken, null, null);
+        SaveImageAsync(bitmap, cancellationToken, null, null,editor);
 
     internal string ComposeDefaultSaveFileName()
     {
@@ -1812,7 +1916,7 @@ public sealed partial class WorkbenchWindow : Window
     }
 
     private async Task<bool> SaveImageAsync(BitmapSource bitmap, CancellationToken cancellationToken,
-        Func<string?>? chooseFile, Func<BitmapSource, string, CancellationToken, Task>? saveImage)
+        Func<string?>? chooseFile, Func<BitmapSource, string, CancellationToken, Task>? saveImage, EditorView? savingEditor=null)
     {
         string? path = (chooseFile ?? (() =>
         {
@@ -1822,7 +1926,8 @@ public sealed partial class WorkbenchWindow : Window
         cancellationToken.ThrowIfCancellationRequested();
         if (path is null) return false;
         await (saveImage ?? ImageTransfer.SaveAsync)(bitmap, path, cancellationToken);
-        if (!exiting) status.Text = "合成图片已保存。";
+        if (!exiting && savingEditor is not null && ReferenceEquals(savingEditor,editor) && !settings.SensitiveMode) currentFile=Path.GetFileName(path);
+        if (!exiting) status.Text = UiText.T("合成图片已保存。");
         return true;
     }
 
@@ -1874,7 +1979,7 @@ public sealed partial class WorkbenchWindow : Window
     {
         if (startUpdater is not null && UpdateBlocker() is { } busy) return busy;
         if (pinEditor is not null) { pinEditor.Activate(); return "请先完成或关闭贴图编辑。"; }
-        if (exiting || applyingSettings || !ConfirmReplace(updating: startUpdater is not null))
+        if (exiting || applyingSettings || !ConfirmReplace(updating: startUpdater is not null, leaving:true))
             return "已暂缓重启，当前编辑已保留。准备好后再点「更新并重启」。";
         if (exitOnClose && historyPage is { HasDrafts: true } drafts && !await drafts.ResolveDraftsAsync())
             return "历史标签尚未保存，已暂缓退出。";

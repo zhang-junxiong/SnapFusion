@@ -174,8 +174,16 @@ public static class RemediationFeaturesProbe
     private static async Task ShowMaintenanceAsync(SettingsView view)
     {
         view.SelectCategory(4); await Idle();
-        Descendants<Expander>(view).Single(item => item.Header is string text && text.StartsWith("配置维护"))
-            .IsExpanded = true;
+        var transfer=Descendants<Expander>(view).Single(item=>AutomationProperties.GetAutomationId(item)=="Settings.Transfer");
+        transfer.IsExpanded=true;
+        await Idle();
+        if (!new[]{"导入设置…","导出设置…","恢复上次备份","恢复默认"}.All(label=>Button(transfer,label) is { IsEnabled:true,IsVisible:true }))
+            throw new InvalidOperationException("SETTINGS_TRANSFER_ENTRY_MISSING");
+        transfer.IsExpanded=false;
+        var maintenance=Descendants<Expander>(view).Single(item=>AutomationProperties.GetAutomationId(item)=="Settings.Maintenance");
+        maintenance.IsExpanded=true;
+        await Idle();
+        Button(maintenance,"本地扩展…").BringIntoView();
         await Idle();
     }
     private static Button Button(DependencyObject root, string content) => Descendants<Button>(root).Single(button => Equals(button.Content, content));

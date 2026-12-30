@@ -160,7 +160,7 @@ public sealed partial class CaptureOverlayWindow : Window
         // BindFrozenFrame samples the actual pointer before first presentation.
         cursor = lastPhysicalCursor = bounds.Origin;
 
-        Title = pickColor ? "SnapFusion · 拾取颜色" : "SnapFusion · 选择截图区域";
+        Title = pickColor ? UiText.T("SnapFusion · 拾取颜色") : UiText.T("SnapFusion · 选择截图区域");
         WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize;
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -190,21 +190,21 @@ public sealed partial class CaptureOverlayWindow : Window
         var toolbarContent = new StackPanel();
         toolbarContent.Children.Add(new TextBlock
         {
-            Text = pickColor ? "拾取颜色" : "选择截图区域", FontSize = 16, FontWeight = FontWeights.SemiBold,
+            Text = pickColor ? UiText.T("拾取颜色") : UiText.T("选择截图区域"), FontSize = 16, FontWeight = FontWeights.SemiBold,
             Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 5)
         });
         toolbarContent.Children.Add(instructions = new TextBlock
         {
-            Text = pickColor ? "单击 / Enter 取色 · Esc 取消\n方向键移动采样点（1 像素）"
-                : regionOnly ? "拖选松手 / 单击窗口后直接标注 · 滚轮 / Tab 切换层级 · F2 识别控件\n方向键微调 · Enter 进入标注 · Esc 取消"
-                : $"拖选 / 单击窗口 · 滚轮 / Tab 切换层级 · F2 识别控件 · Enter / 双击确认 · Esc 取消\n方向键移动 1 像素 · Shift+方向键改大小 · Shift 拖动 {selection.AspectWidth}:{selection.AspectHeight} · R 重选",
+            Text = pickColor ? UiText.T("单击 / Enter 取色 · Esc 取消\n方向键移动采样点（1 像素）")
+                : regionOnly ? UiText.T("拖选松手 / 单击窗口后直接标注 · 滚轮 / Tab 切换层级 · F2 控件 / Ctrl+F2 画面\n方向键微调 · Enter 进入标注 · Esc 取消")
+                : $"拖选 / 单击窗口 · 滚轮 / Tab 切换层级 · F2 控件 / Ctrl+F2 画面 · Enter / 双击确认 · Esc 取消\n方向键移动 1 像素 · Shift+方向键改大小 · Shift 拖动 {selection.AspectWidth}:{selection.AspectHeight} · R 重选",
             Foreground = Brushes.White, FontSize = 12, TextWrapping = TextWrapping.Wrap
         });
         selectionText = new TextBlock { Foreground = Brushes.White, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 8) };
         toolbarContent.Children.Add(selectionText);
         var actions = new WrapPanel();
-        confirmButton = new Button { Content = pickColor ? "选取颜色  Enter" : regionOnly ? "进入标注  Enter" : "完成选区  Enter", Command = ConfirmCommand, MinHeight = 36, Padding = new Thickness(12, 6, 12, 6), IsEnabled = false };
-        cancelButton = new Button { Content = "取消  Esc", Command = CancelCommand, MinHeight = 36, Padding = new Thickness(12, 6, 12, 6) };
+        confirmButton = new Button { Content = pickColor ? UiText.T("选取颜色  Enter") : regionOnly ? UiText.T("进入标注  Enter") : UiText.T("完成选区  Enter"), Command = ConfirmCommand, MinHeight = 36, Padding = new Thickness(12, 6, 12, 6), IsEnabled = false };
+        cancelButton = new Button { Content = UiText.T("取消  Esc"), Command = CancelCommand, MinHeight = 36, Padding = new Thickness(12, 6, 12, 6) };
         confirmButton.Cursor = cancelButton.Cursor = Cursors.Arrow;
         AutomationProperties.SetName(confirmButton, pickColor ? "选取当前像素颜色" : regionOnly ? "进入快捷标注" : "完成当前截图选区");
         AutomationProperties.SetName(cancelButton, "取消截图并关闭覆盖层");
@@ -250,6 +250,7 @@ public sealed partial class CaptureOverlayWindow : Window
         Closed += (_, _) =>
         {
             closed = true;
+            panelQuery?.Cancel(); shell = null;
             InvalidateWindowRequest();
             regionHandoffPending = false;
             pointerTimer.Stop();
@@ -338,6 +339,7 @@ public sealed partial class CaptureOverlayWindow : Window
         {
             // EnsureHandle can fail after allocating a partial native surface.
             closed = true;
+            panelQuery?.Cancel(); shell = null;
             pointerTimer.Stop();
             CompositionTarget.Rendering -= OnPointerFrame;
             source?.RemoveHook(WindowHook);
@@ -382,9 +384,13 @@ public sealed partial class CaptureOverlayWindow : Window
         if (!closed && !closing) pointerTimer.Start();
     }
 
+    internal CaptureMetrics? Metrics { get; set; }
+    internal long CaptureStart { get; set; }
     private void FirstHover(object? sender, EventArgs e)
     {
         ContentRendered -= FirstHover;
+        if (IsFrameBound && started && IsVisible) Metrics?.Record(CaptureStage.SelectionRendered, CaptureStart, Stopwatch.GetTimestamp());
+        if (!closed && !closing && !regionHandoffPending && !selection.IsDragging) shell?.RaiseIfStillForeground(handle);
         if (!closed && !closing && !regionHandoffPending && !selection.IsDragging) RefreshPointer();
     }
 
@@ -393,6 +399,7 @@ public sealed partial class CaptureOverlayWindow : Window
         if (!IsFrameBound) throw new InvalidOperationException("A real capture frame must be bound before showing the overlay.");
         // Activate only once WPF has attached the bound visual; StartInteraction owns focus.
         ShowActivated = false;
+        PresentationTiming.Begin(this);
         Show();
         // Remain safe if Loaded occurred earlier; only a real, bound Show may
         // activate the overlay and begin sampling the pointer.
@@ -478,8 +485,8 @@ public sealed partial class CaptureOverlayWindow : Window
     internal void ConfigureQuickText()
     {
         if (!regionOnly || started) throw new InvalidOperationException("框选提字需要尚未显示的区域选框。");
-        instructions.Text = "拖选松手或单击窗口后在本机提字 · 滚轮 / Tab 切换层级 · F2 识别控件\n方向键微调 · Enter 提字 · Esc 取消";
-        confirmButton.Content = "提取文字  Enter";
+        instructions.Text = UiText.T("拖选松手或单击窗口后在本机提字 · 滚轮 / Tab 切换层级 · F2 控件 / Ctrl+F2 画面\n方向键微调 · Enter 提字 · Esc 取消");
+        confirmButton.Content = UiText.T("提取文字  Enter");
         AutomationProperties.SetName(confirmButton, "提取选区文字");
     }
 
@@ -487,7 +494,7 @@ public sealed partial class CaptureOverlayWindow : Window
     {
         if (!regionOnly || started) throw new InvalidOperationException("快截模式需要尚未显示的区域选框。");
         copyOnRelease = true;
-        instructions.Text = "拖动松手或单击已识别的窗口即复制 · 滚轮 / Tab 切换层级 · F2 识别控件\n方向键微调 · Enter 复制 · Esc 取消";
+        instructions.Text = UiText.T("拖动松手或单击已识别的窗口即复制 · 滚轮 / Tab 切换层级 · F2 控件 / Ctrl+F2 画面\n方向键微调 · Enter 复制 · Esc 取消");
         confirmButton.Content = "复制选区  Enter";
         AutomationProperties.SetName(confirmButton, "复制当前选区");
         AutomationProperties.SetName(surface, "拖选松手复制到剪贴板。Enter 复制，Esc 取消。");
@@ -570,6 +577,7 @@ public sealed partial class CaptureOverlayWindow : Window
         closeEnteredQpc = Stopwatch.GetTimestamp();
         Close();
         closeReturnedQpc = Stopwatch.GetTimestamp();
+        if (retireAfterRender) Metrics?.Record(CaptureStage.EditorHandoff,mouseUpEnteredQpc,closeReturnedQpc);
     }
 
     public Task<CaptureFrame?> SelectAsync()
@@ -609,7 +617,7 @@ public sealed partial class CaptureOverlayWindow : Window
         mouseDownPoint = cursor;
         InvalidateWindowRequest();
         candidateRevision++;
-        selection.BeginDrag(cursor);
+        selection.BeginDrag(BeginSnappedDrag());
         if (Keyboard.IsKeyDown(Key.Space)) selection.SetDragPan(true, cursor);
         dragMoved = false;
         selectionFromWindow = false;
@@ -654,7 +662,7 @@ public sealed partial class CaptureOverlayWindow : Window
         if (dragMoved)
         {
             var previousSelection = selection.Selection;
-            selection.UpdateDrag(cursor, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            UpdateDragPoint();
             if (cursor != previousCursor || selection.Selection != previousSelection) surface.InvalidateVisual();
         }
     }
@@ -669,7 +677,7 @@ public sealed partial class CaptureOverlayWindow : Window
         if (cursor != mouseDownPoint) dragMoved = true;
         if (dragMoved)
         {
-            selection.UpdateDrag(cursor, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            UpdateDragPoint();
             selection.EndDrag();
         }
         else
@@ -767,7 +775,7 @@ public sealed partial class CaptureOverlayWindow : Window
         base.OnPreviewKeyDown(e);
         if (e.Key == Key.Space && selection.IsDragging && !regionHandoffPending)
         {
-            if (!e.IsRepeat) { RefreshPointerAndDrag(); selection.SetDragPan(true, cursor); }
+            if (!e.IsRepeat) { RefreshPointerAndDrag(); snapTarget=null; selection.SetDragPan(true, cursor); }
             e.Handled = true;
             return;
         }
@@ -794,7 +802,7 @@ public sealed partial class CaptureOverlayWindow : Window
         }
         if (e.Key == Key.F2 && !pickColor && !selection.IsDragging && selection.Selection is null)
         {
-            if (!e.IsRepeat) RequestFinePick();
+            if (!e.IsRepeat) RequestControl(Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
             e.Handled = true;
             return;
         }
@@ -1136,7 +1144,7 @@ public sealed partial class CaptureOverlayWindow : Window
         selectionText.Text = bounds is { IsEmpty: false } rectangle
             ? $"{rectangle.Width} × {rectangle.Height} 像素 · 左上角 ({rectangle.X}, {rectangle.Y})" +
               (selection.Selection is null ? $" · 窗口 {candidateIndex + 1}/{candidates.Count}" : " · 可继续微调")
-            : "拖动创建选区，或移动鼠标识别窗口。";
+            : UiText.T("拖动创建选区，或移动鼠标识别窗口。");
         if (pickColor && IsFrameBound)
         {
             var color = frozenFrame.GetPixel(cursor);
@@ -1144,7 +1152,7 @@ public sealed partial class CaptureOverlayWindow : Window
         }
         if (!pickColor && selection.Selection is null)
         {
-            if (CurrentDetection == WindowDetection.Manual) selectionText.Text = "拖动创建选区。";
+            if (CurrentDetection == WindowDetection.Manual) selectionText.Text = UiText.T("拖动创建选区。");
             selectionText.Text += "\n" + DetectionLabel(CurrentDetection) + " · F3 切换" +
                 (DetectionRules is null ? "" : " · Shift+F3 记住此程序");
             if (detectionNotice is not null) selectionText.Text += "\n" + detectionNotice;
@@ -1173,13 +1181,19 @@ public sealed partial class CaptureOverlayWindow : Window
     private void PositionToolbar()
     {
         var physicalMonitor = CurrentMonitorBounds;
-        if (toolbarMonitor == physicalMonitor && toolbarDpi == dpi) return;
+        bool placeBelow = PlaceHelpBelow(physicalMonitor);
+        if (toolbarMonitor == physicalMonitor && toolbarDpi == dpi && helpAtBottom == placeBelow) return;
+        helpAtBottom = placeBelow;
         toolbarMonitor = physicalMonitor;
         toolbarDpi = dpi;
         var monitor = ToDip(physicalMonitor);
         toolbar.Width = Math.Max(120, Math.Min(760, monitor.Width - 32));
         Canvas.SetLeft(toolbar, monitor.Left + Math.Max(0, (monitor.Width - toolbar.Width) / 2));
-        Canvas.SetTop(toolbar, monitor.Top + 16);
+        if (placeBelow && !toolbar.IsMeasureValid)
+            toolbar.Measure(new Size(toolbar.Width, double.PositiveInfinity));
+        Canvas.SetTop(toolbar, placeBelow
+            ? Math.Max(monitor.Top + 16, monitor.Bottom - Math.Max(136, toolbar.DesiredSize.Height) - 16)
+            : monitor.Top + 16);
     }
 
     private void RenderSurface(DrawingContext context)

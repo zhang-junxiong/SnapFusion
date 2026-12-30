@@ -11,7 +11,7 @@ using SnapFusion.App.Services;
 
 namespace SnapFusion.App;
 
-public sealed class SettingsView : UserControl
+public sealed partial class SettingsView : UserControl
 {
     public event Action<bool>? CloseRequested;
     public bool IsSaving { get; private set; }
@@ -25,18 +25,18 @@ public sealed class SettingsView : UserControl
         HorizontalContentAlignment = HorizontalAlignment.Stretch; VerticalContentAlignment = VerticalAlignment.Stretch;
 
         var layout = new DockPanel { Margin = new Thickness(24) };
-        var heading = UiLayout.PageTitle("偏好设置");
+        var heading = UiLayout.PageTitle(UiText.T("偏好设置"));
         heading.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(heading, Dock.Top); layout.Children.Add(heading);
         var bottom = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(bottom, Dock.Bottom); layout.Children.Add(bottom);
-        var message = Help("保存后生效 · Ctrl+Tab 切换分类");
+        var message = Help(UiText.T("保存后生效 · Ctrl+Tab 切换分类"));
         AutomationProperties.SetLiveSetting(message, AutomationLiveSetting.Polite);
         var feedback = new ScrollViewer { Content = message, MaxHeight = 52, VerticalAlignment = VerticalAlignment.Center,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var save = new Button { Content = "保存设置", IsDefault = true, Style = UiTheme.Style("PrimaryButton") };
-        var cancel = new Button { Content = "取消" };
+        var save = new Button { Content = UiText.T("保存设置"), IsDefault = true, Style = UiTheme.Style("PrimaryButton") };
+        var cancel = new Button { Content = UiText.T("取消") };
         buttons.Children.Add(save); buttons.Children.Add(cancel);
         cancel.Click += (_, _) => { if (!IsSaving) CloseRequested?.Invoke(false); };
         DockPanel.SetDock(buttons, Dock.Right); bottom.Children.Add(buttons); bottom.Children.Add(feedback);
@@ -55,44 +55,47 @@ public sealed class SettingsView : UserControl
             tabs.Items.Add(new TabItem { Header = title, Content = scroll });
             return content;
         }
-        var capture = Page("截图");
-        var border = Check("窗口选择包含系统调整边框", current.IncludeWindowBorders);
-        border.ToolTip = "关闭时按可见边缘选择；开启时包含系统调整窗口大小的外边框。";
+        var capture = Page(UiText.T("截图"));
+        var border = Check(UiText.T("窗口选择包含系统调整边框"), current.IncludeWindowBorders);
+        border.ToolTip = UiText.T("关闭时按可见边缘选择；开启时包含系统调整窗口大小的外边框。");
         capture.Children.Add(border);
-        capture.Children.Add(new TextBlock { Text = "窗口阴影 / 边缘外扩", FontWeight = FontWeights.SemiBold, Margin = new(0, 4, 0, 6) });
+        var snap = Check(UiText.T("手动框选靠近已识别边缘时吸附（按住 Alt 暂停）"), current.SnapToEdges);
+        capture.Children.Add(snap);
+        capture.Children.Add(Help(UiText.T("F2 细选控件，Ctrl+F2 直接按冻结画面细选。选区开始移动后停止识别。")));
+        capture.Children.Add(new TextBlock { Text = UiText.T("窗口阴影 / 边缘外扩"), FontWeight = FontWeights.SemiBold, Margin = new(0, 4, 0, 6) });
         var shadowEdges = new WrapPanel();
         TextBox ShadowEdge(string label, int value)
         {
             var input = new TextBox { Text = value.ToString(CultureInfo.InvariantCulture), Width = 68, MaxLength = 3 };
-            AutomationProperties.SetName(input, "窗口阴影外扩" + label);
+            AutomationProperties.SetName(input, UiText.T("窗口阴影外扩") + label);
             UiLayout.Field(shadowEdges, label, input);
             return input;
         }
-        TextBox[] shadowInputs = [ShadowEdge("左", current.WindowShadowLeft), ShadowEdge("上", current.WindowShadowTop),
-            ShadowEdge("右", current.WindowShadowRight), ShadowEdge("下", current.WindowShadowBottom)];
-        var clearShadow = new Button { Content = "不外扩", Margin = new(0, 18, 0, 8), VerticalAlignment = VerticalAlignment.Center };
+        TextBox[] shadowInputs = [ShadowEdge(UiText.T("左"), current.WindowShadowLeft), ShadowEdge(UiText.T("上"), current.WindowShadowTop),
+            ShadowEdge(UiText.T("右"), current.WindowShadowRight), ShadowEdge(UiText.T("下"), current.WindowShadowBottom)];
+        var clearShadow = new Button { Content = UiText.T("不外扩"), Margin = new(0, 18, 0, 8), VerticalAlignment = VerticalAlignment.Center };
         clearShadow.Click += (_, _) => { foreach (var input in shadowInputs) input.Text = "0"; };
         shadowEdges.Children.Add(clearShadow); capture.Children.Add(shadowEdges);
-        capture.Children.Add(Help("每边 0–512 像素，0 表示不外扩。"));
+        capture.Children.Add(Help(UiText.T("每边 0–512 像素，0 表示不外扩。")));
         capture.Children.Add(UiLayout.Details("外扩范围说明", Help("仅扩展顶层窗口选区，不补绘被遮挡内容。子窗口、自由拖选、滚动与录制区域不外扩；确认前可在预览中核对。")));
-        var autoNumber = Check("保存截图时默认文件名自动编号（默认关闭）", current.AutoNumberFiles);
+        var autoNumber = Check(UiText.T("保存截图时默认文件名自动编号（默认关闭）"), current.AutoNumberFiles);
         autoNumber.ToolTip = "文件名末尾添加递增序号，例如 SnapFusion-20261112-093000-0001.png。取消保存可能留下空号。";
         capture.Children.Add(autoNumber);
         var scale = new ComboBox { ItemsSource = Enumerable.Range(2, 15), SelectedItem = current.MagnifierScale, Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
         var selectionFields = new WrapPanel();
-        UiLayout.Field(selectionFields, "放大镜倍率(_M)", scale);
+        UiLayout.Field(selectionFields, UiText.T("放大镜倍率(_M)"), scale);
         capture.Children.Add(selectionFields);
-        var aspectChoices = new[] { new AspectChoice("1:1 · 正方形", 1, 1), new AspectChoice("4:3", 4, 3), new AspectChoice("16:9", 16, 9), new AspectChoice("自定义", 0, 0) };
+        var aspectChoices = new[] { new AspectChoice(UiText.T("1:1 · 正方形"), 1, 1), new AspectChoice("4:3", 4, 3), new AspectChoice("16:9", 16, 9), new AspectChoice(UiText.T("自定义"), 0, 0) };
         var aspect = new ComboBox { ItemsSource = aspectChoices, Width = 220, HorizontalAlignment = HorizontalAlignment.Left };
-        AutomationProperties.SetName(aspect, "Shift 拖动固定比例");
+        AutomationProperties.SetName(aspect, UiText.T("Shift 拖动固定比例"));
         var aspectWidth = new TextBox { Text = current.CaptureAspectWidth.ToString(CultureInfo.InvariantCulture), Width = 90, MaxLength = 4 };
         var aspectHeight = new TextBox { Text = current.CaptureAspectHeight.ToString(CultureInfo.InvariantCulture), Width = 90, MaxLength = 4 };
-        AutomationProperties.SetName(aspectWidth, "固定比例宽");
-        AutomationProperties.SetName(aspectHeight, "固定比例高");
+        AutomationProperties.SetName(aspectWidth, UiText.T("固定比例宽"));
+        AutomationProperties.SetName(aspectHeight, UiText.T("固定比例高"));
         var customAspect = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
-        var aspectHint = Help("自定义比例的宽、高均为 1–1000。");
-        customAspect.Children.Add(new Label { Content = "宽", Target = aspectWidth }); customAspect.Children.Add(aspectWidth);
-        customAspect.Children.Add(new Label { Content = "高", Target = aspectHeight }); customAspect.Children.Add(aspectHeight);
+        var aspectHint = Help(UiText.T("自定义比例的宽、高均为 1–1000。"));
+        customAspect.Children.Add(new Label { Content = UiText.T("宽"), Target = aspectWidth }); customAspect.Children.Add(aspectWidth);
+        customAspect.Children.Add(new Label { Content = UiText.T("高"), Target = aspectHeight }); customAspect.Children.Add(aspectHeight);
         void UpdateAspect()
         {
             if (aspect.SelectedItem is not AspectChoice selected) return;
@@ -107,21 +110,21 @@ public sealed class SettingsView : UserControl
         }
         aspect.SelectionChanged += (_, _) => UpdateAspect();
         aspect.SelectedItem = aspectChoices.FirstOrDefault(choice => choice.Width == current.CaptureAspectWidth && choice.Height == current.CaptureAspectHeight) ?? aspectChoices[^1];
-        UiLayout.Field(selectionFields, "Shift 拖动固定比例", aspect);
+        UiLayout.Field(selectionFields, UiText.T("Shift 拖动固定比例"), aspect);
         capture.Children.Add(customAspect);
         capture.Children.Add(aspectHint);
 
-        var hotkeys = Page("快捷键");
-        hotkeys.Children.Add(Help("点击“录制”后按下组合键，Esc 取消。F12 不可用。"));
+        var hotkeys = Page(UiText.T("快捷键"));
+        hotkeys.Children.Add(Help(UiText.T("点击“录制”后按下组合键，Esc 取消。F12 不可用。")));
         var defaults = new AppSettings();
         var editors = new List<HotkeyEditor>();
-        editors.Add(new HotkeyEditor("截图", "在任何窗口按下即可开始区域 / 窗口截图。", current.CaptureHotkeyEnabled, current.CaptureModifiers, current.CaptureKey, defaults.CaptureModifiers, defaults.CaptureKey));
-        editors.Add(new HotkeyEditor("贴图显示/隐藏", "显示或隐藏全部贴图窗口。", current.PinVisibilityHotkeyEnabled, current.PinVisibilityModifiers, current.PinVisibilityKey, defaults.PinVisibilityModifiers, defaults.PinVisibilityKey));
-        editors.Add(new HotkeyEditor("贴图切换置顶", "切换所有贴图窗口的置顶状态。", current.PinTopmostHotkeyEnabled, current.PinTopmostModifiers, current.PinTopmostKey, defaults.PinTopmostModifiers, defaults.PinTopmostKey));
-        editors.Add(new HotkeyEditor("贴图退出穿透", "让所有贴图窗口重新接收鼠标输入。", current.PinRecoverHotkeyEnabled, current.PinRecoverModifiers, current.PinRecoverKey, defaults.PinRecoverModifiers, defaults.PinRecoverKey));
-        editors.Add(new HotkeyEditor("快截复制", "松开选区后复制，返回之前的应用。", current.QuickCopyHotkeyEnabled, current.QuickCopyModifiers, current.QuickCopyKey, defaults.QuickCopyModifiers, defaults.QuickCopyKey));
-        editors.Add(new HotkeyEditor("剪贴板贴图", "将剪贴板中的图片、文字或颜色贴到桌面。", current.ClipboardPinHotkeyEnabled, current.ClipboardPinModifiers, current.ClipboardPinKey, defaults.ClipboardPinModifiers, defaults.ClipboardPinKey));
-        editors.Add(new HotkeyEditor("框选提字", "松开选区后在本机识别，可直接划词复制或高亮。", current.QuickTextHotkeyEnabled, current.QuickTextModifiers, current.QuickTextKey, defaults.QuickTextModifiers, defaults.QuickTextKey));
+        editors.Add(new HotkeyEditor(UiText.T("截图"), UiText.T("在任何窗口按下即可开始区域 / 窗口截图。"), current.CaptureHotkeyEnabled, current.CaptureModifiers, current.CaptureKey, defaults.CaptureModifiers, defaults.CaptureKey));
+        editors.Add(new HotkeyEditor(UiText.T("贴图显示/隐藏"), UiText.T("显示或隐藏全部贴图窗口。"), current.PinVisibilityHotkeyEnabled, current.PinVisibilityModifiers, current.PinVisibilityKey, defaults.PinVisibilityModifiers, defaults.PinVisibilityKey));
+        editors.Add(new HotkeyEditor(UiText.T("贴图切换置顶"), UiText.T("切换所有贴图窗口的置顶状态。"), current.PinTopmostHotkeyEnabled, current.PinTopmostModifiers, current.PinTopmostKey, defaults.PinTopmostModifiers, defaults.PinTopmostKey));
+        editors.Add(new HotkeyEditor(UiText.T("贴图退出穿透"), UiText.T("让所有贴图窗口重新接收鼠标输入。"), current.PinRecoverHotkeyEnabled, current.PinRecoverModifiers, current.PinRecoverKey, defaults.PinRecoverModifiers, defaults.PinRecoverKey));
+        editors.Add(new HotkeyEditor(UiText.T("快截复制"), UiText.T("松开选区后复制，返回之前的应用。"), current.QuickCopyHotkeyEnabled, current.QuickCopyModifiers, current.QuickCopyKey, defaults.QuickCopyModifiers, defaults.QuickCopyKey));
+        editors.Add(new HotkeyEditor(UiText.T("剪贴板贴图"), UiText.T("将剪贴板中的图片、文字或颜色贴到桌面。"), current.ClipboardPinHotkeyEnabled, current.ClipboardPinModifiers, current.ClipboardPinKey, defaults.ClipboardPinModifiers, defaults.ClipboardPinKey));
+        editors.Add(new HotkeyEditor(UiText.T("框选提字"), UiText.T("松开选区后在本机识别，可直接划词复制或高亮。"), current.QuickTextHotkeyEnabled, current.QuickTextModifiers, current.QuickTextKey, defaults.QuickTextModifiers, defaults.QuickTextKey));
         foreach (var editor in editors) hotkeys.Children.Add(editor.View);
         void RefreshConflicts()
         {
@@ -135,51 +138,57 @@ public sealed class SettingsView : UserControl
         foreach (var editor in editors) editor.Changed += RefreshConflicts;
         RefreshConflicts();
 
-        var history = Page("历史与隐私");
-        var sensitive = Check("敏感模式：暂停所有自动内容落盘", current.SensitiveMode);
-        var historyEnabled = Check("将已完成的输出加入本地历史", current.HistoryEnabled);
-        var indexOcr = Check("本地识别历史图片，允许按图中文字搜索", current.HistoryOcrIndexEnabled);
+        var history = Page(UiText.T("历史与隐私"));
+        var sensitive = Check(UiText.T("敏感模式：暂停所有自动内容落盘"), current.SensitiveMode);
+        var historyEnabled = Check(UiText.T("将已完成的输出加入本地历史"), current.HistoryEnabled);
+        var indexOcr = Check(UiText.T("本地识别历史图片，允许按图中文字搜索"), current.HistoryOcrIndexEnabled);
         indexOcr.ToolTip = "只识别已保存的合成图。开启后补识别已有图片，关闭后清除文字索引。";
-        var sourceApp = Check("记录截图来源应用的程序名（默认关闭）", current.SourceAppEnabled);
+        var sourceApp = Check(UiText.T("记录截图来源应用的程序名（默认关闭）"), current.SourceAppEnabled);
         var limit = new TextBox { Text = current.HistoryMaxMiB.ToString(CultureInfo.InvariantCulture), Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
         history.Children.Add(sensitive);
-        history.Children.Add(Help("暂停新增历史和贴图快照；手动保存不受影响，已有历史不会删除。"));
+        history.Children.Add(Help(UiText.T("暂停新增历史和贴图快照；手动保存不受影响，已有历史不会删除。")));
         history.Children.Add(historyEnabled);
         history.Children.Add(sourceApp);
-        history.Children.Add(Help("仅记录程序名，不记录路径或窗口标题。关闭后不再新增，已有记录需单独删除。"));
+        history.Children.Add(Help(UiText.T("仅记录程序名，不记录路径或窗口标题。关闭后不再新增，已有记录需单独删除。")));
         history.Children.Add(indexOcr);
-        history.Children.Add(Help("仅识别本机历史中的合成图片。关闭后清除文字索引。"));
+        history.Children.Add(Help(UiText.T("仅识别本机历史中的合成图片。关闭后清除文字索引。")));
         history.Children.Add(Help("默认只保存合成图。选择“下次输出保留可编辑原图”会同时保存原图和标注，裁剪、遮挡前内容可恢复。历史保存在本机。"));
-        history.Children.Add(new Label { Content = "历史容量上限（MiB，128–10240）(_H)", Target = limit }); history.Children.Add(limit);
+        history.Children.Add(new Label { Content = UiText.T("历史容量上限（MiB，128–10240）(_H)"), Target = limit }); history.Children.Add(limit);
 
-        var pins = Page("贴图");
-        var restore = Check("下次启动时恢复退出前的贴图", current.RestorePins);
+        var pins = Page(UiText.T("贴图"));
+        var restore = Check(UiText.T("下次启动时恢复退出前的贴图"), current.RestorePins);
         pins.Children.Add(restore);
-        pins.Children.Add(Help("定期在本机保存贴图快照。关闭此项或开启敏感模式会清除快照；暂停历史记录不影响贴图恢复。"));
+        pins.Children.Add(Help(UiText.T("定期在本机保存贴图快照。关闭此项或开启敏感模式会清除快照；暂停历史记录不影响贴图恢复。")));
         restore.ToolTip = "每 15 秒检查更新，退出时再次保存。恢复受数量和像素上限限制；恢复后的贴图可接收鼠标输入。敏感模式下不保存或恢复快照。";
         pins.Children.Add(Help("已有贴图与工作台图片独立。要给贴图打码，请右键选择“编辑这张贴图”，完成后点“更新原贴图”。"));
 
-        var general = Page("常规");
-        var startup = Check("登录 Windows 后启动 SnapFusion", current.StartupEnabled);
-        startup.ToolTip = "仅为当前 Windows 用户设置启动项。";
+        var general = Page(UiText.T("常规"));
+        var startup = Check(UiText.T("登录 Windows 后启动 SnapFusion"), current.StartupEnabled);
+        startup.ToolTip = UiText.T("仅为当前 Windows 用户设置启动项。");
         general.Children.Add(startup);
-        general.Children.Add(UiLayout.Details("诊断日志内容", Help("日志保存在本机，仅记录事件码、异常类别与耗时，不含图片、识别文字、剪贴板正文、文件路径或窗口标题。")));
+        general.Children.Add(UiLayout.Details(UiText.T("诊断日志内容"), Help("日志保存在本机，仅记录事件码、异常类别与耗时，不含图片、识别文字、剪贴板正文、文件路径或窗口标题。")));
 
-        var appearance = Page("外观");
-        var themeChoices = new[] { new ThemeChoice("浅色", "Light"), new ThemeChoice("深色", "Dark"), new ThemeChoice("跟随系统", "System") };
+        var appearance = Page(UiText.T("外观"));
+        var languages=new[] {new ThemeChoice("简体中文","zh-CN"),new ThemeChoice("繁體中文","zh-TW"), new ThemeChoice("English","en-US")};
+        var language=new ComboBox { ItemsSource=languages,DisplayMemberPath="Label",Width=208,HorizontalAlignment=HorizontalAlignment.Left,
+            SelectedItem=languages.First(item=>item.Value==current.Language) };
+        AutomationProperties.SetName(language,UiText.T("界面语言 / Language"));
+        var themeChoices = new[] { new ThemeChoice(UiText.T("浅色"), "Light"), new ThemeChoice(UiText.T("深色"), "Dark"), new ThemeChoice(UiText.T("跟随系统"), "System") };
         var theme = new ComboBox
         {
             ItemsSource = themeChoices, DisplayMemberPath = "Label", Width = 156, HorizontalAlignment = HorizontalAlignment.Left,
             SelectedItem = themeChoices.First(choice => choice.Value == UiTheme.ToSetting(UiTheme.Parse(current.Theme)))
         };
         var themeRow = new WrapPanel();
-        UiLayout.Field(themeRow, "颜色模式", theme);
+        UiLayout.Field(themeRow, UiText.T("颜色模式"), theme);
         appearance.Children.Add(themeRow);
-        AutomationProperties.SetName(theme, "颜色模式");
-        theme.ToolTip = "保存后应用到所有窗口；“跟随系统”使用 Windows 的应用主题。";
-        appearance.Children.Add(Help("保存后应用到所有窗口。选择“跟随系统”时，颜色会随 Windows 的应用模式变化。"));
+        AutomationProperties.SetName(theme, UiText.T("颜色模式"));
+        theme.ToolTip = UiText.T("保存后应用到所有窗口；“跟随系统”使用 Windows 的应用主题。");
+        appearance.Children.Add(Help(UiText.T("保存后应用到所有窗口。选择“跟随系统”时，颜色会随 Windows 的应用模式变化。")));
         var sample = ThemeSample();
         themeRow.Children.Add(sample);
+        appearance.Children.Add(language);
+        appearance.Children.Add(Help(UiText.T("重启后生效。英文覆盖常用操作，部分高级提示仍显示简体中文。")));
         void PreviewTheme()
         {
             if (!sample.IsLoaded || theme.SelectedItem is not ThemeChoice choice) return;
@@ -195,7 +204,7 @@ public sealed class SettingsView : UserControl
             var children = page.Children.Cast<UIElement>().ToArray(); page.Children.Clear();
             for (int index = 0; index < groups.Length; index++)
             {
-                var section = UiLayout.Section(page, groups[index].Title);
+                var section = UiLayout.Section(page, UiText.T(groups[index].Title));
                 int start = Array.IndexOf(children, groups[index].Start);
                 int end = index + 1 == groups.Length ? children.Length : Array.IndexOf(children, groups[index + 1].Start);
                 for (int item = start; item < end; item++) section.Children.Add(children[item]);
@@ -203,27 +212,30 @@ public sealed class SettingsView : UserControl
         }
         UIElement Before(StackPanel page, UIElement item) => page.Children[page.Children.IndexOf(item) - 1];
         Group(capture, (border, "窗口选取"), (autoNumber, "文件命名"), (selectionFields, "选区辅助"));
-        var windowOptions = new Expander { Header = "高级：窗口边缘与阴影", Margin = new Thickness(0, 0, 0, 12) };
+        var windowOptions = new Expander { Header = UiText.T("高级：窗口边缘与阴影"), Margin = new Thickness(0, 0, 0, 12) };
         var edges = capture.Children[0]; capture.Children.RemoveAt(0); windowOptions.Content = edges;
         var selectionOptions = capture.Children[1]; capture.Children.RemoveAt(1); capture.Children.Insert(0, selectionOptions);
         capture.Children.Add(windowOptions);
-        Group(history, (sensitive, "隐私保护"), (historyEnabled, "本地历史"), (Before(history, limit), "存储容量"));
+        Group(history, (sensitive, "隐私保护"), (historyEnabled, UiText.T("本地历史")), (Before(history, limit), "存储容量"));
         Group(pins, (restore, "贴图恢复")); Group(general, (startup, "启动与诊断"));
-        Group(appearance, (themeRow, "界面主题"));
+        Group(appearance, (themeRow,"界面主题"), (language,"界面语言 / Language"));
         var aiStore = dataDirectory is null ? OpenAiConfigurationStore.ForCurrentUser() : new OpenAiConfigurationStore(dataDirectory);
-        var aiSection = UiLayout.Section(general, "OpenAI 截图助手");
+        var aiSection = UiLayout.Section(general, UiText.T("OpenAI 截图助手"));
         var aiStatus = Help(""); aiSection.Children.Add(aiStatus);
         void RefreshAiStatus() => aiStatus.Text = aiStore.IsConfigured
             ? "已配置。AI 仅在你点击发送后联网；OCR 提字和扫码仍在本机运行。"
             : "未配置。提字和扫码无需密钥。翻译可选择本机 Ollama 或 LM Studio，缺陷草稿等云端功能需配置密钥。";
         RefreshAiStatus();
-        var aiConfigure = new Button { Content = "配置 OpenAI…", HorizontalAlignment = HorizontalAlignment.Left };
-        AutomationProperties.SetName(aiConfigure, "配置 OpenAI 截图助手");
+        var aiConfigure = new Button { Content = UiText.T("配置 OpenAI…"), HorizontalAlignment = HorizontalAlignment.Left };
+        AutomationProperties.SetName(aiConfigure, UiText.T("配置 OpenAI 截图助手"));
         aiConfigure.Click += (_, _) => { OpenAiSettingsDialog.Open(Window.GetWindow(this), aiStore); RefreshAiStatus(); };
         aiSection.Children.Add(aiConfigure);
+        if (dataDirectory is not null)
+            general.Children.Add(BuildTransfer(current, apply, dataDirectory, tabs, save, cancel, message));
         if (toolbar is not null)
         {
-            maintenance = UiLayout.Details("配置维护：导入、导出与恢复默认", toolbar);
+            maintenance = UiLayout.Details(UiText.T("扩展、诊断与退出"), toolbar);
+            AutomationProperties.SetAutomationId(maintenance,"Settings.Maintenance");
             general.Children.Add(maintenance);
         }
         foreach (var input in new[] { aspectWidth, aspectHeight, limit })
@@ -276,13 +288,14 @@ public sealed class SettingsView : UserControl
                 QuickTextHotkeyEnabled = editors[6].Enabled, QuickTextKey = editors[6].VirtualKey, QuickTextModifiers = editors[6].Modifiers,
                 QuickCopyHotkeyEnabled = editors[4].Enabled, QuickCopyKey = editors[4].VirtualKey, QuickCopyModifiers = editors[4].Modifiers,
                 PinRecoverHotkeyEnabled = editors[3].Enabled, PinRecoverKey = editors[3].VirtualKey, PinRecoverModifiers = editors[3].Modifiers,
-                IncludeWindowBorders = border.IsChecked == true, MagnifierScale = selectedScale, AutoNumberFiles = autoNumber.IsChecked == true,
+                IncludeWindowBorders = border.IsChecked == true, SnapToEdges = snap.IsChecked == true, MagnifierScale = selectedScale, AutoNumberFiles = autoNumber.IsChecked == true,
                 WindowShadowLeft = shadowValues[0], WindowShadowTop = shadowValues[1],
                 WindowShadowRight = shadowValues[2], WindowShadowBottom = shadowValues[3],
                 CaptureAspectWidth = selectedAspectWidth, CaptureAspectHeight = selectedAspectHeight,
                 HistoryEnabled = historyEnabled.IsChecked == true, SensitiveMode = sensitive.IsChecked == true,
                 HistoryMaxMiB = maximum, SourceAppEnabled = sourceApp.IsChecked == true, HistoryOcrIndexEnabled = indexOcr.IsChecked == true,
                 RestorePins = restore.IsChecked == true, StartupEnabled = startup.IsChecked == true,
+                Language = (language.SelectedItem as ThemeChoice)?.Value ?? current.Language,
                 Theme = theme.SelectedItem is ThemeChoice choice ? choice.Value : current.Theme
             };
             try { changed.Validate(); }
@@ -321,7 +334,7 @@ public sealed class SettingsView : UserControl
     private static Border ThemeSample()
     {
         var content = new StackPanel();
-        var title = UiLayout.Caption("快捷工具栏预览");
+        var title = UiLayout.Caption(UiText.T("快捷工具栏预览"));
         title.Margin = new Thickness(0, 0, 0, 4);
         content.Children.Add(title);
         var tools = new WrapPanel();
@@ -386,15 +399,15 @@ public sealed class SettingsView : UserControl
             modifiers = initialModifiers;
             virtualKey = initialVirtualKey;
 
-            enabled = new CheckBox { Content = "启用", IsChecked = isEnabled, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            enabled = new CheckBox { Content = UiText.T("启用"), IsChecked = isEnabled, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(enabled, title + "：启用");
             chips = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-            record = new Button { Content = "录制", Style = UiTheme.Style("GhostButton") };
-            AutomationProperties.SetName(record, "录制" + title + "快捷键");
-            record.ToolTip = "点击后按下组合键，Esc 取消";
-            reset = new Button { Content = "重置", Style = UiTheme.Style("GhostButton") };
-            AutomationProperties.SetName(reset, "重置" + title + "快捷键");
-            reset.ToolTip = "恢复默认组合";
+            record = new Button { Content = UiText.T("录制"), Style = UiTheme.Style("GhostButton") };
+            AutomationProperties.SetName(record, UiText.T("录制") + title + UiText.T("快捷键"));
+            record.ToolTip = UiText.T("点击后按下组合键，Esc 取消");
+            reset = new Button { Content = UiText.T("重置"), Style = UiTheme.Style("GhostButton") };
+            AutomationProperties.SetName(reset, UiText.T("重置") + title + UiText.T("快捷键"));
+            reset.ToolTip = UiText.T("恢复默认组合");
             message = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
 
             var row = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -521,7 +534,7 @@ public sealed class SettingsView : UserControl
         private void RebuildMessage()
         {
             message.Visibility = recording || conflict is not null ? Visibility.Visible : Visibility.Collapsed;
-            if (recording) { message.Text = "按下组合键完成录制，Esc 取消。"; message.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); return; }
+            if (recording) { message.Text = UiText.T("按下组合键完成录制，Esc 取消。"); message.SetResourceReference(TextBlock.ForegroundProperty, "MutedForegroundBrush"); return; }
             if (conflict is not null) { message.Text = conflict; message.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush"); return; }
             message.Text = string.Empty;
         }

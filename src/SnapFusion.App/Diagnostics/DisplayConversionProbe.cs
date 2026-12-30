@@ -18,7 +18,7 @@ internal static class DisplayConversionProbe
         if (File.Exists(path)) throw new IOException("报告已存在。");
         var measurements = new List<object>();
         bool allMatched = true;
-        foreach (var (width, height) in new[] { (2560, 1440), (7680, 2160) })
+        foreach (var (width, height) in new[] { (2560, 1440), (3840, 2160), (7680, 2160) })
         {
             int stride = checked(width * 4);
             byte[] pixels = new byte[stride * height];

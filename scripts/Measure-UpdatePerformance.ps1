@@ -2,7 +2,8 @@
 param(
     [string]$Executable,
     [string]$OutputDirectory,
-    [switch]$ComponentsOnly
+    [switch]$ComponentsOnly,
+    [switch]$IncludeSession
 )
 $ErrorActionPreference = 'Stop'
 if (-not $Executable) { $Executable = Join-Path $PSScriptRoot 'SnapFusion.exe' }
@@ -24,6 +25,9 @@ $steps = @(
     @{ Name='display'; Switch='--display-conversion'; Timeout=120 },
     @{ Name='clipboard'; Switch='--clipboard-warm'; Timeout=300 }
 )
+if ($IncludeSession) {
+    $steps = @(@{ Name='session'; Switch='--session-perf'; Timeout=80 }, @{ Name='memory'; Switch='--capture-path'; Timeout=180 }) + $steps
+}
 if (-not $ComponentsOnly) {
     $steps += @{ Name='desktop'; Switch='--desktop-warm'; Timeout=390 }
 }
@@ -53,7 +57,11 @@ $records = foreach ($step in $steps) {
             continue
         }
         $r = Get-Content -Raw -Encoding UTF8 -LiteralPath $report | ConvertFrom-Json
-        if ($step.Name -eq 'desktop') {
+        if ($step.Name -eq 'session') {
+            [pscustomobject]@{ Stage='session'; ExitCode=$code; Status="Cold ms $($r.firstFrameMs) / OCR ms $($r.ocrMs) / peak private bytes $($r.peakCombinedPrivate)"; P50ms=$null; P95ms=$null }
+        } elseif ($step.Name -eq 'memory') {
+            [pscustomobject]@{ Stage='memory'; ExitCode=$code; Status="Samples $($r.memory.Count) / within 200 ms $($r.measuredButtonPathWithin200Ms)"; P50ms=$r.triggerToOverlayP50Ms; P95ms=$r.triggerToOverlayP95Ms }
+        } elseif ($step.Name -eq 'desktop') {
             [pscustomobject]@{ Stage='desktop'; ExitCode=$code; Status=$r.status; P50ms=$r.warmP50Ms; P95ms=$r.warmP95Ms }
         } elseif ($step.Name -eq 'display') {
             foreach ($entry in $r.measurements) {

@@ -174,7 +174,8 @@ public sealed partial class WorkbenchWindow
             RestoreFocusAfterCopy = restoreFocusAfterCopy,
             CopyAsync = (bitmap, token) => OutputAsync(bitmap, token, async operation =>
             {
-                await (copy ?? ImageTransfer.CopyAsync)(bitmap, operation);
+                if (copy is not null) await copy(bitmap,operation);
+                else await CopyWithFeedbackAsync(bitmap, operation, deferred:true);
                 return true;
             }),
             InitialAnnotationColor = lastQuickAnnotationColor ?? settings.QuickAnnotationColor,

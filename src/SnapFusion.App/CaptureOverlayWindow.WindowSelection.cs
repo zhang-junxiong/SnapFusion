@@ -50,7 +50,9 @@ public sealed partial class CaptureOverlayWindow
         if (!closed && !closing) RequestAtPointer(confirm ? WindowRequest.Confirm : WindowRequest.Click);
     }
 
-    private void RequestFinePick()
+    private void RequestFinePick() => RequestControl(false);
+
+    internal void RequestControl(bool pixelsOnly)
     {
         RefreshPointer();
         if (closed || closing || fineLookup is not null || requestPoint is not null) return;
@@ -61,7 +63,17 @@ public sealed partial class CaptureOverlayWindow
             RefreshSelectionVisuals();
             return;
         }
-        fineStatus = "正在识别指针下的控件…";
+        pixelRequest = pixelsOnly;
+        if (!pixelRequest && shell is { } panel && panel.At(cursor,true) is { Count: > 1 } panelHits)
+        {
+            var child = panelHits[1];
+            tabbedCandidate = child.Handle; tabbedBounds = child.Bounds;
+            ApplyCandidates(panelHits,cursor);
+            fineStatus = "已定位系统面板控件 · 滚轮 / Tab 切换层级";
+            RefreshSelectionVisuals();
+            return;
+        }
+        fineStatus = UiText.T("正在识别指针下的控件…");
         RefreshSelectionVisuals();
         RequestAtPointer(WindowRequest.Fine);
     }
@@ -122,7 +134,7 @@ public sealed partial class CaptureOverlayWindow
         native = LimitWindowCandidates(native);
         nativeSnapshot = native;
         if (finePoint is null) return native;
-        if (finePoint != point || !native.Any(item => item == fineRoot))
+        if (finePoint != point || (fineRoot is null ? native.Any(item => !item.IsChild) : !native.Contains(fineRoot)))
         {
             fineCandidates = [];
             finePoint = null; fineRoot = null; fineStatus = null;
@@ -141,7 +153,8 @@ public sealed partial class CaptureOverlayWindow
     private async Task QueryFineAsync(PixelPoint point)
     {
         var root = nativeSnapshot.FirstOrDefault(item => !item.IsChild);
-        if (root is null) { fineStatus = "没有可识别的窗口，可直接拖选。"; RefreshSelectionVisuals(); return; }
+        if (pixelRequest || root is null) { await QueryPixelsAsync(point,root,pixelRequest); return; }
+        bool tryPixels = false;
         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         int revision = candidateRevision;
         fineLookup = wait;
@@ -168,19 +181,22 @@ public sealed partial class CaptureOverlayWindow
                 fineRoot = root; finePoint = point; fineCandidates = controls;
                 tabbedCandidate = root.Handle; tabbedBounds = controls[0].Bounds;
                 ApplyCandidates(nativeSnapshot, point);
-                fineStatus = "已定位控件 · 滚轮 / Tab 切换层级";
+                fineStatus = UiText.T("已定位控件 · 滚轮 / Tab 切换层级");
             }
-            else fineStatus = "未找到更小的控件，可按 Tab 或直接拖选。";
+            else tryPixels=true;
         }
-        catch (OperationCanceledException) { if (ReferenceEquals(fineLookup, wait)) fineStatus = "识别超时，可直接拖选。"; }
+        catch (OperationCanceledException) { tryPixels=true; }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException or System.IO.IOException or UnauthorizedAccessException)
-        { if (ReferenceEquals(fineLookup, wait)) fineStatus = "控件未提供边界，可直接拖选。"; }
+        { tryPixels=true; }
         finally
         {
             if (ReferenceEquals(fineLookup, wait))
             {
                 fineLookup = null;
-                if (CanApplyCandidateResult(revision)) RefreshSelectionVisuals();
+                if (CanApplyCandidateResult(revision) && tryPixels && point==cursor &&
+                    CurrentDetection==WindowDetection.Controls && nativeSnapshot.Contains(root))
+                    _ = QueryPixelsAsync(point,root,false);
+                else if (CanApplyCandidateResult(revision)) RefreshSelectionVisuals();
             }
         }
     }

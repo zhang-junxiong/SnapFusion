@@ -4,4 +4,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Text.zh-TW.json" LogicalName="SnapFusion.Text.zh-TW.json" WithCulture="false" />
+    <EmbeddedResource Include="Text.en.json" LogicalName="SnapFusion.Text.en.json" WithCulture="false" />
+  </ItemGroup>
 </Project>

@@ -31,6 +31,12 @@ public static class ImageTransfer
         cancellationToken.ThrowIfCancellationRequested();
         if(maximumPixels<1||maximumPixels>MaximumImagePixels)throw new ArgumentOutOfRangeException(nameof(maximumPixels));
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return Decode(stream,maximumPixels,cancellationToken);
+    }
+
+    internal static BitmapSource Decode(Stream stream,long maximumPixels,CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         if (stream.Length > 128 * 1024 * 1024) throw new InvalidDataException("Image file exceeds the size limit.");
         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.None);
         if (decoder.Frames.Count == 0) throw new InvalidDataException("Image contains no frame.");

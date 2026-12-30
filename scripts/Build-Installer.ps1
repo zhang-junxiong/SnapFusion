@@ -3,6 +3,7 @@ param(
     [string]$PackageRoot,
     [string]$OutputDirectory,
     [string]$IsccPath,
+    [hashtable]$Signing,
     [switch]$Force
 )
 $ErrorActionPreference = 'Stop'
@@ -73,6 +74,10 @@ Write-Host "Output     : $setupPath"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
 if (-not (Test-Path -LiteralPath $setupPath)) { throw "ISCC reported success but $setupPath is missing." }
 
+if ($Signing) {
+    . (Join-Path $PSScriptRoot 'ReleaseSigning.ps1')
+    Protect-SnapFusionExecutable -File $setupPath @Signing
+}
 $hash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash
 $size = (Get-Item -LiteralPath $setupPath).Length
 # Same layout as the ZIP checksum file: "<lowercase sha256>  <file name>".

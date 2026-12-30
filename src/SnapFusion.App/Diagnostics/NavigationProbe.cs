@@ -20,7 +20,7 @@ internal static class NavigationProbe
         {
             string data = Path.Combine(directory, theme, "local-data");
             new AppSettingsStore(Path.Combine(data, "config.json")).Save(new()
-            { Theme = theme, CaptureHotkeyEnabled = false, PinVisibilityHotkeyEnabled = false, PinTopmostHotkeyEnabled = false,
+            { Language=UiText.Language, Theme = theme, CaptureHotkeyEnabled = false, PinVisibilityHotkeyEnabled = false, PinTopmostHotkeyEnabled = false,
                 PinRecoverHotkeyEnabled = false, HistoryEnabled = true, RestorePins = false });
             var window = new WorkbenchWindow(false, data) { ShowActivated = false };
             try
@@ -39,33 +39,35 @@ internal static class NavigationProbe
                         string title = page switch { WorkbenchPage.Home => "工作台", WorkbenchPage.History => "历史记录",
                             WorkbenchPage.Pins => "贴图管理", WorkbenchPage.Tools => "工具箱",
                             WorkbenchPage.Recording => "屏幕录制", WorkbenchPage.Updates => "软件更新", _ => "偏好设置" };
-                        var navigation = Children<Button>(window).Single(b => AutomationProperties.GetName(b) == title);
+                        var navigation = Children<Button>(window).Single(b => AutomationProperties.GetName(b) == UiText.T(title));
                         navigation.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await window.PendingCommand; await Idle();
                         string key = $"{theme}-{size.Item1}x{size.Item2}-{page}";
-                        checks[key + "-selected"] = window.CurrentPage == page && AutomationProperties.GetItemStatus(navigation) == "当前页面"
-                            && Children<Button>(window).Count(b => AutomationProperties.GetItemStatus(b) == "当前页面") == 1;
+                        checks[key + "-selected"] = window.CurrentPage == page && AutomationProperties.GetItemStatus(navigation) == UiText.T("当前页面")
+                            && Children<Button>(window).Count(b => AutomationProperties.GetItemStatus(b) == UiText.T("当前页面")) == 1;
                         checks[key + "-same-window"] = Application.Current.Windows.Count == windows && new WindowInteropHelper(window).Handle == hwnd && window.OwnedWindows.Count == 0;
                         checks[key + "-preserves-editor"] = ReferenceEquals(window.Editor, original);
                         var content = window.ActivePageContent;
                         checks[key + "-full-content-area"] = content.IsVisible && content.ActualHeight >= ((FrameworkElement)window.Content).ActualHeight - 50
                             && content.ActualWidth >= window.ActualWidth - (size.Item1 >= 1000 && page != WorkbenchPage.Home ? 215 : 100);
                         if (page != WorkbenchPage.Home)
-                            checks[key + "-no-screenshot-chrome"] = !Children<Button>(window).Any(b => b.IsVisible && Equals(b.Content, "区域 / 窗口截图"))
-                                && !Children<CheckBox>(window).Any(c => c.IsVisible && c.Content is string s && s.StartsWith("下次输出"));
+                            checks[key + "-no-screenshot-chrome"] = !Children<Button>(window).Any(b => b.IsVisible && Equals(b.Content, UiText.T("区域 / 窗口截图")))
+                                && !Children<CheckBox>(window).Any(c => c.IsVisible && c.Content is string s && s.StartsWith(UiText.T("下次输出保留可编辑原图（被遮挡内容可恢复）"),StringComparison.Ordinal));
                         if (page == WorkbenchPage.Tools)
                         {
                             checks[key + "-all-tool-entries-in-view"] = Children<Button>(content).Where(b => b.IsVisible).All(b => Visible(b, window));
-                            checks[key + "-tools-only"] = Children<Button>(content).Count(b => b.IsVisible) == 4
-                                && !Children<Button>(content).Any(b => Equals(b.Content, "当前屏幕") || Equals(b.Content, "文件贴图…") || Equals(b.Content, "退出"));
+                            var tools=Children<Button>(content).Where(b=>b.IsVisible).Select(AutomationProperties.GetName).ToHashSet();
+                            checks[key + "-tools-only"] = Children<Button>(content).Count(b => b.IsVisible) == 5 &&
+                                tools.SetEquals(new[]{"文字与二维码","屏幕取色","图片对比","问题附件","截图工作流"}.Select(UiText.T))
+                                && !Children<Button>(content).Any(b => Equals(b.Content, UiText.T("当前屏幕")) || Equals(b.Content, UiText.T("文件贴图…")) || Equals(b.Content, UiText.T("退出")));
                         }
                         var navigationTargets = Children<Button>(window)
-                            .Where(b => new[] { "工作台", "屏幕录制", "历史记录", "贴图管理", "工具箱", "软件更新", "偏好设置" }.Contains(AutomationProperties.GetName(b)))
+                            .Where(b => new[] { "工作台", "屏幕录制", "历史记录", "贴图管理", "工具箱", "软件更新", "偏好设置" }.Select(UiText.T).Contains(AutomationProperties.GetName(b)))
                             .ToArray();
                         checks[key + "-navigation-reachable"] = navigationTargets.Length == 7 && navigationTargets.All(b => Visible(b, window));
                         if (page == WorkbenchPage.Home)
                         {
                             checks[key + "-capture-and-output-in-view"] = new[] { "区域 / 窗口截图", "重截上次区域", "复制  Ctrl+C", "保存…  Ctrl+S", "贴出当前图" }
-                                .All(label => Visible(Children<Button>(content).Single(b => Equals(b.Content, label)), window));
+                                .All(label => Visible(Children<Button>(content).Single(b => Equals(b.Content, UiText.T(label))), window));
                             var rectangles = navigationTargets.Select(b => b.TransformToAncestor(window).TransformBounds(new Rect(b.RenderSize)))
                                 .OrderBy(r => r.Top).ToArray();
                             checks[key + "-navigation-does-not-overlap"] = rectangles.Zip(rectangles.Skip(1), (a, b) => a.Bottom <= b.Top + .5).All(clear => clear);
@@ -77,31 +79,32 @@ internal static class NavigationProbe
                             await Idle();
                             var commands = Children<Button>(content).ToArray();
                             checks[key + "-search-and-batch-in-view"] = new[] { "搜索", "刷新", "批量删除…", "清空选择" }
-                                .All(label => Visible(commands.Single(b => Equals(b.Content, label)), window))
-                                && Visible(Children<CheckBox>(content).Single(c => Equals(c.Content, "全选本页")), window);
+                                .All(label => Visible(commands.Single(b => Equals(b.Content, UiText.T(label))), window))
+                                && Visible(Children<CheckBox>(content).Single(c => Equals(c.Content, UiText.T("全选本页"))), window);
                             var box = Children<CheckBox>(content).Single(c => c.Tag is Guid);
-                            var delete = commands.Single(b => Equals(b.Content, "批量删除…"));
+                            var delete = commands.Single(b => Equals(b.Content, UiText.T("批量删除…")));
                             bool separate = !delete.IsEnabled && !box.IsChecked.GetValueOrDefault() &&
-                                Children<TextBlock>(content).Any(t => t.Text == "正在预览 · 未勾选" && Visible(t, window));
+                                Children<TextBlock>(content).Any(t => t.Text == UiText.T("正在预览 · 未勾选") && Visible(t, window));
                             box.IsChecked = true; await Idle();
                             checks[key + "-explicit-check-controls-deletion"] = separate && delete.IsEnabled &&
-                                Children<TextBlock>(content).Any(t => t.Text == "正在预览 · 已勾选" && Visible(t, window));
+                                Children<TextBlock>(content).Any(t => t.Text == UiText.T("正在预览 · 已勾选") && Visible(t, window));
                             Snapshot(window, Path.Combine(directory, key + "-checked.png"));
-                            var switchView = commands.Single(b => Equals(b.Content, "缩略图"));
+                            var switchView = commands.Single(b => Equals(b.Content, UiText.T("缩略图")));
                             switchView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Idle();
-                            bool inGallery = Equals(switchView.Content, "列表与预览") && Visible(box, window) && box.IsChecked == true;
+                            bool inGallery = Equals(switchView.Content, UiText.T("列表与预览")) && Visible(box, window) && box.IsChecked == true;
                             Snapshot(window, Path.Combine(directory, key + "-gallery.png"));
                             switchView.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await Idle();
                             checks[key + "-view-switch-preserves-check"] = inGallery && box.IsChecked == true && delete.IsEnabled &&
-                                Visible(switchView, window) && Equals(switchView.Content, "缩略图");
+                                Visible(switchView, window) && Equals(switchView.Content, UiText.T("缩略图"));
                             box.IsChecked = false; await Idle();
                         }
                         if (page == WorkbenchPage.Settings)
                         {
                             var tabs = Children<TabControl>(content).Single();
                             checks[key + "-settings-categories-reachable"] = tabs.Items.Cast<TabItem>().All(t => Visible(t, window)) && tabs.ActualHeight >= 80;
-                            checks[key + "-settings-save-and-cancel-visible"] = Children<Button>(content)
-                                .Where(b => Equals(b.Content, "保存设置") || Equals(b.Content, "取消")).All(b => Visible(b, window));
+                            var settingsActions=Children<Button>(content)
+                                .Where(b => Equals(b.Content, UiText.T("保存设置")) || Equals(b.Content, UiText.T("取消"))).ToArray();
+                            checks[key + "-settings-save-and-cancel-visible"] = settingsActions.Length>=2 && settingsActions.All(b => Visible(b, window));
                         }
                         Snapshot(window, Path.Combine(directory, key + ".png")); shots.Add(key + ".png");
                     }

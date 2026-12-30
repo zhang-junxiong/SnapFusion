@@ -46,6 +46,7 @@ public static class CapturePathProbe
         var checks = new Dictionary<string, bool>(); var samples = new List<Sample>();
         string? failure = null; string stage = "setup"; PinManagementView? management = null;
         object? quickEditorPreparation = null;
+        var memory = new List<SessionPerformanceProbe.Memory>();
         CaptureOverlayWindow? activeOverlay = null;
         try
         {
@@ -68,6 +69,7 @@ public static class CapturePathProbe
             management = window.PinsPage!;
             window.NavigateTo(WorkbenchPage.Home); await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             provider.WindowsHidden = () => !window.IsVisible && !management.IsVisible;
+            memory.Add(SessionPerformanceProbe.Read("beforeCaptures"));
             bool hidden = true, restored = true, preserved = true, released = true;
             long clickQpc = 0, contentRenderedQpc = 0, applicationIdleQpc = 0, flushStartedQpc = 0, flushCompletedQpc = 0;
 
@@ -141,6 +143,7 @@ public static class CapturePathProbe
                 restored &= window.IsVisible && window.ActivePageContent.IsVisible && !management.IsVisible;
                 preserved &= ReferenceEquals(original, window.Editor);
                 released &= !IsWindow(handle); activeOverlay = null;
+                if (i is 0 or 10 or 20 or 30) memory.Add(SessionPerformanceProbe.Read(i==0?"afterCold":$"afterWarm{i}"));
                 await Task.Delay(30);
             }
             checks["thirty-warm-button-path-samples"] = samples.Count(x => !x.Cold) == 30;
@@ -218,7 +221,7 @@ public static class CapturePathProbe
             warmSamples = warm.Length, triggerToCaptureP95Ms = Percentile(x => x.TriggerToCaptureMs, .95),
             triggerToOverlayP50Ms = Percentile(x => x.TriggerToOverlayMs, .5), triggerToOverlayP95Ms = Percentile(x => x.TriggerToOverlayMs, .95),
             measuredButtonPathWithin200Ms = failure is null && warm.Length == 30 && Percentile(x => x.TriggerToOverlayMs, .95) <= 200,
-            samples, quickEditorPreparation, limitations = new[]
+            samples, quickEditorPreparation, memory, limitations = new[]
             {
                 "Real button handler, Workbench/tool hiding, desktop-ready barrier, GDI readback, overlay ContentRendered, ApplicationIdle and DwmFlush; includes full fixture pixel verification overhead.",
                 "Probe provider restricts actual GDI capture to the owned monitor fixture; not multi-monitor capture acceptance. Images are not written to disk.",

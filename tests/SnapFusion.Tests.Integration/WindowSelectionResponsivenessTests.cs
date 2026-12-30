@@ -438,6 +438,81 @@ public sealed class WindowSelectionResponsivenessTests
             finally { overlay.Close(); }
         }, TestContext.Current.CancellationToken, null);
 
+    [Theory]
+    [InlineData(true,true)]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    public Task RequestedPixelsRunOffTheUiThreadAndReuseTheFrozenFrame(bool direct,bool withNative) =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token,_) =>
+        {
+            var window=Window(_=>withNative?[AppA]:[]);
+            int ui=Environment.CurrentManagedThreadId, calls=0, native=0, worker=0;
+            window.FineLookup=(_,_,_)=>{native++;return Task.FromResult<IReadOnlyList<PixelRect>>([]);};
+            window.PixelLookup=(f,box,p,ct,text)=>
+            {
+                worker=Environment.CurrentManagedThreadId;
+                if (ReferenceEquals(f,Field<CaptureFrame>(window,"frozenFrame")) && text==direct &&
+                    box==(withNative?AppA.Bounds:f.Bounds) && p==PointA && !ct.IsCancellationRequested) calls++;
+                return [AccessibleButton];
+            };
+            try
+            {
+                Run(window,"ApplyCandidates",withNative?new[]{AppA}:Array.Empty<WindowCandidate>(),PointA);
+                Assert.Equal(0,calls);
+                if (direct) window.RequestControl(true);
+                else Assert.True(window.StepCandidateByWheel(-120));
+                await G02TestSupport.UntilAsync(()=> Field<CancellationTokenSource?>(window,"fineLookup") is null,token);
+                Assert.Equal(1,calls); Assert.NotEqual(ui,worker); Assert.Equal(direct?0:1,native);
+                Assert.Equal(AccessibleButton,window.CandidateSnapshot[window.CandidateIndex].Bounds);
+                Run(window,"RequestWindowSelection",false);
+                Assert.Equal<PixelRect?>(AccessibleButton,window.SelectedBounds);
+            }
+            finally { window.Close(); }
+        }, TestContext.Current.CancellationToken,null);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task PixelRepliesCannotReplaceManualDragOrFollowAPointerRoundTrip(bool drag) =>
+        G02TestSupport.RunOnStaDispatcherAsync(async (token,_) =>
+        {
+            var window=Window(_=>[AppA]);
+            var entered=new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var gate=new ManualResetEventSlim();
+            window.PixelLookup=(_,_,_,ct,_)=>{entered.TrySetResult(ct);gate.Wait(TimeSpan.FromSeconds(2),token);return [AccessibleButton];};
+            try
+            {
+                Run(window,"ApplyCandidates",new[]{AppA},PointA);
+                window.RequestControl(true);
+                var ct=await entered.Task.WaitAsync(TimeSpan.FromSeconds(2),token);
+                if(drag)
+                {
+                    window.CaptureDragPointer=()=>true;
+                    Run(window,"OnMouseLeftButtonDown",new MouseButtonEventArgs(Mouse.PrimaryDevice,1,MouseButton.Left)
+                        { RoutedEvent=System.Windows.UIElement.MouseLeftButtonDownEvent });
+                }
+                else
+                {
+                    Run(window,"UpdatePointerPosition",new PixelPoint(71,60));
+                    Run(window,"UpdatePointerPosition",PointA);
+                }
+                Assert.True(ct.IsCancellationRequested);
+                gate.Set();
+                await Task.Delay(50,token);
+                Assert.DoesNotContain(window.CandidateSnapshot,c=>c.Bounds==AccessibleButton);
+            }
+            finally { gate.Set(); window.Close(); }
+        }, TestContext.Current.CancellationToken,null);
+
+    [Fact]
+    public void SnapUsesPhysicalExclusiveEdgesOnlyInsideTheHalo()
+    {
+        PixelRect r=new(-160,20,90,36);
+        Assert.Equal(new PixelPoint(-160,56),CaptureOverlayWindow.SnapPoint(r,new(-158,54),4));
+        Assert.Equal(new PixelPoint(-70,30),CaptureOverlayWindow.SnapPoint(r,new(-73,30),4));
+        Assert.Equal(new PixelPoint(-72,114),CaptureOverlayWindow.SnapPoint(r,new(-72,114),4));
+    }
+
     private static CaptureOverlayWindow Window(Func<PixelPoint, IReadOnlyList<WindowCandidate>> find) =>
         new(new CaptureFrame(new(0, 0), 320, 240, 320 * 4, new byte[320 * 240 * 4]), new Locator(find), () => PointA);
 

@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][string]$ZipPath,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$IncludeM8,
-    [switch]$IncludeLanguages
+    [switch]$IncludeLanguages,
+    [switch]$CollectFailures
 )
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
@@ -68,7 +69,9 @@ if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match
     $entries+=@{Flag='--pin-management-poc';Name='pin-management';Report='report.json';Count=19}
 }
 if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match '^0\.8\.0-rc\.(\d+)') -and [int]$Matches[1] -ge 46))){
-    $entries+=@{Flag='--capture-path';Name='capture-path';Report='report.json';Count=19}
+    $buttonChecks=19
+    if (($productVersion -match '^1\.0\.2-ux\.(\d+)' -and [int]$Matches[1] -ge 20) -or $version -gt [Version]'1.0.2.0') { $buttonChecks=20 }
+    $entries+=@{Flag='--capture-path';Name='capture-path';Report='report.json';Count=$buttonChecks}
 }
 if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match '^0\.8\.0-rc\.(\d+)') -and [int]$Matches[1] -ge 69))){
     $entries+=@{Flag='--remediation-features';Name='remediation-features';Report='report.json';Count=20}
@@ -77,6 +80,14 @@ if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match
     $navigationChecks=198
     if($version -gt [Version]'1.0.1.0' -or $productVersion -match '^1\.0\.1(?:\+|$)' -or
         (($productVersion -match '^1\.0\.1-ux\.(\d+)') -and [int]$Matches[1] -ge 3)) { $navigationChecks=276 }
+    if ($productVersion -match '^1\.0\.2-ux\.(\d+)' -and [int]$Matches[1] -ge 21 -or $version -gt [Version]'1.0.2.0') {
+        $navigationChecks=306
+        $entries+=@{Flag='--workflow-layout';Name='workflow-layout';Report='report.json';Count=42}
+        if ($IncludeLanguages) {
+            $entries+=@{Flag='--navigation-en';Name='navigation-en';Report='report.json';Count=$navigationChecks}
+            $entries+=@{Flag='--navigation-tw';Name='navigation-tw';Report='report.json';Count=$navigationChecks}
+        }
+    }
     $entries+=@{Flag='--navigation-layout';Name='navigation-layout';Report='report.json';Count=$navigationChecks}
 }
 if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match '^0\.8\.0-rc\.(\d+)') -and [int]$Matches[1] -ge 84))){
@@ -130,9 +141,12 @@ if($IncludeM8 -and ($version -gt [Version]'0.8.0.0' -or (($productVersion -match
     if($version -gt [Version]'0.8.0.0' -or (($productVersion -match '^0\.8\.0-rc\.(\d+)') -and [int]$Matches[1] -ge 36)){$recoveryChecks=92}
     $entries+=@{Flag='--startup-recovery';Name='startup-recovery';Report='report.json';Count=$recoveryChecks}
 }
+$probeFailures=@()
 try {
     $env:DOTNET_ROOT='';$env:DOTNET_ROOT_X64='';$env:PATH="$env:SystemRoot\System32;$env:SystemRoot"
     foreach($entry in $entries){
+        $p=$null
+        try {
         $directory=Join-Path $output $entry.Name;$reportPath=Join-Path $directory $entry.Report
         $argumentPath=$directory
         if($entry.Flag -eq '--poc'){New-Item -ItemType Directory -Path $directory | Out-Null;$argumentPath=$reportPath}
@@ -175,7 +189,13 @@ try {
         if($passed -lt $entry.Count){throw 'Probe has fewer checks than required.'}
         $probes+=@{command=$entry.Flag;exitCode=$p.ExitCode;passed=$passed;separateProbe=$separate;report=$reportPath;reportSha256=(Get-FileHash -LiteralPath $reportPath).Hash}
         Write-Output "$($entry.Flag): exit 0, checks $passed"
-        $p.Dispose()
+        } catch {
+            if(-not $CollectFailures){throw}
+            $probeFailures+=@{command=$entry.Flag;message=$_.Exception.Message;report=$reportPath}
+            Write-Warning "$($entry.Flag) failed. $($_.Exception.Message)"
+        } finally {
+            if ($p) { if(-not $p.HasExited){$p.Kill($true);[void]$p.WaitForExit(5000)}; $p.Dispose() }
+        }
     }
 }finally{$env:DOTNET_ROOT=$savedRoot;$env:DOTNET_ROOT_X64=$savedRootX64;$env:PATH=$savedPath}
 # PS5/.NET Framework has no [IO.Path]::GetRelativePath, so compute the relative path manually.
@@ -186,8 +206,9 @@ $licenses=@(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'third_party/lice
     $relative=$full.Substring($rootForRelative.Length+1)
     @{path=$relative;matches=((Get-FileHash -LiteralPath $_.FullName).Hash -eq (Get-FileHash -LiteralPath (Join-Path $extracted $relative)).Hash)}
 })
-$result=@{timestampUtc=[DateTimeOffset]::UtcNow;version=$version.ToString();zipBytes=(Get-Item -LiteralPath $zip).Length;sha256=(Get-FileHash -LiteralPath $zip).Hash;probes=$probes;runtimeModules=@($modules);licenses=$licenses}
+$result=@{timestampUtc=[DateTimeOffset]::UtcNow;version=$version.ToString();zipBytes=(Get-Item -LiteralPath $zip).Length;sha256=(Get-FileHash -LiteralPath $zip).Hash;probes=$probes;failedProbes=$probeFailures;runtimeModules=@($modules);licenses=$licenses}
 $result|ConvertTo-Json -Depth 8|Set-Content -LiteralPath (Join-Path $output 'validation.json') -Encoding utf8
+if($probeFailures.Count){throw "$($probeFailures.Count) package probe(s) failed. See validation.json."}
 if($licenses.matches -contains $false){throw 'License file mismatch.'}
 if($modules.Count -ne 3){throw 'Expected app, worker and recording worker self-contained runtimes were not observed.'}
 Write-Output "Verified $($licenses.Count) license files and $($modules.Count) package runtimes. ZIP SHA256=$($result.sha256)"

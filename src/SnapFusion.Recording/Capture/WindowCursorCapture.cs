@@ -25,6 +25,7 @@ public sealed class WindowCursorCapture : IRecordingCapture
     private int refreshes;
     private long refreshStarted, observerEpoch, unverifiedAnimationStarted, lastTimestamp, emittedContentTime;
     private long pointerGeometryEpoch;
+    private long staticRefreshAt;
     private CursorSnapshot? previousPointer;
     private Bounds? previousGeometry;
     private nint promotedCursor;
@@ -36,6 +37,7 @@ public sealed class WindowCursorCapture : IRecordingCapture
     private Bounds? emittedBounds;
     internal long FirstAnimationObservationDelayTicks { get; private set; }
     internal bool HasHandedOff => promoted;
+    internal int CursorRefreshCount => refreshes;
     internal bool UsesSoftwareCursorComposition => animation?.RequiresSoftwareComposition == true;
     internal long CursorResourcePixelBytes => animation?.PeakPixelBytes ?? 0;
     internal long BufferedPixelBytes => cleanFrames.Sum(x => (long)x.Pixels.Length) + observedFrames.Sum(x => (long)x.Pixels.Length) +
@@ -79,6 +81,7 @@ public sealed class WindowCursorCapture : IRecordingCapture
         resourceShape = (raster.Width, raster.Height, raster.HotX, raster.HotY, raster.IsAnimated);
         if (raster.IsAnimated) { animation = AnimatedCursorFrames.Create(cursor, raster); raster.Dispose(); }
         cursorGeneration++; lastVerifiedObservation = 0; unverifiedAnimationStarted = NowTicks();
+        staticRefreshAt=0;
     }
 
     public Captured? TryRead()
@@ -137,6 +140,16 @@ public sealed class WindowCursorCapture : IRecordingCapture
             PrepareRaster(snapshot.Cursor);
         }
 
+        // Rechecking two unchanged full-resolution frames cannot supply new evidence.
+        // A fresh WGC frame, pointer change or geometry change still takes the full path.
+        if (animation is null && firstDelivered && clean is null && !observationUpdated &&
+            emittedContentTime == source.Timestamp && emittedCursor == snapshot && emittedBounds == geometry &&
+            emittedGeneration == cursorGeneration)
+        {
+            if (draw && lastVerifiedObservation == 0) RequestCursorRefresh();
+            return null;
+        }
+
         Captured? verified = FindVerified(draw, snapshot, geometry, current, bounds, out uint step, out Captured? paired);
         bool software = animation?.RequiresSoftwareComposition == true;
         if (verified is not null && firstDelivered && !software)
@@ -172,7 +185,18 @@ public sealed class WindowCursorCapture : IRecordingCapture
                 NativeCursorRaster renderer = Renderer(step);
                 int left = checked(snapshot.X - geometry.Left - renderer.HotX), top = checked(snapshot.Y - geometry.Top - renderer.HotY);
                 byte[] patch = renderer.Render(source.Pixels, Width, Height, left, top, 0);
-                try { renderer.Apply(pixels, Width, Height, left, top, patch); }
+                try
+                {
+                    if (animation is null && lastVerifiedObservation==0)
+                    {
+                        // A matching background cannot prove a cursor is present. Keep the native
+                        // stream enabled so it can observe the first contrasting background.
+                        // Deliver this software-composed frame immediately in either case.
+                        staticRefreshAt = PatchMatches(source.Pixels,patch,left,top,renderer)
+                            ? 0 : NowTicks()+50*TimeSpan.TicksPerMillisecond;
+                    }
+                    renderer.Apply(pixels, Width, Height, left, top, patch);
+                }
                 finally { CryptographicOperations.ZeroMemory(patch); }
             }
             if (current != Observe() || bounds != WindowBounds()) { CryptographicOperations.ZeroMemory(pixels); return null; }
@@ -329,8 +353,17 @@ public sealed class WindowCursorCapture : IRecordingCapture
     private void RequestCursorRefresh()
     {
         // Request a cursor configuration update, never a global input/window update.
-        if (observerDisabled || refreshes >= 2 || observedFrames.Count == 0 || cleanFrames.Count == 0 ||
-            observedFrames[^1].Timestamp > cleanFrames[^1].Timestamp ||
+        if (observerDisabled || refreshes >= 2 || cleanFrames.Count == 0) return;
+        if (animation is null)
+        {
+            // The two WGC streams are asynchronous. A new clean frame can arrive just
+            // before its cursor-bearing peer. Toggling immediately would drop that peer.
+            // WGC can also go quiet after the toggle on a static desktop. Permit the
+            // second bounded refresh even when the observer queue then remains empty.
+            if (staticRefreshAt==0 || NowTicks()<staticRefreshAt)return;
+            staticRefreshAt=NowTicks()+150*TimeSpan.TicksPerMillisecond;
+        }
+        else if (observedFrames.Count == 0 || observedFrames[^1].Timestamp > cleanFrames[^1].Timestamp ||
             observedFrames[^1].Timestamp < unverifiedAnimationStarted - 50 * TimeSpan.TicksPerMillisecond) return;
         observer.SetCursorCapture(false); observerDisabled = true; refreshStarted = NowTicks(); refreshes++;
         Clear(observedFrames);
@@ -358,7 +391,7 @@ public sealed class WindowCursorCapture : IRecordingCapture
         content = new WgcCapture(window, captureCursor: false); promoted = false;
         if (pendingNative is not null) CryptographicOperations.ZeroMemory(pendingNative.Pixels);
         pendingNative = null; observerEpoch = NowTicks(); refreshes = 0;
-        promotedCursor = 0; lastVerifiedObservation = 0; unverifiedAnimationStarted = 0;
+        promotedCursor = 0; lastVerifiedObservation = 0; unverifiedAnimationStarted = 0; staticRefreshAt=0;
         previousPointer = null; previousGeometry = null; pointerGeometryEpoch = 0;
         emittedContentTime = 0; emittedCursor = null; emittedBounds = null;
     }

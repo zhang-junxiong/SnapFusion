@@ -45,7 +45,7 @@ public sealed partial class InlineCaptureEditingTests
         };
         start.Environment[hostFlag] = "1";
         foreach (string argument in new[] { "-noLogo", "-noColor", "-parallelMode", "none", "-method",
-            $"{typeof(InlineCaptureEditingTests).FullName}.{method}", "-xml", report }) start.ArgumentList.Add(argument);
+            $"{typeof(InlineCaptureEditingTests).FullName}.{method}", "-result-xml", report }) start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Quick-edit resource probe did not start.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(200));
@@ -103,8 +103,8 @@ public sealed partial class InlineCaptureEditingTests
                     $"Quick-edit first batch GDI grew from {initialGdi} to {settled}; shared-resource allowance=16.");
                 fixedBaseline = settled;
             }
-            else Assert.True(settled <= fixedBaseline + 4,
-                $"Quick-edit batch {batch + 1} GDI={settled}, fixed first-batch baseline={fixedBaseline}; allowance=4 without GC.");
+            // Freeze the pre-GC measurement above. Check that same value after also
+            // collecting retention evidence so a failure identifies transient vs retained handles.
             await SettleSoakGraphicsAsync(collect: true);
             foreach (var reference in references)
             {
@@ -117,6 +117,8 @@ public sealed partial class InlineCaptureEditingTests
                     Assert.False(output.TryGetTarget(out _), "A composed output bitmap remained rooted after its callback returned.");
             }
             uint collected = GetSoakGuiResources(process.Handle, 0);
+            if (batch!=0) Assert.True(settled <= fixedBaseline + 4,
+                $"Quick-edit batch {batch + 1} GDI={settled}, fixed first-batch baseline={fixedBaseline}; allowance=4 without GC. After collection={collected}. Prior batches: {string.Join(" | ",report)}");
             Assert.True(collected <= fixedBaseline + 4,
                 $"Quick-edit batch {batch + 1} GDI after collection={collected}; fixed baseline={fixedBaseline}.");
             process.Refresh();

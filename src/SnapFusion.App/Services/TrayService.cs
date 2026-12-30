@@ -35,7 +35,7 @@ public sealed class TrayService : IDisposable
             throw new InvalidOperationException("TrayService requires an STA UI thread.");
 
         this.show = show;
-        menuActions = [new("截图", capture), new("打开工作台", show), new("退出", exit)];
+        menuActions = [new(UiText.T("截图"), capture), new(UiText.T("打开工作台"), show), new(UiText.T("退出"), exit)];
         taskbarCreatedMessage = (int)Native.RegisterWindowMessage("TaskbarCreated");
         if (taskbarCreatedMessage == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
 

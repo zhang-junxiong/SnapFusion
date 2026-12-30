@@ -46,6 +46,7 @@ public sealed partial class RecordingWorkerTests
                     Captured? stillBlack = capture.TryRead(); Assert.False(capture.HasHandedOff);
                     if (stillBlack is not null) CryptographicOperations.ZeroMemory(stillBlack.Pixels); else Thread.Yield();
                 }
+                Assert.Equal(0,capture.CursorRefreshCount);
                 fixture.Dispatcher.Invoke(() => fixture.Background = Brushes.White); Assert.Equal(0, CompositionDwmFlush());
                 wait.Restart(); bool sawWhite = false;
                 while (wait.Elapsed < TimeSpan.FromSeconds(2))
@@ -62,7 +63,15 @@ public sealed partial class RecordingWorkerTests
                     }
                     finally { CryptographicOperations.ZeroMemory(frame.Pixels); }
                 }
-                Assert.True(sawWhite); Assert.True(capture.HasHandedOff);
+                Assert.True(sawWhite,"The owned WGC stream did not supply the white background within two seconds.");
+                if (!capture.HasHandedOff)
+                {
+                    T Field<T>(string name)=>(T)typeof(WindowCursorCapture).GetField(name,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(capture)!;
+                    long newest(string name)=>Field<List<Captured>>(name).LastOrDefault()?.Timestamp??0;
+                    Assert.Fail($"Visible pointer not verified on white. clean={newest("cleanFrames")}, observer={newest("observedFrames")}, " +
+                        $"last={Field<long>("lastTimestamp")}, scene={Field<long>("emittedContentTime")}, epoch={Field<long>("observerEpoch")}, " +
+                        $"refreshes={Field<int>("refreshes")}, disabled={Field<bool>("observerDisabled")}");
+                }
             }, TestContext.Current.CancellationToken);
         }
         finally { if (restored != 0) DuplicationSetCursor(restored); fixture.Close(); RasterDestroyCursor(cursor); }

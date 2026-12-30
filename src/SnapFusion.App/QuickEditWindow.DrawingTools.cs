@@ -66,15 +66,15 @@ public sealed partial class QuickEditWindow
         foreach (var (kind, name, _) in DrawingTools.Where(item => item.Tool != InlineTool.Select))
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2) };
-            var choose = new Button { Content = name, MinWidth = 56, MinHeight = 28, Padding = new Thickness(4, 1, 4, 1) };
+            var choose = new Button { Content = UiText.T(name), MinWidth = 56, MinHeight = 28, Padding = new Thickness(4, 1, 4, 1) };
             AutomationProperties.SetName(choose, "使用" + name);
             choose.Click += (_, _) => { SelectTool(kind); Keyboard.Focus(this); };
             var pin = new CheckBox
             {
-                Content = "固定", IsChecked = toolButtons[kind].Visibility == Visibility.Visible,
+                Content = UiText.T("固定"), IsChecked = toolButtons[kind].Visibility == Visibility.Visible,
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 6, 0), ToolTip = "在主工具栏显示" + name
             };
-            AutomationProperties.SetName(pin, "固定" + name);
+            AutomationProperties.SetName(pin, UiText.T("固定") + name);
             pin.Click += (_, _) =>
             {
                 toolButtons[kind].Visibility = pin.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
@@ -87,6 +87,9 @@ public sealed partial class QuickEditWindow
             row.Children.Add(pin);
             toolMenu.Children.Add(row);
         }
+        var workflows = new Button { Content = UiText.T("截图工作流…"), Margin = new Thickness(2,5,2,2), MinHeight = 28 };
+        workflows.Click += async (_,_) => { CloseToolMenu(); await BeginOperation(InlineEditOutcomeKind.Workflow); };
+        toolMenu.Children.Add(workflows);
     }
 
     private void ConfigurePropertyPopup(ComboBox box)

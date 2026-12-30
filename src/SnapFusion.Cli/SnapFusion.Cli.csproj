@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Version>1.0.2-ux.21</Version>
+    <ApplicationManifest>../SnapFusion.App/app.manifest</ApplicationManifest>
+    <ApplicationIcon>../SnapFusion.App/Assets/SnapFusion.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../SnapFusion.App/SnapFusion.App.csproj" />
+    <InternalsVisibleTo Include="SnapFusion.Tests.Integration" />
+  </ItemGroup>
+  <Target Name="CopyLocalOcrWorker" AfterTargets="Build">
+    <ItemGroup><LocalWorker Include="../SnapFusion.App/bin/$(Configuration)/net10.0-windows/worker/**/*" /></ItemGroup>
+    <Copy SourceFiles="@(LocalWorker)" DestinationFiles="@(LocalWorker->'$(TargetDir)worker/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

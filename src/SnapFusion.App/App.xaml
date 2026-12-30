@@ -28,6 +28,7 @@
       <Style TargetType="Window" BasedOn="{StaticResource AppWindow}" />
       <!-- WPF matches implicit styles by the exact runtime type, so every derived window needs its own entry. -->
       <Style TargetType="{x:Type local:WorkbenchWindow}" BasedOn="{StaticResource AppWindow}" />
+      <Style TargetType="{x:Type local:WorkflowWindow}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:SettingsWindow}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:AdvancedToolsWindow}" BasedOn="{StaticResource AppWindow}" />
       <Style TargetType="{x:Type local:BugAttachmentWindow}" BasedOn="{StaticResource AppWindow}" />

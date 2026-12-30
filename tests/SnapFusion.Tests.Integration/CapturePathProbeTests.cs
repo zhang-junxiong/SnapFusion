@@ -35,7 +35,18 @@ public sealed class CapturePathProbeTests
         Assert.Equal(30, result.GetProperty("warmSamples").GetInt32());
         Assert.Equal(37, result.GetProperty("VerifiedFrames").GetInt32());
         var checks = result.GetProperty("checks").EnumerateObject().ToArray();
-        Assert.Equal(19, checks.Length);
+        // Includes the delayed hidden editor warm-up. The UI and the .20 control build both report 20 checks.
+        Assert.Equal(20,checks.Length);
+        Assert.Contains(checks,c=>c.Name=="delayed-editor-preparation-stays-hidden-with-one-pixel-seed");
+        var memory=result.GetProperty("memory").EnumerateArray().ToArray();
+        Assert.Equal(new[]{"beforeCaptures","afterCold","afterWarm10","afterWarm20","afterWarm30"},
+            memory.Select(row=>row.GetProperty("Stage").GetString()));
+        Assert.All(memory,row=>
+        {
+            Assert.True(row.GetProperty("PrivateBytes").GetInt64()>0);
+            Assert.True(row.GetProperty("WorkingSet").GetInt64()>0);
+            Assert.True(row.GetProperty("Handles").GetInt32()>0);
+        });
         Assert.All(checks, check => Assert.True(check.Value.GetBoolean(), check.Name));
         Assert.All(result.GetProperty("samples").EnumerateArray(), sample =>
         {

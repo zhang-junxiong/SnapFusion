@@ -298,7 +298,10 @@ if(window.scrollY>300&&n<100)add(20);});
                 }
                 else error = "ClientTooSmall";
                 stable = target is not null && client == previousClient && window == previousWindow ? stable + 1 : 0;
+                int cloakResult=DwmGetWindowAttribute(handle,14,out int cloaked,sizeof(int));
                 observations.Add(new { elapsedMs = clock.Elapsed.TotalMilliseconds, expectedHwnd = handle.ToInt64(), processId,
+                    enabled=IsWindowEnabled(handle),visible=ScrollNative.IsWindowVisible(handle),cloaked,cloakResult,
+                    style=GetWindowLongPtrW(handle,-20).ToInt64(),
                     hitRoot = hitRoot.ToInt64(), foreground = GetForegroundWindow().ToInt64(), client, window,
                     dpi = ScrollNative.GetDpiForWindow(handle), stable, error });
                 if (target is not null && stable >= 2) return (client, target);
@@ -398,6 +401,9 @@ if(window.scrollY>300&&n<100)add(20);});
     private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint window,int index);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window,int kind,out int value,int size);
     [DllImport("user32.dll")]
     private static extern nint SetThreadDpiAwarenessContext(nint context);
 }

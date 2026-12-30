@@ -594,7 +594,7 @@ public static class M4Probe
         }
     }
 
-    private static BitmapSource Fixture()
+    internal static BitmapSource Fixture()
     {
         var visual = new DrawingVisual();
         using (var drawing = visual.RenderOpen())
@@ -608,7 +608,7 @@ public static class M4Probe
         var rendered = new RenderTargetBitmap(1000, 360, 96, 96, PixelFormats.Pbgra32); rendered.Render(visual);
         var bitmap = new FormatConvertedBitmap(rendered, PixelFormats.Bgra32, null, 0); bitmap.Freeze(); return bitmap;
     }
-    private static byte[] Pixels(BitmapSource bitmap)
+    internal static byte[] Pixels(BitmapSource bitmap)
     { byte[] pixels = new byte[bitmap.PixelWidth * bitmap.PixelHeight * 4]; bitmap.CopyPixels(pixels, bitmap.PixelWidth * 4, 0); return pixels; }
     private static void SaveWindow(Window window, string path)
     {

@@ -13,6 +13,7 @@
     <ProjectReference Include="../../src/SnapFusion.Core/SnapFusion.Core.csproj" />
     <ProjectReference Include="../../src/SnapFusion.Capture.Windows/SnapFusion.Capture.Windows.csproj" />
     <ProjectReference Include="../../src/SnapFusion.App/SnapFusion.App.csproj" />
+    <ProjectReference Include="../../src/SnapFusion.Cli/SnapFusion.Cli.csproj" />
     <ProjectReference Include="../../src/SnapFusion.Editor/SnapFusion.Editor.csproj" />
     <ProjectReference Include="../../src/SnapFusion.Pin.Windows/SnapFusion.Pin.Windows.csproj" />
     <ProjectReference Include="../../src/SnapFusion.Ocr/SnapFusion.Ocr.csproj" />

@@ -34,7 +34,15 @@ public sealed class HistoryBatchRemovalTests
         try
         {
             await entered.Task.WaitAsync(ct);
-            for (int i = 0; i < 16; i++) history.TryEnqueue(Guid.NewGuid(), fixture, "capture");
+            // The writer removes one item from the 12-slot queue before waiting on
+            // storage. Wait for that in-flight write and fill the freed slot so the
+            // overflow below cannot race the first dequeue.
+            for (int i=0;i<12;i++) Assert.True(history.TryEnqueue(Guid.NewGuid(),fixture,"capture"));
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            Guid last=Guid.NewGuid();
+            while (!history.TryEnqueue(last,fixture,"capture"))
+                await Task.Delay(5,timeout.Token);
             Assert.False(history.TryEnqueue(id, fixture, "capture", original: fixture, annotationsJson: "{}"));
             Assert.Equal((id, true), history.WriteIssue);
         }

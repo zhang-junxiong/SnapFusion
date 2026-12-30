@@ -65,7 +65,7 @@ internal sealed class CaptureCopyNotice : Window
     private readonly PixelRect workingArea;
     private readonly DisplayGeometryService geometry;
 
-    internal CaptureCopyNotice(DisplayGeometryService geometry, PixelPoint? origin)
+    internal CaptureCopyNotice(DisplayGeometryService geometry, PixelPoint? origin, ClipboardReceipt? receipt = null)
     {
         this.geometry = geometry;
         var displays = geometry.GetDisplays();
@@ -92,7 +92,7 @@ internal sealed class CaptureCopyNotice : Window
             Background = new SolidColorBrush(Color.FromArgb(242, 25, 36, 53)),
             Child = new TextBlock
             {
-                Text = "✓  已复制截图", FontSize = 13, Foreground = Brushes.White,
+                Text = UiText.T("✓  已复制截图"), FontSize = 13, Foreground = Brushes.White,
                 VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center
             }
         };
@@ -106,8 +106,43 @@ internal sealed class CaptureCopyNotice : Window
             PositionNotice();
         };
         DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(PositionNotice), DispatcherPriority.Loaded);
-        Loaded += (_, _) => dismissal.Start();
-        Closed += (_, _) => dismissal.Stop();
+        var watch = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(120) };
+        Loaded += (_, _) =>
+        {
+            dismissal.Start();
+            if (receipt is not null) watch.Start();
+        };
+        watch.Tick += (_, _) =>
+        {
+            if (!IsVisible || receipt?.Changed != true) return;
+            watch.Stop();
+            var hwnd = new WindowInteropHelper(this).Handle;
+            _ = SetWindowLongPtr(hwnd, ExtendedStyle, GetWindowLongPtr(hwnd, ExtendedStyle) & ~new nint(TransparentToInput));
+            IsHitTestVisible = true;
+            Width = 286; Height = 48;
+            var content = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            var info = new TextBlock { Text = UiText.T("剪贴板内容已变化"), Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+            var retry = new Button { Content = UiText.T("再复制"), Focusable = false, VerticalAlignment = VerticalAlignment.Center, Margin = new(12,0,0,0) };
+            retry.Click += async (_, _) =>
+            {
+                retry.IsEnabled = false;
+                try
+                {
+                    bool copied = await receipt.RetryAsync(Clipboard.SetDataObject);
+                    info.Text = copied ? UiText.T("已重新复制") : UiText.T("剪贴板又有变化，未写入");
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception error) when (error is not OutOfMemoryException) { info.Text = UiText.T("复制失败，请重新截图"); }
+                if (!IsVisible) return;
+                retry.Visibility = Visibility.Collapsed;
+                dismissal.Stop(); dismissal.Interval = TimeSpan.FromMilliseconds(1100); dismissal.Start();
+            };
+            content.Children.Add(info); content.Children.Add(retry);
+            ((Border)Content).Child = content;
+            PositionNotice();
+            dismissal.Stop(); dismissal.Interval = TimeSpan.FromSeconds(5); dismissal.Start();
+        };
+        Closed += (_, _) => { dismissal.Stop(); watch.Stop(); receipt?.Dispose(); };
         dismissal.Tick += (_, _) => Close();
     }
 

@@ -56,10 +56,14 @@ public sealed class CaptureFrame
         if (bounds.IsEmpty || !Bounds.Contains(bounds))
             throw new ArgumentOutOfRangeException(nameof(bounds), "Crop must be nonempty and inside the frame.");
         var stride = checked(bounds.Width * 4);
-        var result = new byte[checked(stride * bounds.Height)];
-        for (var y = 0; y < bounds.Height; y++)
-            Buffer.BlockCopy(Bgra32, checked((bounds.Y - Origin.Y + y) * Stride + (bounds.X - Origin.X) * 4),
-                result, y * stride, stride);
+        // The frame owns a separate buffer, with no padding and no reference to the
+        // surrounding desktop. Every byte is copied before the crop becomes visible.
+        var result = GC.AllocateUninitializedArray<byte>(checked(stride * bounds.Height));
+        int source=checked((bounds.Y-Origin.Y)*Stride+(bounds.X-Origin.X)*4);
+        if (stride==Stride) Bgra32.AsSpan(source,result.Length).CopyTo(result);
+        else
+            for (int y=0; y<bounds.Height; y++)
+                Bgra32.AsSpan(source+y*Stride,stride).CopyTo(result.AsSpan(y*stride,stride));
         return new CaptureFrame(bounds.Origin, bounds.Width, bounds.Height, stride, result, Warnings);
     }
 }

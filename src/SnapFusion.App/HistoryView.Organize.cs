@@ -12,7 +12,7 @@ namespace SnapFusion.App;
 
 internal sealed partial class HistoryView
 {
-    private readonly Button batchMore = new() { Content = "更多", Padding = new(7, 3, 7, 3), Margin = new(0) };
+    private readonly Button batchMore = new() { Content = UiText.T("更多"), Padding = new(7, 3, 7, 3), Margin = new(0) };
     private readonly Dictionary<Guid, Image> thumbnails = [];
     internal bool HasDrafts => tagDrafts.Count > 0;
 
@@ -52,18 +52,18 @@ internal sealed partial class HistoryView
             ShowDraftStatus();
         });
         if (HasDrafts && !closed)
-            MessageBox.Show(Window.GetWindow(this), "部分标签未保存，请检查长度、数量和存储权限。草稿仍然保留。", "历史记录");
+            MessageBox.Show(Window.GetWindow(this), "部分标签未保存，请检查长度、数量和存储权限。草稿仍然保留。", UiText.T("历史记录"));
         return !HasDrafts;
     }
 
     private void AddBatchMenu(Panel host)
     {
         var menu = new ContextMenu { PlacementTarget = batchMore, Placement = PlacementMode.Bottom };
-        var export = new MenuItem { Header = "导出勾选图片…" };
-        var tag = new MenuItem { Header = "为勾选项添加标签…" };
+        var export = new MenuItem { Header = UiText.T("导出勾选图片…") };
+        var tag = new MenuItem { Header = UiText.T("为勾选项添加标签…") };
         menu.Items.Add(export); menu.Items.Add(tag);
         batchMore.ToolTip = "导出勾选的合成图或批量添加标签";
-        AutomationProperties.SetName(batchMore, "更多批量操作");
+        AutomationProperties.SetName(batchMore, UiText.T("更多批量操作"));
         batchMore.Click += (_, _) => menu.IsOpen = true;
         batchMore.ContextMenu = menu;
         export.Click += async (_, _) => await GuardAsync(async () =>
@@ -77,7 +77,7 @@ internal sealed partial class HistoryView
             var field = new TextBox { MaxLength = 64, MinWidth = 258, Margin = new(0, 8, 0, 8) };
             var dialog = CreateDialog("批量添加标签", out var panel);
             panel.Children.Add(UiLayout.Text($"为 {checkedEntries.Count} 条勾选记录添加一个标签，保留已有标签。"));
-            panel.Children.Add(new Label { Content = "标签名称", Target = field });
+            panel.Children.Add(new Label { Content = UiText.T("标签名称"), Target = field });
             panel.Children.Add(field);
             var apply = DialogActions(dialog, panel, "添加标签");
             apply.IsEnabled = false;
@@ -90,23 +90,23 @@ internal sealed partial class HistoryView
 
     private Button CreateItemMenu(Button remove)
     {
-        var more = new Button { Content = "···", ToolTip = "整理当前图片", Visibility = Visibility.Collapsed,
+        var more = new Button { Content = "···", ToolTip = UiText.T("整理当前图片"), Visibility = Visibility.Collapsed,
             MinWidth = 28, Margin = new(0, 0, 0, 4), Style = UiTheme.Style("GhostButton") };
-        AutomationProperties.SetName(more, "整理当前图片");
+        AutomationProperties.SetName(more, UiText.T("整理当前图片"));
         more.Click += (_, _) =>
         {
             if (Selected is not { } row) return;
             var menu = new ContextMenu { PlacementTarget = more, Placement = PlacementMode.Bottom };
-            var edit = new MenuItem { Header = tagDrafts.ContainsKey(row.Id) ? "编辑标签（待保存）…" : "编辑标签…" };
+            var edit = new MenuItem { Header = tagDrafts.ContainsKey(row.Id) ? UiText.T("编辑标签（待保存）…") : UiText.T("编辑标签…") };
             edit.Click += async (_, _) =>
             {
                 if (Selected?.Id != row.Id || busy || closed) return;
                 var dialog = CreateDialog("编辑历史标签", out var panel);
                 var box = new TextBox { Text = tags.Text, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
                     Height = 104, MaxLength = tags.MaxLength, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-                panel.Children.Add(new Label { Content = "每行一个标签，最多 16 个", Target = box });
+                panel.Children.Add(new Label { Content = UiText.T("每行一个标签，最多 16 个"), Target = box });
                 panel.Children.Add(box);
-                DialogActions(dialog, panel, "保存标签").Style = UiTheme.Style("PrimaryButton");
+                DialogActions(dialog, panel, UiText.T("保存标签")).Style = UiTheme.Style("PrimaryButton");
                 dialog.Loaded += (_, _) => box.Focus();
                 if (dialog.ShowDialog() != true || closed || Selected?.Id != row.Id) return;
                 tags.Text = box.Text;
@@ -123,9 +123,9 @@ internal sealed partial class HistoryView
                 };
                 menu.Items.Add(item);
             }
-            if (row.HasEditableData && restoreEditable.Visibility == Visibility.Visible) Link(restoreEditable, "恢复原图和标注");
+            if (row.HasEditableData && restoreEditable.Visibility == Visibility.Visible) Link(restoreEditable, UiText.T("恢复原图和标注"));
             if (favoriteButton.Visibility != Visibility.Visible) Link(favoriteButton, row.Favorite ? "取消收藏" : "收藏");
-            Link(removalButton, row.RemovedAtUtc is null ? "从列表移除" : "恢复到列表");
+            Link(removalButton, row.RemovedAtUtc is null ? UiText.T("从列表移除") : "恢复到列表");
             menu.Items.Add(new Separator());
             Link(remove, "永久删除内部副本…");
             menu.IsOpen = true;
@@ -150,7 +150,7 @@ internal sealed partial class HistoryView
     private static Button DialogActions(Window dialog, Panel panel, string caption)
     {
         var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0) };
-        var cancel = new Button { Content = "取消", IsCancel = true };
+        var cancel = new Button { Content = UiText.T("取消"), IsCancel = true };
         var confirm = new Button { Content = caption };
         confirm.Click += (_, _) => dialog.DialogResult = true;
         actions.Children.Add(cancel); actions.Children.Add(confirm); panel.Children.Add(actions);

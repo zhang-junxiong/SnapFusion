@@ -43,7 +43,7 @@ public sealed class EditorView : UserControl
     private readonly StackPanel styleRow = new();
     private Border? propertyBorder;
     private bool imageOptionsExpanded;
-    private readonly TextBlock thicknessLabel = Label("线宽");
+    private readonly TextBlock thicknessLabel = Label(UiText.T("线宽"));
     private readonly TextBlock propertyHint = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 0) };
     private readonly TextBlock sizeText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0) };
     private bool syncingControls = true;
@@ -105,18 +105,18 @@ public sealed class EditorView : UserControl
             toolGrid.Children.Add(button);
         }
         var transformRow = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-        transformRow.Children.Add(Button("框选裁剪", () =>
+        transformRow.Children.Add(Button(UiText.T("框选裁剪"), () =>
         {
             if (!PrepareOutputChange()) return;
             SetTool(null); CropMode = true; surface.Cursor = Cursors.Cross;
             ShowMessage("拖出保留区域后松开鼠标完成裁剪；Esc 取消。精确像素可用“裁剪尺寸…”。");
         }));
-        transformRow.Children.Add(Button("裁剪尺寸…", ShowCropDialog));
-        transformRow.Children.Add(Button("恢复完整画幅", () => ChangePresentation(Document.Presentation with { Crop = null })));
-        transformRow.Children.Add(Button("顺时针旋转 90°", RotateClockwise));
-        transformRow.Children.Add(Button("背景 / 边框…", ShowBackgroundDialog));
+        transformRow.Children.Add(Button(UiText.T("裁剪尺寸…"), ShowCropDialog));
+        transformRow.Children.Add(Button(UiText.T("恢复完整画幅"), () => ChangePresentation(Document.Presentation with { Crop = null })));
+        transformRow.Children.Add(Button(UiText.T("顺时针旋转 90°"), RotateClockwise));
+        transformRow.Children.Add(Button(UiText.T("背景 / 边框…"), ShowBackgroundDialog));
         // Image transforms live in the property panel; the icon rail stays narrow.
-        var auxiliary = new Expander { Header = "图像调整", Content = transformRow, Margin = new Thickness(0, 12, 0, 0) };
+        var auxiliary = new Expander { Header = UiText.T("图像调整"), Content = transformRow, Margin = new Thickness(0, 12, 0, 0) };
         var imageTools = ColumnButton("图像调整", () => auxiliary.IsExpanded = !auxiliary.IsExpanded);
         imageTools.Margin = new Thickness(2, 8, 2, 4);
         toolColumn.Children.Add(imageTools);
@@ -131,16 +131,16 @@ public sealed class EditorView : UserControl
         toolBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceBrush");
         toolBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
         var rail = new DockPanel();
-        var allTools = new Button { Content = "全部", FontSize = 12, MinHeight = 28, Margin = new Thickness(4, 4, 4, 3),
+        var allTools = new Button { Content = UiText.T("全部"), FontSize = 12, MinHeight = 28, Margin = new Thickness(4, 4, 4, 3),
             Padding = new Thickness(2), ToolTip = "全部标注工具 · 可固定三个常用工具" };
-        AutomationProperties.SetName(allTools, "全部标注工具");
+        AutomationProperties.SetName(allTools, UiText.T("全部标注工具"));
         var pinned = new List<AnnotationKind>();
         allTools.Click += (_, _) =>
         {
             var menu = new ContextMenu { PlacementTarget = allTools, Placement = PlacementMode.Right };
-            var move = new MenuItem { Header = "选择 / 移动" };
+            var move = new MenuItem { Header = UiText.T("选择 / 移动") };
             move.Click += (_, _) => SetTool(null); menu.Items.Add(move);
-            var favorites = new MenuItem { Header = "固定在上方（最多 3 个）" };
+            var favorites = new MenuItem { Header = UiText.T("固定在上方（最多 3 个）") };
             foreach (var (kind, label) in definitions)
             {
                 var entry = new MenuItem { Header = label, IsChecked = Tool == kind };
@@ -158,7 +158,7 @@ public sealed class EditorView : UserControl
                 };
                 favorites.Items.Add(pin);
             }
-            var adjustments = new MenuItem { Header = "图像调整" };
+            var adjustments = new MenuItem { Header = UiText.T("图像调整") };
             adjustments.Click += (_, _) => auxiliary.IsExpanded = true;
             menu.Items.Add(adjustments); menu.Items.Add(new Separator()); menu.Items.Add(favorites);
             menu.IsOpen = true;
@@ -168,34 +168,34 @@ public sealed class EditorView : UserControl
         toolBorder.Child = rail;
 
         var palette = new ComboBox { Width = 66, Margin = new Thickness(0, 0, 6, 0) };
-        AutomationProperties.SetName(palette, "常用颜色");
+        AutomationProperties.SetName(palette, UiText.T("常用颜色"));
         foreach (var (name, color) in new[] { ("红", "#EF4444"), ("橙", "#F97316"), ("黄", "#EAB308"), ("绿", "#16A34A"), ("蓝", "#2563EB"), ("紫", "#9333EA"), ("黑", "#171717"), ("白", "#FFFFFF") })
             palette.Items.Add(new ComboBoxItem { Content = name, Tag = color });
         palette.SelectedIndex = 0;
         colorBox = new TextBox { Text = currentColor, Width = 96, MaxLength = 7, Margin = new Thickness(0), Padding = new Thickness(5, 3, 5, 3) };
-        AutomationProperties.SetName(colorBox, "颜色，十六进制 #RRGGBB");
+        AutomationProperties.SetName(colorBox, UiText.T("颜色，十六进制 #RRGGBB"));
         thicknessBox = NumberCombo([1, 2, 3, 4, 6, 8, 12, 16, 24, 32], currentThickness, 58);
         fontFamilyBox = new ComboBox { IsEditable = true, Width = 168, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0) };
         foreach (var family in new[] { "Microsoft YaHei UI", "Segoe UI", "Arial", "Consolas", "SimSun" }) fontFamilyBox.Items.Add(family);
         fontFamilyBox.Text = currentFontFamily;
         fontSizeBox = NumberCombo([12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 96], currentFontSize, 62);
-        AutomationProperties.SetName(thicknessBox, "线宽");
-        AutomationProperties.SetName(fontFamilyBox, "字体");
-        AutomationProperties.SetName(fontSizeBox, "字号");
+        AutomationProperties.SetName(thicknessBox, UiText.T("线宽"));
+        AutomationProperties.SetName(fontFamilyBox, UiText.T("字体"));
+        AutomationProperties.SetName(fontSizeBox, UiText.T("字号"));
         EnsureEditableCombo(thicknessBox); EnsureEditableCombo(fontSizeBox); EnsureEditableCombo(fontFamilyBox);
 
         var colorRow = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-        colorRow.Children.Add(Label("颜色"));
+        colorRow.Children.Add(Label(UiText.T("颜色")));
         var colorInputs = new StackPanel { Orientation = Orientation.Horizontal };
         colorInputs.Children.Add(palette); colorInputs.Children.Add(colorBox); colorRow.Children.Add(colorInputs);
         var thicknessRow = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
         thicknessRow.Children.Add(thicknessLabel);
         thicknessRow.Children.Add(thicknessBox);
         var fontRow = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-        fontRow.Children.Add(Label("字体"));
+        fontRow.Children.Add(Label(UiText.T("字体")));
         fontRow.Children.Add(fontFamilyBox);
         var fontSizeRow = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-        fontSizeRow.Children.Add(Label("字号"));
+        fontSizeRow.Children.Add(Label(UiText.T("字号")));
         fontSizeRow.Children.Add(fontSizeBox);
         styleRow = new StackPanel();
         styleRow.Children.Add(colorRow);
@@ -216,16 +216,16 @@ public sealed class EditorView : UserControl
         propertyBorder.SetResourceReference(Border.BorderBrushProperty, "BorderBrush");
 
         var commandRow = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 4, 8, 4) };
-        commandRow.Children.Add(CompactCommandButton("撤销  Ctrl+Z", ApplicationCommands.Undo));
-        commandRow.Children.Add(CompactCommandButton("重做  Ctrl+Y", ApplicationCommands.Redo));
-        commandRow.Children.Add(CompactCommandButton("删除对象  Del", ApplicationCommands.Delete));
-        commandRow.Children.Add(CompactButton("取消当前操作  Esc", CancelCurrentOperation));
+        commandRow.Children.Add(CompactCommandButton(UiText.T("撤销  Ctrl+Z"), ApplicationCommands.Undo));
+        commandRow.Children.Add(CompactCommandButton(UiText.T("重做  Ctrl+Y"), ApplicationCommands.Redo));
+        commandRow.Children.Add(CompactCommandButton(UiText.T("删除对象  Del"), ApplicationCommands.Delete));
+        commandRow.Children.Add(CompactButton(UiText.T("取消当前操作  Esc"), CancelCurrentOperation));
         var zoomRow = new StackPanel { Orientation = Orientation.Horizontal };
-        zoomRow.Children.Add(Label("视图"));
+        zoomRow.Children.Add(Label(UiText.T("视图")));
         zoomBox = new ComboBox { Width = 80, Margin = new Thickness(2, 0, 8, 0) };
-        foreach (var value in new[] { "适应", "25%", "50%", "75%", "100%", "150%", "200%", "400%" }) zoomBox.Items.Add(value);
+        foreach (var value in new[] { UiText.T("适应"), "25%", "50%", "75%", "100%", "150%", "200%", "400%" }) zoomBox.Items.Add(value);
         zoomBox.SelectedIndex = 0;
-        AutomationProperties.SetName(zoomBox, "画布缩放");
+        AutomationProperties.SetName(zoomBox, UiText.T("画布缩放"));
         zoomRow.Children.Add(zoomBox); commandRow.Children.Add(zoomRow);
         sizeText.MaxWidth = 230;
         sizeText.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -281,7 +281,7 @@ public sealed class EditorView : UserControl
         {
             if (syncingControls) return;
             var value = zoomBox.SelectedItem as string;
-            fitToView = value == "适应";
+            fitToView = value == UiText.T("适应");
             if (fitToView) FitImage();
             else if (double.TryParse(value?.TrimEnd('%'), out var percent)) SetZoom(percent / 100);
         };
@@ -389,6 +389,8 @@ public sealed class EditorView : UserControl
     public bool SetBackground(int padding, string? color, int borderWidth, string borderColor) =>
         ChangePresentation(Document.Presentation with { Padding = padding, BackgroundColor = color, BorderWidth = borderWidth, BorderColor = borderColor });
 
+    public bool TryCommitInteraction() => PrepareOutputChange();
+
     private bool PrepareOutputChange()
     {
         if (ApplyStyle() && surface.CompleteInteraction()) return true;
@@ -411,7 +413,7 @@ public sealed class EditorView : UserControl
     {
         if (!PrepareOutputChange()) return;
         var crop = Document.Presentation.SourceArea(Document.ImageWidth, Document.ImageHeight);
-        ShowOptions("裁剪尺寸（原图像素坐标）", ["左 X", "上 Y", "宽", "高"],
+        ShowOptions("裁剪尺寸（原图像素坐标）", ["左 X", "上 Y", UiText.T("宽"), UiText.T("高")],
             [crop.X.ToString(), crop.Y.ToString(), crop.Width.ToString(), crop.Height.ToString()], values =>
             CropImage(new ImageCrop(ParsePixel(values[0]), ParsePixel(values[1]), ParsePixel(values[2]), ParsePixel(values[3]))));
     }
@@ -443,13 +445,13 @@ public sealed class EditorView : UserControl
         errorText.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
         panel.Children.Add(errorText);
         var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
-        var accept = Button("应用", () =>
+        var accept = Button(UiText.T("应用"), () =>
         {
             try { if (apply(fields.Select(x => x.Text).ToArray())) dialog.DialogResult = true; else errorText.Text = status.Text; }
             catch (ArgumentException error) { errorText.Text = error.Message; }
         });
         accept.IsDefault = true;
-        var cancel = Button("取消", () => dialog.DialogResult = false); cancel.IsCancel = true;
+        var cancel = Button(UiText.T("取消"), () => dialog.DialogResult = false); cancel.IsCancel = true;
         buttons.Children.Add(accept); buttons.Children.Add(cancel); panel.Children.Add(buttons);
         dialog.SetResourceReference(Control.BackgroundProperty, "SurfaceBrush");
         dialog.SetResourceReference(Control.ForegroundProperty, "ForegroundBrush");
@@ -505,9 +507,9 @@ public sealed class EditorView : UserControl
         };
         var panel = new DockPanel { Margin = new Thickness(16) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        var accept = Button("确定", () => { if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = true; });
+        var accept = Button(UiText.T("确定"), () => { if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = true; });
         accept.IsDefault = true;
-        var cancel = Button("取消", () => dialog.DialogResult = false);
+        var cancel = Button(UiText.T("取消"), () => dialog.DialogResult = false);
         cancel.IsCancel = true;
         actions.Children.Add(accept); actions.Children.Add(cancel);
         DockPanel.SetDock(actions, Dock.Bottom); panel.Children.Add(actions); panel.Children.Add(input);
@@ -611,9 +613,9 @@ public sealed class EditorView : UserControl
 
     private void UpdateStatus()
     {
-        sizeText.Text = $"输出 {Document.OutputWidth} × {Document.OutputHeight} 像素 · {Document.Items.Count} 个标注";
+        sizeText.Text = string.Format(UiText.T("输出 {0} × {1} 像素 · {2} 个标注"),Document.OutputWidth,Document.OutputHeight,Document.Items.Count);
         if (Document.ContainsPrivacyMask) sizeText.Text += " · 遮挡将保存到导出图片";
-        status.Text = "原图保留，可撤销";
+        status.Text = UiText.T("原图保留，可撤销");
     }
 
     private static bool TypingInControl => Keyboard.FocusedElement is TextBoxBase;
@@ -621,12 +623,12 @@ public sealed class EditorView : UserControl
     /// <summary>Full-width button for the narrow tool column.</summary>
     private static Button ColumnButton(string text, Action action)
     {
-        var button = new Button { Content = text, ContentTemplate = ToolContentTemplate(text), MinHeight = 34,
+        var button = new Button { Content = UiText.T(text), ContentTemplate = ToolContentTemplate(text), MinHeight = 34,
             Padding = new Thickness(0), Margin = new Thickness(2, 0, 2, 2), FontSize = 11,
-            ToolTip = text, HorizontalAlignment = HorizontalAlignment.Stretch };
+            ToolTip = UiText.T(text), HorizontalAlignment = HorizontalAlignment.Stretch };
         ToolTipService.SetInitialShowDelay(button, 350);
         if (Application.Current?.TryFindResource("GhostButton") is Style style) button.Style = style;
-        AutomationProperties.SetName(button, text);
+        AutomationProperties.SetName(button, UiText.T(text));
         button.Click += (_, _) => action();
         return button;
     }
@@ -686,8 +688,8 @@ public sealed class EditorView : UserControl
 
     private static void SetCompactCaption(Button button, string text)
     {
-        string caption = text.StartsWith("取消", StringComparison.Ordinal) ? "取消" :
-            text.StartsWith("删除", StringComparison.Ordinal) ? "删除" : text.Split(' ')[0];
+        string caption = text.StartsWith(UiText.T("取消"), StringComparison.Ordinal) ? UiText.T("取消") :
+            text.StartsWith(UiText.T("删除"), StringComparison.Ordinal) ? UiText.T("删除") : text.Split(' ')[0];
         var label = new FrameworkElementFactory(typeof(TextBlock));
         label.SetValue(TextBlock.TextProperty, caption);
         button.ContentTemplate = new DataTemplate { VisualTree = label };

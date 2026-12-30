@@ -10,7 +10,7 @@ using SnapFusion.Core.Windows;
 namespace SnapFusion.App.Services;
 
 // A third-party UI Automation provider can block inside a cross-process COM
-// call. Run only on F2, in a disposable helper with a wall-clock deadline.
+// call. Run on explicit selection or a shell popup, in a disposable helper with a wall-clock deadline.
 internal static class FineElementPicker
 {
     private static readonly CultureInfo Numbers = CultureInfo.InvariantCulture;
@@ -19,7 +19,10 @@ internal static class FineElementPicker
     internal static Task<IReadOnlyList<PixelRect>> FindAsync(WindowCandidate window, PixelPoint point, CancellationToken token) =>
         Task.Run(() => FindCoreAsync(window, point, token), token);
 
-    private static async Task<IReadOnlyList<PixelRect>> FindCoreAsync(WindowCandidate window, PixelPoint point, CancellationToken token)
+    internal static Task<IReadOnlyList<PixelRect>> PanelAsync(ShellPanelSnapshot panel, CancellationToken token) =>
+        Task.Run(() => FindCoreAsync(new WindowCandidate(panel.Handle,panel.Envelope,false),panel.Envelope.Origin,token,true),token);
+
+    private static async Task<IReadOnlyList<PixelRect>> FindCoreAsync(WindowCandidate window, PixelPoint point, CancellationToken token, bool all = false)
     {
         token.ThrowIfCancellationRequested();
         GetWindowThreadProcessId(window.Handle, out uint owner);
@@ -30,18 +33,19 @@ internal static class FineElementPicker
         };
         foreach (string argument in new[] { Switch, ((long)window.Handle).ToString(Numbers), owner.ToString(Numbers),
             point.X.ToString(Numbers), point.Y.ToString(Numbers) }) spec.ArgumentList.Add(argument);
+        if (all) spec.ArgumentList.Add("--panel");
         using var process = Process.Start(spec) ?? throw new InvalidOperationException("无法启动控件识别。");
         try
         {
             var lines = new List<PixelRect>();
-            while (lines.Count < 12 && await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false) is { } line)
+            while (lines.Count < (all ? 192 : 12) && await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false) is { } line)
             {
                 var parts = line.Split(',');
                 if (parts.Length != 4 || !int.TryParse(parts[0], Numbers, out int left) ||
                     !int.TryParse(parts[1], Numbers, out int top) || !int.TryParse(parts[2], Numbers, out int right) ||
                     !int.TryParse(parts[3], Numbers, out int bottom) || right <= left || bottom <= top) continue;
                 var rect = PixelRect.FromEdges(left, top, right, bottom).Intersect(window.Bounds);
-                if (rect.Contains(point)) lines.Add(rect);
+                if (!rect.IsEmpty && (all || rect.Contains(point))) lines.Add(rect);
             }
             await process.WaitForExitAsync(token).ConfigureAwait(false);
             GetWindowThreadProcessId(window.Handle, out uint currentOwner);
@@ -58,7 +62,8 @@ internal static class FineElementPicker
 
     internal static int Run(string[] args)
     {
-        if (args.Length != 5 || !long.TryParse(args[1], Numbers, out long handle) || handle == 0 ||
+        bool all = args.Length == 6 && args[5] == "--panel";
+        if ((!all && args.Length != 5) || !long.TryParse(args[1], Numbers, out long handle) || handle == 0 ||
             !uint.TryParse(args[2], Numbers, out uint owner) || owner == 0 ||
             !int.TryParse(args[3], Numbers, out int x) || !int.TryParse(args[4], Numbers, out int y)) return 2;
         // Main is STA; use an MTA worker for UIA, without starting WPF or showing
@@ -75,7 +80,7 @@ internal static class FineElementPicker
                 var root = AutomationElement.FromHandle(hwnd);
                 var rootBounds = root.Current.BoundingRectangle;
                 var point = new Point(x, y);
-                if (rootBounds.IsEmpty || !rootBounds.Contains(point)) return 0;
+                if (rootBounds.IsEmpty || !all && !rootBounds.Contains(point)) return 0;
                 var walker = TreeWalker.RawViewWalker;
                 var search = new Stack<(AutomationElement Parent, Rect Clip, int Depth)>();
                 search.Push((root, rootBounds, 0));
@@ -98,7 +103,7 @@ internal static class FineElementPicker
                             search.Push((child, clip, depth + 1)); continue;
                         }
                         visible.Intersect(clip);
-                        if (visible.IsEmpty || !visible.Contains(point)) continue;
+                        if (visible.IsEmpty || !all && !visible.Contains(point)) continue;
                         if (visible.Left < int.MinValue || visible.Top < int.MinValue ||
                             visible.Right > int.MaxValue || visible.Bottom > int.MaxValue) continue;
                         var rect = PixelRect.FromEdges((int)Math.Floor(visible.Left), (int)Math.Floor(visible.Top),
@@ -110,7 +115,7 @@ internal static class FineElementPicker
                         }
                     }
                 }
-                foreach (var r in results.OrderBy(r => (long)r.Width * r.Height).Take(12))
+                foreach (var r in results.OrderBy(r => (all ? -1L : 1L) * r.Width * r.Height).Take(all ? 192 : 12))
                     Console.WriteLine(FormattableString.Invariant($"{r.X},{r.Y},{r.Right},{r.Bottom}"));
                 return 0;
             }

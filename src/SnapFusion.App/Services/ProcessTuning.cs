@@ -13,7 +13,9 @@ namespace SnapFusion.App.Services;
 internal static class ProcessTuning
 {
     private const int ProcessPowerThrottling = 4;
-    private const int ProcessMemoryPriority = 5;
+    // PROCESS_INFORMATION_CLASS.ProcessMemoryPriority is 0. The value 5 is
+    // MEMORY_PRIORITY_NORMAL, not the information class (5 is reserved).
+    private const int ProcessMemoryPriority = 0;
     private const uint ExecutionSpeed = 1;
     private const uint MemoryPriorityNormal = 5;
 
@@ -45,6 +47,19 @@ internal static class ProcessTuning
         }
         catch (Exception error) when (error is not OutOfMemoryException) { }
     }
+
+    internal static uint? ReadMemoryPriority()
+    {
+        try
+        {
+            return GetProcessInformation(GetCurrentProcess(),ProcessMemoryPriority,out uint priority,sizeof(uint))?priority:null;
+        }
+        catch(EntryPointNotFoundException) { return null; }
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessInformation(nint process, int informationClass, out uint information, uint size);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

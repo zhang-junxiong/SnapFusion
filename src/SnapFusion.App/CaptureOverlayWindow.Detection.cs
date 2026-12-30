@@ -24,9 +24,9 @@ public sealed partial class CaptureOverlayWindow
 
     private static string DetectionLabel(WindowDetection mode) => mode switch
     {
-        WindowDetection.Window => "仅窗口",
-        WindowDetection.Manual => "手动框选",
-        _ => "窗口与控件"
+        WindowDetection.Window => UiText.T("仅窗口"),
+        WindowDetection.Manual => UiText.T("手动框选"),
+        _ => UiText.T("窗口与控件")
     };
 
     internal string? PointerHint
@@ -34,7 +34,7 @@ public sealed partial class CaptureOverlayWindow
         get
         {
             if (pickColor) return null;
-            if (selection.IsDragging) return regionOnly ? "空格平移 · 松手完成 · Esc 取消" : "空格平移 · Enter 确认 · Esc 取消";
+            if (selection.IsDragging) return regionOnly ? UiText.T("空格平移 · 松手完成 · Esc 取消") : UiText.T("空格平移 · Enter 确认 · Esc 取消");
             return selection.Selection is null ? $"{DetectionLabel(CurrentDetection)} · F3 切换模式" : null;
         }
     }
@@ -77,6 +77,11 @@ public sealed partial class CaptureOverlayWindow
         var mode = temporary ?? WindowDetection.Controls;
         List<PixelRect> above = [];
         if (temporary == WindowDetection.Manual) return new([], mode, null, above);
+        if (shell is { } panel && panel.Contains(point))
+        {
+            var hits = panel.At(point,mode == WindowDetection.Controls);
+            if (hits.Count > 0) return new(hits,mode,hits[0].Bounds,[]);
+        }
         IReadOnlyList<WindowCandidate> found;
         if (locator is Win32WindowLocator native)
         {

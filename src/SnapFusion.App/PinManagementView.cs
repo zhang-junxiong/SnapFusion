@@ -43,7 +43,7 @@ internal sealed class PinManagementView : UserControl
         var topScroll = new ScrollViewer { Content = top, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(topScroll, Dock.Top); root.Children.Add(topScroll);
         var heading = new DockPanel();
-        var title = UiLayout.PageTitle("贴图管理");
+        var title = UiLayout.PageTitle(UiText.T("贴图管理"));
         heading.Children.Add(title);
         var subtitle = UiLayout.Caption("Ctrl / Shift 多选 · Ctrl+A 全选当前分组");
         subtitle.VerticalAlignment = VerticalAlignment.Center;
@@ -59,20 +59,20 @@ internal sealed class PinManagementView : UserControl
             {
                 button.Padding = new Thickness(7, 4, 7, 4);
                 button.Margin = new Thickness(0, 0, 4, 4);
-                if (Equals(button.Content, "剪贴板贴图")) button.Style = UiTheme.Style("PrimaryButton");
-                if (Equals(button.Content, "显示 / 隐藏贴图")) UiLayout.ShowCaption(button, "显示 / 隐藏");
+                if (Equals(button.Content, UiText.T("剪贴板贴图"))) button.Style = UiTheme.Style("PrimaryButton");
+                if (Equals(button.Content, UiText.T("显示 / 隐藏贴图"))) UiLayout.ShowCaption(button, UiText.T("显示 / 隐藏"));
             }
         }
         if (toolbar is not null) top.Children.Add(toolbar);
         var groups = new WrapPanel(); top.Children.Add(groups);
-        Label(groups, "筛选分组", filter); Label(groups, "分组名称", groupName);
-        Button(groups, "设置分组", () => { pins.AssignGroup(Selected(), groupName.Text); status.Text = "已设置所选贴图的分组；名称留空可取消分组。"; }, selected: true);
+        Label(groups, UiText.T("筛选分组"), filter); Label(groups, UiText.T("分组名称"), groupName);
+        Button(groups, UiText.T("设置分组"), () => { pins.AssignGroup(Selected(), groupName.Text); status.Text = "已设置所选贴图的分组；名称留空可取消分组。"; }, selected: true);
         var actions = new WrapPanel(); top.Children.Add(actions);
-        Button(actions, "锁定", () => { pins.SetLocked(Selected(), true); status.Text = "已锁定位置、尺寸、旋转和镜像；仍可隐藏、关闭或应用布局。"; }, selected: true);
-        Button(actions, "解锁", () => { pins.SetLocked(Selected(), false); status.Text = "已解锁所选贴图。"; }, selected: true);
-        Button(actions, "显示", () => { pins.SetVisible(Selected(), true); status.Text = "已显示所选贴图。"; }, selected: true);
-        Button(actions, "隐藏", () => { pins.SetVisible(Selected(), false); status.Text = "已隐藏所选贴图。"; }, selected: true);
-        Button(actions, "关闭所选…", () => { var ids = Selected(); if (Confirm($"关闭所选的 {ids.Length} 张贴图？尚未保存的图片将无法从贴图恢复。")) { pins.CloseSelected(ids); status.Text = $"已关闭 {ids.Length} 张贴图。"; } }, selected: true);
+        Button(actions, UiText.T("锁定"), () => { pins.SetLocked(Selected(), true); status.Text = "已锁定位置、尺寸、旋转和镜像；仍可隐藏、关闭或应用布局。"; }, selected: true);
+        Button(actions, UiText.T("解锁"), () => { pins.SetLocked(Selected(), false); status.Text = "已解锁所选贴图。"; }, selected: true);
+        Button(actions, UiText.T("显示"), () => { pins.SetVisible(Selected(), true); status.Text = "已显示所选贴图。"; }, selected: true);
+        Button(actions, UiText.T("隐藏"), () => { pins.SetVisible(Selected(), false); status.Text = "已隐藏所选贴图。"; }, selected: true);
+        Button(actions, UiText.T("关闭所选…"), () => { var ids = Selected(); if (Confirm($"关闭所选的 {ids.Length} 张贴图？尚未保存的图片将无法从贴图恢复。")) { pins.CloseSelected(ids); status.Text = $"已关闭 {ids.Length} 张贴图。"; } }, selected: true);
         var bottom = new StackPanel();
         var bottomScroll = new ScrollViewer { Content = bottom, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         DockPanel.SetDock(bottomScroll, Dock.Bottom); root.Children.Add(bottomScroll);
@@ -86,17 +86,17 @@ internal sealed class PinManagementView : UserControl
         bottom.Children.Add(layoutHeading);
         var presetRows = new WrapPanel(); bottom.Children.Add(presetRows);
         var save = new WrapPanel { Margin = new Thickness(0, 0, 16, 0) }; presetRows.Children.Add(save);
-        Label(save, "布局名称", presetName);
-        Button(save, "保存所选布局…", SaveLayout, selected: true, preset: true);
+        Label(save, UiText.T("布局名称"), presetName);
+        Button(save, UiText.T("保存所选布局…"), SaveLayout, selected: true, preset: true);
         var load = new WrapPanel(); presetRows.Children.Add(load);
-        Label(load, "已存布局", presets);
-        Button(load, "应用布局", ApplyLayout, selected: true, preset: true);
-        Button(load, "删除布局…", DeleteLayout, preset: true);
+        Label(load, UiText.T("已存布局"), presets);
+        Button(load, UiText.T("应用布局"), ApplyLayout, selected: true, preset: true);
+        Button(load, UiText.T("删除布局…"), DeleteLayout, preset: true);
         bottom.Children.Add(status);
         var image = new FrameworkElementFactory(typeof(Image));
         image.SetBinding(Image.SourceProperty, new Binding(nameof(Row.Image)));
         image.SetValue(Image.WidthProperty, 64.0); image.SetValue(Image.HeightProperty, 40.0); image.SetValue(Image.StretchProperty, Stretch.Uniform);
-        table.Columns.Add(new DataGridTemplateColumn { Header = "预览", CellTemplate = new DataTemplate { VisualTree = image }, Width = 76 });
+        table.Columns.Add(new DataGridTemplateColumn { Header = UiText.T("预览"), CellTemplate = new DataTemplate { VisualTree = image }, Width = 76 });
         Column("顺序", nameof(Row.Order), 55); Column("分组", nameof(Row.Group), 140); Column("尺寸 / 缩放", nameof(Row.Size), 190);
         Column("状态", nameof(Row.State), 110); Column("位置", nameof(Row.Position), 130);
         table.ItemsSource = rows; root.Children.Add(table);
@@ -155,7 +155,7 @@ internal sealed class PinManagementView : UserControl
     {
         var button = new Button { Content = text, MinHeight = 32, Padding = new Thickness(8, 3, 8, 3),
             Margin = new Thickness(0, 0, 5, 4), VerticalAlignment = VerticalAlignment.Bottom };
-        if (text is "关闭所选…" or "删除布局…")
+        if (text == UiText.T("关闭所选…") || text == UiText.T("删除布局…"))
         {
             button.Style = UiTheme.Style("GhostButton");
             button.SetResourceReference(ForegroundProperty, "DangerBrush");
@@ -172,7 +172,7 @@ internal sealed class PinManagementView : UserControl
         if (selected) selectedActions.Add(button); if (preset) presetActions.Add(button); panel.Children.Add(button);
     }
     private Guid[] Selected() => table.SelectedItems.Cast<Row>().Select(row => row.Snapshot.Id).ToArray();
-    private bool Confirm(string message) => ConfirmOperation?.Invoke(message) ?? MessageBox.Show(Window.GetWindow(this), message, "贴图管理", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+    private bool Confirm(string message) => ConfirmOperation?.Invoke(message) ?? MessageBox.Show(Window.GetWindow(this), message, UiText.T("贴图管理"), MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) == MessageBoxResult.OK;
     private void SaveLayout()
     {
         var layout = pins.CaptureLayout(Selected(), presetName.Text);
@@ -253,8 +253,8 @@ internal sealed class PinManagementView : UserControl
     {
         bool selected = table.SelectedItems.Count > 0;
         foreach (var button in selectedActions) button.IsEnabled = selected;
-        foreach (var button in presetActions) button.IsEnabled = presetsReadable && (!selectedActions.Contains(button) || selected) && (Equals(button.Content, "保存所选布局…") || presets.SelectedItem is PinLayoutPreset);
-        summary.Text = rows.Count == 0 ? "暂无贴图，可从剪贴板或文件添加。" : $"共 {rows.Count} 张 · 筛选结果 {table.Items.Count} 张 · 已选 {table.SelectedItems.Count} 张";
+        foreach (var button in presetActions) button.IsEnabled = presetsReadable && (!selectedActions.Contains(button) || selected) && (Equals(button.Content, UiText.T("保存所选布局…")) || presets.SelectedItem is PinLayoutPreset);
+        summary.Text = rows.Count == 0 ? UiText.T("暂无贴图，可从剪贴板或文件添加。") : $"共 {rows.Count} 张 · 筛选结果 {table.Items.Count} 张 · 已选 {table.SelectedItems.Count} 张";
     }
     private sealed record GroupChoice(string? Name, string Label);
     internal sealed class Row(PinSnapshot snapshot, BitmapSource image, int order) : INotifyPropertyChanged
@@ -264,7 +264,7 @@ internal sealed class PinManagementView : UserControl
         public int Order { get; private set; } = order;
         public string Group => Snapshot.GroupName.Length == 0 ? "未分组" : Snapshot.GroupName;
         public string Size => $"{Snapshot.Bounds.Width} × {Snapshot.Bounds.Height} · {Snapshot.Zoom:P0}";
-        public string State => (Snapshot.Visible ? "显示" : "隐藏") + (Snapshot.Locked ? " · 已锁定" : "");
+        public string State => (Snapshot.Visible ? UiText.T("显示") : UiText.T("隐藏")) + (Snapshot.Locked ? " · 已锁定" : "");
         public string Position => $"{Snapshot.Bounds.X}, {Snapshot.Bounds.Y}";
         public event PropertyChangedEventHandler? PropertyChanged;
         public void Update(PinSnapshot value, BitmapSource bitmap, int index)

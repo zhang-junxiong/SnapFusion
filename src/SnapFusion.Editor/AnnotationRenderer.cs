@@ -17,9 +17,14 @@ public sealed class AnnotationRenderer
     internal BitmapSource Source => original;
 
     internal DrawingGroup PrepareDrawing(AnnotationDocument document, AnnotationObject? preview, Guid? replacedId, CancellationToken cancellationToken)
+        => PrepareDrawing(document, preview, replacedId, cancellationToken, out _);
+
+    internal DrawingGroup PrepareDrawing(AnnotationDocument document, AnnotationObject? preview, Guid? replacedId,
+        CancellationToken cancellationToken, out DrawingGroup layers)
     {
+        layers = Compose(document.Items, preview, replacedId, cancellationToken);
         var drawing = new DrawingGroup();
-        using (var context = drawing.Open()) DrawOutput(context, document, preview, replacedId, cancellationToken);
+        using (var context = drawing.Open()) DrawPresentation(context, document, layers);
         cancellationToken.ThrowIfCancellationRequested();
         drawing.Freeze();
         return drawing;
@@ -85,7 +90,7 @@ public sealed class AnnotationRenderer
         using (var context = visual.RenderOpen())
         {
             context.PushTransform(new MatrixTransform());
-            Draw(context, document.Items, preview, replacedId, cancellationToken);
+            context.DrawDrawing(Compose(document.Items, preview, replacedId, cancellationToken));
             context.Pop();
         }
         var bitmap = new RenderTargetBitmap(original.PixelWidth, original.PixelHeight, 96, 96, PixelFormats.Pbgra32);
@@ -100,6 +105,9 @@ public sealed class AnnotationRenderer
     }
 
     internal void DrawOutput(DrawingContext context, AnnotationDocument document, AnnotationObject? preview = null, Guid? replacedId = null, CancellationToken cancellationToken = default)
+        => DrawPresentation(context, document, Compose(document.Items, preview, replacedId, cancellationToken));
+
+    internal static void DrawPresentation(DrawingContext context, AnnotationDocument document, DrawingGroup layers)
     {
         var output = new Rect(0, 0, document.OutputWidth, document.OutputHeight);
         var options = document.Presentation;
@@ -118,11 +126,11 @@ public sealed class AnnotationRenderer
         context.PushTransform(new MatrixTransform(options.SourceToOutput(document.ImageWidth, document.ImageHeight)));
         var crop = options.SourceArea(document.ImageWidth, document.ImageHeight);
         context.PushClip(new RectangleGeometry(new Rect(crop.X, crop.Y, crop.Width, crop.Height)));
-        Draw(context, document.Items, preview, replacedId, cancellationToken);
+        context.DrawDrawing(layers);
         context.Pop(); context.Pop(); context.Pop();
     }
 
-    internal void Draw(DrawingContext context, IReadOnlyList<AnnotationObject> annotations, AnnotationObject? preview = null, Guid? replacedId = null, CancellationToken cancellationToken = default)
+    private DrawingGroup Compose(IReadOnlyList<AnnotationObject> annotations, AnnotationObject? preview, Guid? replacedId, CancellationToken cancellationToken)
     {
         var composition = new DrawingGroup { ClipGeometry = new RectangleGeometry(new Rect(0, 0, original.PixelWidth, original.PixelHeight)) };
         composition.Children.Add(new ImageDrawing(original, new Rect(0, 0, original.PixelWidth, original.PixelHeight)));
@@ -133,7 +141,7 @@ public sealed class AnnotationRenderer
             Append(annotation, draft: false);
         }
         if (preview is not null) Append(preview, draft: true);
-        context.DrawDrawing(composition);
+        return composition;
 
         void Append(AnnotationObject annotation, bool draft)
         {

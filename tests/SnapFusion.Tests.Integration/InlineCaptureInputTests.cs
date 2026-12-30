@@ -736,6 +736,59 @@ public sealed partial class InlineCaptureEditingTests
     });
 
     [Fact]
+    public Task CommittingMarksKeepsUnchangedScreenPixelsWhileRasterWorkerIsBusy() => OnSta(async () =>
+    {
+        var window = new QuickEditWindow(InputSession(), NoOutputServices());
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            _ = window.RunAsync(); await Ready(window);
+            await NativeClick(window, "马赛克");
+            var area = window.Session.Selection;
+            var corner = new PixelPoint(area.X + 125, area.Y + 15);
+            var own = new WindowInteropHelper(window).Handle;
+            await WaitForOwnedScreenPixel(corner, 0xac6824, own);
+            await AnnotationRenderThread.RasterSlot.WaitAsync(token);
+            try
+            {
+                await NativeDrag(window, ImagePoint(window, 10, 12), ImagePoint(window, 65, 48));
+                Assert.True(window.IsPreviewPending);
+                await WaitForOwnedScreenPixel(new PixelPoint(area.X + 35, area.Y + 30), 0x4f4f2f, own);
+                for (int frame = 0; frame < 4; frame++)
+                {
+                    await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                    G02TestSupport.DwmFlush();
+                    nint dc = GetSurfaceScreenDC(0);
+                    try { Assert.Equal(0xac6824u, GetSurfacePixel(dc, corner.X, corner.Y)); }
+                    finally { ReleaseSurfaceScreenDC(0, dc); }
+                }
+            }
+            finally { AnnotationRenderThread.RasterSlot.Release(); }
+            await Ready(window);
+
+            await AnnotationRenderThread.RasterSlot.WaitAsync(token);
+            try
+            {
+                await NativeClick(window, "编号");
+                var point = ImagePoint(window, 95, 25);
+                await NativeDrag(window, point, point);
+                Assert.Equal(AnnotationKind.Number, window.Session.Document.Items.Last().Kind);
+                Assert.False(window.IsPreviewPending);
+                Assert.True(window.PreviewReady.IsCompletedSuccessfully);
+                await NativeClick(window, "荧光笔");
+                await NativeDrag(window, ImagePoint(window, 20, 62), ImagePoint(window, 125, 62));
+                Assert.Equal(AnnotationKind.Highlighter, window.Session.Document.Items.Last().Kind);
+                Assert.False(window.IsPreviewPending);
+                var pixels = PolishImagePixels(window, "highlight-committed");
+                Assert.NotEqual(172, pixels[(62 * 150 + 50) * 4]);
+                Assert.Equal(172, pixels[(30 * 150 + 35) * 4]);
+            }
+            finally { AnnotationRenderThread.RasterSlot.Release(); }
+        }
+        finally { window.CancelSession(); await window.CleanupTask; }
+    });
+
+    [Fact]
     public Task PendingPrivacyPreviewHidesOldPixelsAndOutputCanCancelBeforeTheRenderSlotIsFree() => OnSta(async () =>
     {
         int copies = 0;
@@ -754,9 +807,15 @@ public sealed partial class InlineCaptureEditingTests
             Assert.True(window.IsPreviewPending);
             Assert.Null(Descendants<Image>(window).Single().Source);
             var opaque = Descendants<System.Windows.Shapes.Rectangle>(window)
-                .Single(shape => shape.Fill == Brushes.DarkSlateGray);
+                .Single(shape => shape.Fill is DrawingBrush);
             Assert.True(opaque.IsVisible); Assert.Equal(1, opaque.Opacity);
+            var pixels = PolishImagePixels(window, "pending-local-mask");
+            Assert.Equal(new byte[] { 79, 79, 47, 255 }, pixels.Skip((30 * 150 + 40) * 4).Take(4));
+            Assert.Equal(new byte[] { 172, 104, 36, 255 }, pixels.Skip((30 * 150 + 120) * 4).Take(4));
             var pendingStatus = Descendants<TextBlock>(window).Single(block => AutomationProperties.GetName(block) == "预览生成状态");
+            var elapsed = Stopwatch.StartNew();
+            while (!pendingStatus.IsVisible && elapsed.Elapsed < TimeSpan.FromSeconds(2))
+                await Task.Delay(20, TestContext.Current.CancellationToken);
             Assert.True(pendingStatus.IsVisible);
             Assert.Contains("正在生成遮挡预览", pendingStatus.Text);
             Assert.Contains("复制 / 保存会等待完成", pendingStatus.Text);

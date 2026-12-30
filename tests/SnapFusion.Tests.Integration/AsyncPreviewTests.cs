@@ -35,6 +35,31 @@ public sealed class AsyncPreviewTests
     });
 
     [Fact]
+    public Task ImmediatePreviewRetainsReadyPatchesButInvalidatesDependentSamples() => Sta(async () =>
+    {
+        var source = Pattern(400, 300);
+        var document = new AnnotationDocument(400, 300);
+        var service = new AnnotationPreviewRenderer(source);
+        document.Add(new() { Kind = AnnotationKind.Mosaic, Bounds = new(10.25, 10.25, 280.5, 270.5) });
+        document.Add(new() { Kind = AnnotationKind.Magnify, Bounds = new(300, 80, 80, 80) });
+        await service.Request(document, null, null);
+        document.Add(new() { Kind = AnnotationKind.Number, Number = 1, Bounds = new(20, 20, 40, 40) });
+        var ready = service.ImmediateLayers(document, null, null, out bool pending);
+        Assert.False(pending);
+        Assert.Equal(Pixels(new AnnotationRenderer(source).Render(document)), Flatten(ready, 400, 300));
+
+        document.Replace(document.Items[0] with { Bounds = new(70.25, 10.25, 280.5, 270.5) });
+        var changed = service.ImmediateLayers(document, null, null, out pending);
+        Assert.True(pending);
+        var pixels = Flatten(changed, 400, 300);
+        // Cover fractional edges and invalidate the magnifier that sampled the previous mask.
+        Assert.Equal(new byte[] { 79, 79, 47, 255 }, pixels.Skip((100 * 400 + 70) * 4).Take(4));
+        Assert.Equal(new byte[] { 153, 136, 119, 255 }, pixels.Skip((100 * 400 + 330) * 4).Take(4));
+        int outside = (100 * 400 + 20) * 4;
+        Assert.Equal(Pixels(source).Skip(outside).Take(4), pixels.Skip(outside).Take(4));
+    });
+
+    [Fact]
     public Task SnapshotDoesNotObserveLaterDocumentOrDraftPointChanges() => Sta(async () =>
     {
         var image = Pattern(320, 240); var document = new AnnotationDocument(320, 240);

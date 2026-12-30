@@ -15,7 +15,7 @@ internal sealed class EditorSurface(EditorView owner, AnnotationRenderer rendere
     private long generation;
     internal bool HasPreviewError { get; private set; }
     internal Task PreviewReady { get; private set; } = Task.CompletedTask;
-    internal bool IsPreviewPending => requested is not null && prepared is null && !PreviewReady.IsCompleted;
+    internal bool IsPreviewPending => requested is not null && !PreviewReady.IsCompleted;
 
     internal void CancelPreview()
     {
@@ -63,12 +63,23 @@ internal sealed class EditorSurface(EditorView owner, AnnotationRenderer rendere
         if (requested != key)
         {
             requested = key; prepared = null; HasPreviewError = false;
-            owner.SetPreviewStatus("正在更新预览…可继续编辑或撤销。");
-            PreviewReady = PreparePreviewAsync(key, ++generation);
+            var immediate = background.ImmediateLayers(owner.Document, preview, gestureOriginal?.Id, out bool needsRaster);
+            prepared = new DrawingGroup();
+            using (var drawing = prepared.Open()) AnnotationRenderer.DrawPresentation(drawing, owner.Document, immediate);
+            ++generation;
+            if (needsRaster)
+            {
+                owner.SetPreviewStatus("正在更新预览…可继续编辑或撤销。");
+                PreviewReady = PreparePreviewAsync(key, generation);
+            }
+            else
+            {
+                background.Cancel();
+                owner.SetPreviewStatus(null);
+                PreviewReady = Task.CompletedTask;
+            }
         }
         if (prepared is not null) context.DrawDrawing(prepared);
-        // Never show an older revision while a newly added privacy layer is pending.
-        else context.DrawRectangle(Brushes.DarkSlateGray, null, new Rect(0, 0, owner.Document.OutputWidth, owner.Document.OutputHeight));
     }
     private enum Gesture { None, Draw, Move, Resize, Crop }
     private Gesture gesture;

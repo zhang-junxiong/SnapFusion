@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -12,6 +13,47 @@ internal sealed class AnnotationPreviewRenderer(BitmapSource source,
     private Job? pending;
     private bool running;
     private AnnotationRenderer? renderer;
+    private sealed record CompletedLayers(AnnotationObject[] Items, DrawingGroup Drawing);
+    private volatile CompletedLayers? completed;
+
+    // The worker publishes frozen source-space layers, before crop/rotation. A sampled
+    // patch is valid only when every preceding layer still matches on this backing.
+    internal DrawingGroup ImmediateLayers(AnnotationDocument document, AnnotationObject? draft, Guid? replacedId, out bool needsRaster)
+    {
+        var bounds = new Rect(0, 0, source.PixelWidth, source.PixelHeight);
+        var layers = new DrawingGroup { ClipGeometry = new RectangleGeometry(bounds) };
+        layers.Children.Add(new ImageDrawing(source, bounds));
+        var previous = completed;
+        int index = 0;
+        needsRaster = false;
+        foreach (var item in document.Items)
+        {
+            if (item.Id == replacedId) continue;
+            if (previous is not null && index < previous.Items.Length && previous.Items[index] == item)
+            {
+                layers.Children.Add(previous.Drawing.Children[++index]);
+                continue;
+            }
+            previous = null;
+            needsRaster |= item.Kind is AnnotationKind.Mosaic or AnnotationKind.Blur or AnnotationKind.Magnify;
+            AppendGesture(item);
+        }
+        if (draft is not null) AppendGesture(draft);
+        layers.Freeze();
+        // Retain committed vectors too, so the next stroke only constructs the new
+        // geometry. Keep a longer matching prefix through undo for an immediate redo.
+        if (!needsRaster && draft is null && replacedId is null &&
+            (previous is null || document.Items.Count > previous.Items.Length))
+            completed = new(document.Items.ToArray(), layers);
+        return layers;
+
+        void AppendGesture(AnnotationObject item)
+        {
+            var layer = new DrawingGroup();
+            using (var context = layer.Open()) AnnotationRenderer.DrawGesture(context, item);
+            layers.Children.Add(layer);
+        }
+    }
 
     // Both callers acquire RasterSlot before touching the renderer. Reuse only
     // frozen patches with an exact annotation and preceding-layer match, never
@@ -71,10 +113,13 @@ internal sealed class AnnotationPreviewRenderer(BitmapSource source,
                 {
                     AnnotationRenderThread.RasterSlot.Wait(job.Cancellation.Token); entered = true;
                     renderer ??= new AnnotationRenderer(source);
+                    DrawingGroup? layers = null;
                     var result = renderOverride is null
-                        ? renderer.PrepareDrawing(job.Document, job.Preview, job.ReplacedId, job.Cancellation.Token)
+                        ? renderer.PrepareDrawing(job.Document, job.Preview, job.ReplacedId, job.Cancellation.Token, out layers)
                         : renderOverride(job.Document, job.Preview, job.ReplacedId, job.Cancellation.Token);
                     job.Cancellation.Token.ThrowIfCancellationRequested();
+                    if (layers is not null && job.Preview is null && job.ReplacedId is null)
+                        completed = new(job.Document.Items.ToArray(), layers);
                     job.Completion.TrySetResult(result);
                 }
                 catch (OperationCanceledException) { job.Completion.TrySetCanceled(); }

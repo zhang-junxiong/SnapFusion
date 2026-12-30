@@ -82,7 +82,8 @@ public sealed partial class QuickEditWindow : Window
     private CaptureSession session;
     private QuickEditServices services;
     private BitmapSource sourceBitmap;
-    private BitmapSource? previewBacking;
+    private Guid? previewExcluded;
+    private DispatcherTimer? previewStatusDelay;
     private AnnotationRenderService rendering;
     private readonly DisplayGeometryService geometry = new();
     private readonly Image preview = new() { Stretch = Stretch.Fill };
@@ -257,6 +258,7 @@ public sealed partial class QuickEditWindow : Window
         rendering = new AnnotationRenderService(sourceBitmap);
         bitmapReady = QuickStartupStamp.Capture();
         RenderOptions.SetBitmapScalingMode(preview, BitmapScalingMode.NearestNeighbor);
+        RenderOptions.SetBitmapScalingMode(previewWait, BitmapScalingMode.NearestNeighbor);
 
         Title = "SnapFusion · 快捷标注";
         WindowStyle = WindowStyle.None;
@@ -684,11 +686,21 @@ public sealed partial class QuickEditWindow : Window
         session.Document.Changed -= OnDocumentChanged;
         rendering.CancelPreview();
         session.Close();
+        bool freshSelection = session.Revision == 0 && selectedSession.Revision == 0 && tool == InlineTool.Select &&
+            !IsPreviewPending && documentRenderOperation is null;
+        if (services.InitialPinnedTools != selectedServices.InitialPinnedTools)
+            LoadPinnedTools(selectedServices.InitialPinnedTools);
         session = selectedSession; services = selectedServices;
-        LoadPinnedTools(selectedServices.InitialPinnedTools);
         sourceBitmap = selectedBitmap; rendering = selectedRendering;
         session.Document.Changed += OnDocumentChanged;
-        Render();
+        if (freshSelection)
+        {
+            // The hidden shell already measured the default controls. Bind only the
+            // actual region and lay it out once, without entering the annotation path.
+            preview.Source = sourceBitmap;
+            RefreshLayout();
+        }
+        else Render();
     }
 
     public Task<InlineEditOutcome> RunAsync(CancellationToken cancellationToken = default)
@@ -753,6 +765,7 @@ public sealed partial class QuickEditWindow : Window
         session.Document.Changed -= OnDocumentChanged;
         documentRenderOperation?.Abort();
         documentRenderOperation = null;
+        previewStatusDelay?.Stop();
         sessionCancellation.Dispose();
         ++previewGeneration;
         rendering.CancelPreview();
@@ -1047,16 +1060,45 @@ public sealed partial class QuickEditWindow : Window
         UpdateCropVisuals();
     }
 
-    private void SetPreviewPending(bool pending)
+    private void SetPreviewPending(bool pending, DrawingGroup? protectedLayers = null)
     {
+        // Retain the whole-screen cover only as a fail-closed fallback. A normal
+        // pending composition contains opaque patches exactly over the new masks.
+        if (protectedLayers is not null)
+        {
+            var brush = new DrawingBrush(protectedLayers) { Stretch = Stretch.Fill };
+            brush.Freeze();
+            previewWait.Fill = brush;
+        }
+        else previewWait.Fill = Brushes.DarkSlateGray;
         previewWait.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
-        previewStatus.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        if (!pending || protectedLayers is null)
+        {
+            previewStatusDelay?.Stop();
+            previewStatus.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        }
+        else if (previewStatus.Visibility != Visibility.Visible)
+        {
+            // A transient status row would resize the native toolbar twice on every stroke.
+            if (previewStatusDelay is null)
+            {
+                previewStatusDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+                previewStatusDelay.Tick += (_, _) =>
+                {
+                    previewStatusDelay.Stop();
+                    if (finished || !IsPreviewPending || IsOutputPending) return;
+                    previewStatus.Visibility = Visibility.Visible;
+                    RefreshLayout();
+                };
+            }
+            previewStatusDelay.Start();
+        }
         if (pending)
         {
             previewWaitLabel.Text = "正在生成遮挡预览\n复制 / 保存会等待完成";
             previewStatus.Text = "正在生成遮挡预览，复制 / 保存会等待完成。";
         }
-        previewWaitLabel.Visibility = pending && imageClip.Rect.Width >= 240 && imageClip.Rect.Height >= 70
+        previewWaitLabel.Visibility = pending && protectedLayers is null && imageClip.Rect.Width >= 240 && imageClip.Rect.Height >= 70
             ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1066,22 +1108,48 @@ public sealed partial class QuickEditWindow : Window
         RefreshEditorControls();
     }
 
-    private void RenderPreview()
+    private void RenderPreview(bool documentChanged = false)
     {
+        Guid? excluded = dragging && movingOriginal is { Kind: not (AnnotationKind.Mosaic or AnnotationKind.Blur) }
+            ? movingOriginal.Id : null;
+        bool alreadyRendered = documentRenderOperation is not null && !documentChanged && excluded == previewExcluded;
         documentRenderOperation?.Abort();
         documentRenderOperation = null;
+        if (alreadyRendered) return;
+
+        previewExcluded = excluded;
         long generation = ++previewGeneration;
-        // Crop changes affect the clip, not the source pixels. They do not need
-        // an asynchronous annotation render or a temporary opaque placeholder.
-        if (session.Document.Items.Count == 0 && movingPreview is null)
+        rendering.CancelPreview();
+        if (!previewTask.IsCompleted)
+            retiredPreviewTasks = retiredPreviewTasks.IsCompleted ? previewTask : Task.WhenAll(retiredPreviewTasks, previewTask);
+        previewTask = Task.CompletedTask;
+        if (session.Document.Items.Count == 0)
         {
-            rendering.CancelPreview();
             PresentPreview(sourceBitmap);
+            return;
         }
-        else
+
+        try
         {
-            GuardPreview();
-            previewTask = PreparePreviewAsync(generation, session.Revision);
+            var layers = rendering.ImmediateSource(session.Document, excluded, out bool needsRaster);
+            if (!needsRaster)
+            {
+                var image = new DrawingImage(layers);
+                image.Freeze();
+                PresentPreview(image);
+                return;
+            }
+            preview.Source = null;
+            SetPreviewPending(true, layers);
+            if (!IsOutputPending) previewTask = PreparePreviewAsync(generation, session.Revision, excluded);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            preview.Source = null;
+            SetPreviewPending(true);
+            previewStatus.Text = "预览暂时无法显示，保护占位继续隐藏原始画面。";
+            previewWaitLabel.Text = "预览暂时无法显示\n保护占位继续隐藏原始画面";
+            ShowNotice("预览暂时无法显示，已隐藏原图：" + UiErrors.Describe(error));
         }
     }
 
@@ -1090,63 +1158,45 @@ public sealed partial class QuickEditWindow : Window
         undoButton.IsEnabled = !IsOutputPending && session.Document.CanUndo;
         redoButton.IsEnabled = !IsOutputPending && session.Document.CanRedo;
         UpdatePropertyStrip();
-        UpdateSelectionVisuals();
-        UpdateCropVisuals();
-        RefreshLayout();
+        if (handle == 0 || placing)
+        {
+            UpdateSelectionVisuals();
+            UpdateCropVisuals();
+        }
+        else RefreshLayout(); // LayoutContent updates both visuals using the new bounds.
     }
 
     private void OnDocumentChanged(object? sender, EventArgs args)
     {
         if (recognitionOpen) ExitRecognition(true);
         if (finished || changingRangeBacking) return;
-        // Guard privacy edits immediately. Commands that render directly replace
-        // the queued fallback, but a direct document edit must also be protected.
-        ++previewGeneration;
-        rendering.CancelPreview();
-        GuardPreview();
-        if (documentRenderOperation is null && !IsOutputPending)
+        // Install the current protected drawing synchronously, even on direct document edits.
+        RenderPreview(documentChanged: true);
+        if (!IsOutputPending)
             documentRenderOperation = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
                 documentRenderOperation = null;
-                if (!finished && !IsOutputPending) Render();
+                if (!finished && !IsOutputPending) RefreshEditorControls();
             }));
-    }
-
-    private void GuardPreview()
-    {
-        // An unchanged backing with only ordinary marks may keep its last
-        // complete preview. A mask or changed backing requires synchronous cover.
-        if (ReferenceEquals(previewBacking, sourceBitmap) &&
-            !session.Document.Items.Any(item => item.Kind is AnnotationKind.Mosaic or AnnotationKind.Blur))
-            return;
-
-        previewBacking = null;
-        preview.Source = null;
-        SetPreviewPending(true);
     }
 
     private void PresentPreview(ImageSource image)
     {
         preview.Source = image;
-        previewBacking = sourceBitmap;
-        SetPreviewPending(false);
+        if (IsPreviewPending) SetPreviewPending(false);
     }
 
-    private async Task PreparePreviewAsync(long generation, int revision)
+    private async Task PreparePreviewAsync(long generation, int revision, Guid? excluded)
     {
         try
         {
-            // A vector move prepares its stationary background once. Pointer updates
-            // only redraw the lightweight shared vector geometry. Privacy moves keep
-            // the old protected composition underneath an opaque new mask.
-            Guid? excluded = dragging && movingOriginal is { Kind: not (AnnotationKind.Mosaic or AnnotationKind.Blur) }
-                ? movingOriginal.Id : null;
             var drawing = await rendering.PreviewSourceAsync(session.Document, null, excluded);
             if (finished || generation != previewGeneration || revision != session.Revision) return;
             var image = new DrawingImage(drawing);
             image.Freeze();
+            bool statusVisible = previewStatus.Visibility == Visibility.Visible;
             PresentPreview(image);
-            RefreshLayout();
+            if (statusVisible) RefreshLayout();
         }
         catch (OperationCanceledException) { }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -1154,6 +1204,8 @@ public sealed partial class QuickEditWindow : Window
             if (finished || generation != previewGeneration) return;
             ShowNotice("预览暂时无法生成，请撤销最近修改后重试：" + UiErrors.Describe(error));
             if (!IsPreviewPending) return;
+            previewStatusDelay?.Stop();
+            previewStatus.Visibility = Visibility.Visible;
             previewStatus.Text = "遮挡预览生成失败，当前保护占位继续隐藏原始画面。";
             previewWaitLabel.Text = "遮挡预览生成失败\n保护占位继续隐藏原始画面";
             // The opaque placeholder remains: a stale image must never reveal a new privacy mask.
@@ -1205,7 +1257,7 @@ public sealed partial class QuickEditWindow : Window
         previewWaitLabel.Width = Math.Max(1, width - 24);
         Canvas.SetLeft(previewWaitLabel, left + 12);
         Canvas.SetTop(previewWaitLabel, top + Math.Max(8, (height - 44) / 2));
-        previewWaitLabel.Visibility = IsPreviewPending && width >= 240 && height >= 70 ? Visibility.Visible : Visibility.Collapsed;
+        previewWaitLabel.Visibility = IsPreviewPending && previewWait.Fill == Brushes.DarkSlateGray && width >= 240 && height >= 70 ? Visibility.Visible : Visibility.Collapsed;
         outline.Visibility = cropped || pendingCrop is not null ? Visibility.Collapsed : Visibility.Visible;
         PixelRect bridge = InputBridgeBounds;
         inputBridge.Visibility = bridge.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
@@ -1285,6 +1337,7 @@ public sealed partial class QuickEditWindow : Window
         Canvas.SetTop(gestureSurface, PreviewOrigin.Y);
         gestureSurface.Width = session.Region.Width / scale;
         gestureSurface.Height = session.Region.Height / scale;
+        if (gestureSurface.Scale == scale && ReferenceEquals(gestureSurface.Draft, GesturePreview)) return;
         gestureSurface.Scale = scale;
         gestureSurface.Draft = GesturePreview;
         gestureSurface.InvalidateVisual();
@@ -2212,10 +2265,6 @@ public sealed partial class QuickEditWindow : Window
                 committed = true;
                 ++previewGeneration;
                 previousRendering.CancelPreview();
-                if (plan.BackingChanged)
-                {
-                    retiredPreviewTasks = retiredPreviewTasks.IsCompleted ? previewTask : Task.WhenAll(retiredPreviewTasks, previewTask);
-                }
             }
             finally { changingRangeBacking = false; }
             Render();
@@ -2227,7 +2276,6 @@ public sealed partial class QuickEditWindow : Window
             {
                 ++previewGeneration;
                 rendering.CancelPreview();
-                previewBacking = null;
                 preview.Source = null;
                 SetPreviewPending(true);
                 previewStatus.Text = "范围已调整，预览暂时无法显示；保护占位继续隐藏原始画面。";

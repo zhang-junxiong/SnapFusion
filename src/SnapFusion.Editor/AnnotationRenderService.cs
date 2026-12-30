@@ -29,5 +29,9 @@ public sealed class AnnotationRenderService
         return preview.Request(snapshot, draft, replacedId);
     }
 
+    /// <summary>Shows vectors immediately, with opaque local covers for patches still awaiting rasterization.</summary>
+    public DrawingGroup ImmediateSource(AnnotationDocument document, Guid? replacedId, out bool needsRaster) =>
+        preview.ImmediateLayers(document, null, replacedId, out needsRaster);
+
     public void CancelPreview() => preview.Cancel();
 }
